@@ -256,6 +256,33 @@ async function configureAndReview(page) {
       } finally { await context.close(); }
     });
 
+    for (const scenario of [
+      { name: 'volume to flow', tab: 'protocol', source: 'field-volumeUl', target: 'field-flowUlMin', value: '125' },
+      { name: 'P2 name to P3 name', tab: 'setup', source: 'port-name-2', target: 'port-name-3', value: 'Edited sample A' }
+    ]) await check('Dirty input keeps next-field click: ' + scenario.name, async () => {
+      const { page, context } = await openPage();
+      const errorsBefore = report.page_errors.length;
+      try {
+        await tab(page, scenario.tab);
+        const original = await page.evaluate(() => MicrowellUI.getProject());
+        await page.locator('#' + scenario.source).fill(scenario.value);
+        assert.equal(await page.evaluate(() => document.activeElement?.id), scenario.source);
+        assert.deepEqual(await page.evaluate(() => MicrowellUI.getProject()), original,
+          'The first input must still have an uncommitted edit before the native click');
+        // One real pointer click must both commit the old field and focus the
+        // intended next input; never focus() or retry the click in the test.
+        await page.locator('#' + scenario.target).click();
+        assert.equal(await page.evaluate(() => document.activeElement?.id), scenario.target,
+          'The next field must receive focus on the first click');
+        const expected = JSON.parse(JSON.stringify(original));
+        if (scenario.source === 'field-volumeUl') expected.steps[0].volumeUl = Number(scenario.value);
+        else expected.ports[1].name = scenario.value;
+        assert.deepEqual(await page.evaluate(() => MicrowellUI.getProject()), expected,
+          'The first edit must commit without changing the next field');
+        assert.deepEqual(report.page_errors.slice(errorsBefore), [], 'Native field navigation must emit no page errors');
+      } finally { await context.close(); }
+    });
+
     await check('Capacity rejection and simulation mode separation', async () => {
       const { page, context, fixture } = await openPage();
       try {

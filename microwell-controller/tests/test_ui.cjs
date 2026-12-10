@@ -210,7 +210,7 @@ test('default physical ports, editable pulse volume and low-flow warnings appear
   app.click('validate-plan');
   assert.match(app.$('validation-list').textContent, /delivery is pulsed/);
   app.change('field-flowUlMin', '60');
-  assert.equal(app.document.getElementById('field-pulseVolumeUl'), null);
+  assert.equal(app.$('pulse-volume-field').hidden, true);
   assert.match(app.$('delivery-preview').textContent, /Continuous delivery/);
 });
 
@@ -316,7 +316,7 @@ test('capacity failure stays visible and stops simulation without automatic step
 
 test('a native change during focused-input replacement does not re-enter rendering or duplicate undo', () => {
   const app=createApp(),originalName=app.getProject().ports[1].name,input=app.$('port-name-2');
-  const grid=app.$('port-grid'),replace=grid.replaceChildren.bind(grid);
+  const grid=app.$('plan-summary'),replace=grid.replaceChildren.bind(grid);
   let replacing=false,triggered=false,renderCount=0;
   grid.replaceChildren=function(...nodes){
     assert.equal(replacing,false,'replaceChildren must not re-enter while removing a focused input');
@@ -338,7 +338,7 @@ test('a native change during focused-input replacement does not re-enter renderi
 });
 
 test('numeric change reentry preserves the edited dose and clears the guard for later independent edits', () => {
-  const app=createApp(),input=app.$('field-volumeUl'),fields=app.$('inspector-fields');
+  const app=createApp(),input=app.$('field-volumeUl'),fields=app.$('capacity-summary');
   const replace=fields.replaceChildren.bind(fields);let triggered=false;
   fields.replaceChildren=function(...nodes){
     if(!triggered){triggered=true;app.fire(input,'change');}
@@ -352,4 +352,71 @@ test('numeric change reentry preserves the edited dose and clears the guard for 
   app.click('undo');assert.equal(app.getProject().steps[0].volumeUl,125);
   assert.equal(app.getProject().steps[0].flowUlMin,10);
   app.click('undo');assert.equal(app.getProject().steps[0].volumeUl,100);
+});
+
+test('blur commits preserve the pending pointer target when selecting another step', () => {
+  const app=createApp(),original=app.getProject(),third=app.document.querySelectorAll('.clip-select')[2],input=app.$('field-volumeUl');
+  // Pointer-down on the third card causes the dirty input to commit first.
+  input.focus();input.value='125';app.fire(input,'change');
+  assert.equal(app.document.querySelectorAll('.clip-select')[2],third,'the pending pointer-up target must stay attached');
+  assert.equal(app.getProject().steps[0].volumeUl,125);
+  third.click();
+  assert.equal(app.getState().selectedId,original.steps[2].id);
+  assert.equal(app.$('field-volumeUl').value,'100','the newly selected step keeps its own volume');
+  app.click('undo');
+  assert.deepEqual(app.getProject(),original);
+  assert.equal(app.$('undo').disabled,true,'one dirty edit creates exactly one undo entry');
+});
+
+test('ordinary value commits keep adjacent inspector and port inputs attached', () => {
+  const app=createApp(),volume=app.$('field-volumeUl'),flow=app.$('field-flowUlMin'),source=app.$('field-sourcePort');
+  const port2=app.$('port-name-2'),port3=app.$('port-name-3'),card=app.document.querySelectorAll('.clip-select')[0];
+  app.change('field-volumeUl','125');
+  assert.equal(app.$('field-volumeUl'),volume);assert.equal(app.$('field-flowUlMin'),flow);
+  flow.focus();assert.equal(app.document.activeElement,flow);
+  app.change('port-name-2','Named sample');
+  assert.equal(app.$('port-name-2'),port2);assert.equal(app.$('port-name-3'),port3);
+  assert.equal(app.document.querySelectorAll('.clip-select')[0],card);
+  assert.match(card.textContent,/P2 · Named sample/);
+  assert.match(source.textContent,/P2 · Named sample/);
+  port3.focus();assert.equal(app.document.activeElement,port3);
+  app.change('field-flowUlMin','60');
+  assert.equal(app.$('field-flowUlMin'),flow);assert.equal(app.$('field-sourcePort'),source);
+  assert.equal(app.$('pulse-volume-field').hidden,true);
+  assert.equal(app.$('step-low-flow-warning').hidden,true);
+  app.change('field-flowUlMin','10');assert.equal(app.$('pulse-volume-field').hidden,false);
+  app.change('port-role-4','chip');
+  assert.equal(app.$('field-volumeUl'),volume);
+  assert.equal(app.$('chip-destination-field').hidden,false);
+  app.change('field-chipPort','4');
+  assert.equal(app.getProject().steps[0].chipPort,4);
+  assert.match(app.$('inspector-fields').textContent,/To P4 · Reagent 3/);
+});
+
+test('Undo rebuilds editable handlers against restored step and port objects', () => {
+  const app=createApp(),oldVolume=app.$('field-volumeUl');
+  app.change('field-volumeUl','125');app.click('undo');
+  assert.notEqual(app.$('field-volumeUl'),oldVolume);
+  app.change('field-volumeUl','130');assert.equal(app.getProject().steps[0].volumeUl,130);
+  const oldPort=app.$('port-name-2');
+  app.change('port-name-2','Before undo');app.click('undo');
+  assert.notEqual(app.$('port-name-2'),oldPort);
+  app.change('port-name-2','After undo');
+  assert.equal(app.getProject().ports[1].name,'After undo');
+  assert.match(app.$('clips').textContent,/After undo/);
+});
+
+test('import with the same step IDs replaces input bindings while retained card handlers select current data', async () => {
+  const app=createApp(),previous=app.getProject(),oldVolume=app.$('field-volumeUl'),third=app.document.querySelectorAll('.clip-select')[2];
+  const imported=Core.defaultProject();imported.steps.forEach((step,index)=>{step.id=previous.steps[index].id;});
+  imported.name='Imported same IDs';imported.ports[1].name='Imported sample';imported.steps[0].volumeUl=110;
+  const text=Core.serialize(imported);app.$('file-input').files=[{size:text.length,text:async()=>text}];
+  const event=app.fire(app.$('file-input'),'change');await Promise.all(event.pending);
+  assert.notEqual(app.$('field-volumeUl'),oldVolume);
+  app.change('field-volumeUl','120');app.change('port-name-2','Updated imported sample');
+  assert.equal(app.getProject().steps[0].volumeUl,120);
+  assert.equal(app.getProject().ports[1].name,'Updated imported sample');
+  assert.equal(app.document.querySelectorAll('.clip-select')[2],third);
+  third.click();assert.equal(app.getState().selectedId,imported.steps[2].id);
+  assert.equal(app.$('field-volumeUl').value,'100');
 });

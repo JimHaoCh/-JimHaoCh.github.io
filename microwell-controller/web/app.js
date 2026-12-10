@@ -14,7 +14,7 @@
   let project, selectedId=null, undoStack=[], redoStack=[], inspected=false, run=null, lastRecord=null, animationId=null, draggedId=null;
   let apiInfo=null, apiBusy=false, activeTab='protocol', unsaved=false;
   let monitorMode='simulation', manualStopWarning='';
-  let mutationInProgress=false;
+  let mutationInProgress=false, inspectorStep=null, inspectorType=null, renderedPorts=[];
   const detailsOpen=new Set(), deviceProbe={pump:null,valve:null};
   let hardwareStatus=null,hardwareTimer=null,hardwareStarting=false,hardwareDiscovering=false,hardwareStopRequested=false,hardwareFollow=false,hardwareEpoch=0;
   const HARDWARE_STATES=['idle','preflight','running','stopping','completed','stopped','fault'];
@@ -145,7 +145,12 @@
     document.querySelectorAll('.clip').forEach(node=>{node.draggable=!editingLocked;});renderGlobalRunState();
   }
   function renderPorts(){
-    const grid=$('port-grid');clear(grid);
+    const grid=$('port-grid');
+    if(renderedPorts.length===project.ports.length&&project.ports.every((port,index)=>port===renderedPorts[index])&&grid.children.length===project.ports.length){
+      for(const port of project.ports){$('port-name-'+port.id).value=port.name;$('port-role-'+port.id).value=port.role;}
+      return;
+    }
+    clear(grid);renderedPorts=project.ports.slice();
     for(const port of project.ports){
       const row=el('tr');
       const number=el('td','P'+port.id);
@@ -158,13 +163,20 @@
   }
   function approximateStepTime(step){if(step.type==='wait')return step.durationSec;let value=0;if(step.type==='infuse'){value=(step.volumeUl+step.transitionUl)/step.flowUlMin*60+(step.volumeUl+step.transitionUl)/step.aspirateFlowUlMin*60;value+=(step.conditioningUl||0)*(step.conditioningCycles||0)/step.aspirateFlowUlMin*120;}else value=step.cycles*step.volumeUl*(1/step.flowUlMin+1/step.aspirateFlowUlMin)*60;return value;}
   function renderClips(){
-    const target=$('clips');clear(target);
+    const target=$('clips');
+    const stable=target.children.length===project.steps.length&&project.steps.every((step,index)=>target.children[index].dataset.id===step.id);
+    if(!stable)clear(target);
     const selected=project.steps.findIndex(step=>step.id===selectedId);$('selection-label').textContent=selected<0?'No step selected':'Step '+(selected+1)+' selected';
-    if(!project.steps.length){target.append(el('p','Choose Add step to begin a protocol.','empty-state'));return;}
+    if(!project.steps.length){if(!target.children.length)target.append(el('p','Choose Add step to begin a protocol.','empty-state'));return;}
     project.steps.forEach((step,index)=>{
-      const card=el('article',null,'clip');card.setAttribute('role','listitem');card.dataset.id=step.id;card.classList.toggle('selected',step.id===selectedId);card.draggable=!locked();
-      if(run){card.classList.toggle('current',Boolean(run.compiled.actions[run.index]&&run.compiled.actions[run.index].stepId===step.id&&locked()));card.classList.toggle('completed',run.completedSteps.includes(step.id));}
-      const button=el('button',null,'clip-select');button.type='button';button.setAttribute('aria-pressed',String(step.id===selectedId));button.addEventListener('click',()=>selectStep(step.id));
+      const stepId=step.id,card=stable?target.children[index]:el('article',null,'clip');
+      card.setAttribute('role','listitem');card.dataset.id=stepId;card.classList.toggle('selected',stepId===selectedId);card.draggable=!locked()&&!apiBusy;
+      card.classList.toggle('current',Boolean(run&&run.compiled.actions[run.index]&&run.compiled.actions[run.index].stepId===stepId&&locked()));
+      card.classList.toggle('completed',Boolean(run&&run.completedSteps.includes(stepId)));
+      // Keep the button itself attached across a blur-driven value update.
+      // Replacing it between pointer-down and pointer-up consumes that click.
+      const button=stable?card.querySelector('.clip-select'):el('button',null,'clip-select');clear(button);
+      button.type='button';button.setAttribute('aria-pressed',String(stepId===selectedId));
       const order=el('span',String(index+1)+' · '+(step.type==='infuse'?'Infuse':step.type==='wash'?'Wash to waste':'Wait'),'clip-order');
       button.append(order,el('h3',stepTitle(step)));
       if(step.type==='infuse'){
@@ -173,29 +185,35 @@
       }else if(step.type==='wash'){
         button.append(el('span','To '+portName(step.wastePort),'clip-route'),el('span',fmt(step.volumeUl)+' µL × '+step.cycles+' cycle'+(step.cycles===1?'':'s'),'clip-volume'));
       }else button.append(el('span','Pump remains still','clip-route'));
-      card.append(button,el('div',clock(approximateStepTime(step))+' estimated','clip-state'));
-      card.addEventListener('dragstart',event=>{if(locked()||apiBusy){event.preventDefault();return;}draggedId=step.id;event.dataTransfer.setData('text/plain',step.id);event.dataTransfer.effectAllowed='move';card.classList.add('dragging');});
-      card.addEventListener('dragend',()=>{draggedId=null;document.querySelectorAll('.clip').forEach(n=>n.classList.remove('dragging','drop-target'));});
-      card.addEventListener('dragover',event=>{if(!locked()&&!apiBusy&&draggedId&&draggedId!==step.id){event.preventDefault();event.dataTransfer.dropEffect='move';card.classList.add('drop-target');}});
-      card.addEventListener('dragleave',()=>card.classList.remove('drop-target'));
-      card.addEventListener('drop',event=>{event.preventDefault();card.classList.remove('drop-target');if(locked()||apiBusy||!draggedId||draggedId===step.id)return;const from=project.steps.findIndex(s=>s.id===draggedId),to=project.steps.findIndex(s=>s.id===step.id);if(from<0||to<0)return;mutate(()=>{const [moved]=project.steps.splice(from,1);project.steps.splice(to,0,moved);selectedId=moved.id;});draggedId=null;});
-      target.append(card);
+      const state=stable?card.querySelector('.clip-state'):el('div',null,'clip-state');state.textContent=clock(approximateStepTime(step))+' estimated';
+      if(!stable){
+        button.addEventListener('click',()=>selectStep(stepId));card.append(button,state);
+        // Event handlers resolve the current project by ID, not a retained step object.
+        card.addEventListener('dragstart',event=>{if(locked()||apiBusy){event.preventDefault();return;}draggedId=stepId;event.dataTransfer.setData('text/plain',stepId);event.dataTransfer.effectAllowed='move';card.classList.add('dragging');});
+        card.addEventListener('dragend',()=>{draggedId=null;document.querySelectorAll('.clip').forEach(n=>n.classList.remove('dragging','drop-target'));});
+        card.addEventListener('dragover',event=>{if(!locked()&&!apiBusy&&draggedId&&draggedId!==stepId){event.preventDefault();event.dataTransfer.dropEffect='move';card.classList.add('drop-target');}});
+        card.addEventListener('dragleave',()=>card.classList.remove('drop-target'));
+        card.addEventListener('drop',event=>{event.preventDefault();card.classList.remove('drop-target');if(locked()||apiBusy||!draggedId||draggedId===stepId)return;const from=project.steps.findIndex(s=>s.id===draggedId),to=project.steps.findIndex(s=>s.id===stepId);if(from<0||to<0)return;mutate(()=>{const [moved]=project.steps.splice(from,1);project.steps.splice(to,0,moved);selectedId=moved.id;});draggedId=null;});
+        target.append(card);
+      }
     });
   }
   function numericField(parent,step,key,label,min=0,max=null,note=''){
-    const box=el('div',null,'field'),id='field-'+key,lab=el('label',label),input=el('input');lab.htmlFor=id;input.id=id;input.type='number';input.min=String(min);if(max!==null)input.max=String(max);input.step=key==='pulseVolumeUl'?'1':'any';input.value=step[key]===null?'':step[key]===undefined&&key==='pulseVolumeUl'?1:step[key];input.dataset.edit='';input.addEventListener('change',()=>mutate(()=>{step[key]=input.value===''?null:Number(input.value);}));box.append(lab,input);if(note)box.append(el('small',note));parent.append(box);
+    const box=el('div',null,'field'),id='field-'+key,lab=el('label',label),input=el('input');lab.htmlFor=id;input.id=id;input.type='number';input.min=String(min);if(max!==null)input.max=String(max);input.step=key==='pulseVolumeUl'?'1':'any';input.value=step[key]===null?'':step[key]===undefined&&key==='pulseVolumeUl'?1:step[key];input.dataset.edit='';input.addEventListener('change',()=>mutate(()=>{step[key]=input.value===''?null:Number(input.value);}));box.append(lab,input);if(note)box.append(el('small',note));parent.append(box);return box;
   }
   function portField(parent,step,key,label,roles){
     const box=el('div',null,'field'),id='field-'+key,lab=el('label',label),select=el('select');lab.htmlFor=id;select.id=id;select.dataset.edit='';
     for(const port of project.ports){const option=el('option',portName(port.id));option.value=port.id;option.disabled=!roles.includes(port.role)&&step[key]!==port.id;select.append(option);}
-    select.value=step[key];select.addEventListener('change',()=>mutate(()=>{step[key]=Number(select.value);}));box.append(lab,select);parent.append(box);
+    select.value=step[key];select.addEventListener('change',()=>mutate(()=>{step[key]=Number(select.value);}));box.append(lab,select);parent.append(box);return box;
   }
   function stepDetails(id,label,step){
     const details=el('details'),key=step.id+':'+id;details.id=id;details.open=detailsOpen.has(key);details.append(el('summary',label));
     details.addEventListener('toggle',()=>{if(details.open)detailsOpen.add(key);else detailsOpen.delete(key);});return details;
   }
   function renderInspector(){
-    const fields=$('inspector-fields'),readout=$('inspector-readout');clear(fields);clear(readout);const step=project.steps.find(s=>s.id===selectedId);
+    const fields=$('inspector-fields'),readout=$('inspector-readout'),step=project.steps.find(s=>s.id===selectedId);
+    if(step&&step===inspectorStep&&step.type===inspectorType){refreshInspectorValues(step);return;}
+    inspectorStep=step||null;inspectorType=step?step.type:null;clear(fields);clear(readout);
     if(!step){$('inspector-title').textContent='Select a step';$('step-type-badge').textContent='';fields.append(el('p','Add or select a step in the timeline.','secondary small'));return;}
     $('inspector-title').textContent=stepTitle(step);$('step-type-badge').textContent=step.type==='infuse'?'Infuse':step.type==='wash'?'Wash':'Wait';
     if(step.type==='infuse'){
@@ -211,11 +229,11 @@
       sum.append(el('p',fmt(step.volumeUl)+' µL target + '+fmt(step.transitionUl)+' µL displacement'),el('p','Fill '+fmt(total)+' / '+fmt(capacity)+' µL · No refill within step','small'));
       if(total>capacity){const error=el('p','Capacity exceeded. Reduce target or displacement volume.','small');error.setAttribute('role','alert');sum.append(error);}fields.append(sum);
       const pulsed=isPulsed(step),action=deliveryFor(step);
-      if(pulsed){const warning=el('div',null,'pulse-warning');warning.id='step-low-flow-warning';warning.append(el('p',LOW_FLOW_WARNING));if(action&&action.pulse)warning.append(el('p',fmt(action.pulse.pulseVolumeUl)+' µL per pulse · '+fmt(action.pulse.onSeconds)+' s on / '+fmt(action.pulse.offSeconds)+' s off · Ideal timing'));fields.append(warning);}
+      const warning=el('div',null,'pulse-warning');warning.id='step-low-flow-warning';warning.hidden=!pulsed;warning.append(el('p',LOW_FLOW_WARNING));if(action&&action.pulse)warning.append(el('p',fmt(action.pulse.pulseVolumeUl)+' µL per pulse · '+fmt(action.pulse.onSeconds)+' s on / '+fmt(action.pulse.offSeconds)+' s off · Ideal timing'));fields.append(warning);
       const details=stepDetails('delivery-details','Delivery details',step),inner=el('div',null,'detail-fields');
-      if(chipPorts.length!==1||chipPorts[0].id!==step.chipPort)portField(inner,step,'chipPort','Chip inlet',['chip']);
+      const chipField=portField(inner,step,'chipPort','Chip inlet',['chip']);chipField.id='chip-destination-field';chipField.hidden=chipPorts.length===1&&chipPorts[0].id===step.chipPort;
       numericField(inner,step,'transitionUl','Line displacement (µL)',0,null,'Additional volume before the target dose. Calibrate for the tubing and transition zone.');
-      if(pulsed)numericField(inner,step,'pulseVolumeUl','Pulse volume (µL)',1,250,'Whole microlitres; delivery portions use 60 µL/min.');
+      const pulseField=numericField(inner,step,'pulseVolumeUl','Pulse volume (µL)',1,250,'Whole microlitres; delivery portions use 60 µL/min.');pulseField.id='pulse-volume-field';pulseField.hidden=!pulsed;
       numericField(inner,step,'aspirateFlowUlMin','Aspiration / conditioning rate (µL/min)',0.001);
       numericField(inner,step,'conditioningUl','Reagent conditioning volume per cycle (µL)',0);
       numericField(inner,step,'conditioningCycles','Conditioning cycles (0 = off)',0);
@@ -229,6 +247,52 @@
       readout.append(el('p','Cleans the pump and common path to waste. Does not replace liquid in the chip inlet line.'));
     }else{
       const box=el('div',null,'field'),lab=el('label','Step name'),input=el('input');lab.htmlFor='wait-label';input.id='wait-label';input.value=step.label||'';input.maxLength=120;input.dataset.edit='';input.addEventListener('change',()=>mutate(()=>{step.label=input.value.trim();}));box.append(lab,input);fields.append(box);numericField(fields,step,'durationSec','Wait duration (s)',0.001);addReadout(readout,'Duration',clock(step.durationSec));readout.append(el('p','For reaction time or observation. Does not trigger a camera or external device.'));
+    }
+  }
+  function refreshInspectorValues(step){
+    const fields=$('inspector-fields'),readout=$('inspector-readout');
+    $('inspector-title').textContent=stepTitle(step);
+    $('step-type-badge').textContent=step.type==='infuse'?'Infuse':step.type==='wash'?'Wash':'Wait';
+    const roles={sourcePort:['reagent'],chipPort:['chip'],washPort:['wash'],wastePort:['waste']};
+    for(const control of fields.querySelectorAll('input,select')){
+      if(control.id==='wait-label'){control.value=step.label||'';continue;}
+      const key=control.id.slice('field-'.length);
+      if(roles[key]){
+        for(const option of control.querySelectorAll('option')){
+          const port=project.ports.find(item=>item.id===Number(option.value));
+          if(port){option.textContent=portName(port.id);option.disabled=!roles[key].includes(port.role)&&step[key]!==port.id;}
+        }
+        control.value=step[key];
+      }else control.value=step[key]===null?'':step[key]===undefined&&key==='pulseVolumeUl'?1:step[key];
+    }
+    if(step.type==='infuse'){
+      fields.querySelector('.step-destination').textContent='To '+portName(step.chipPort);
+      const total=Number(step.volumeUl)+Number(step.transitionUl),capacity=project.hardware.usableCapacityUl,sum=$('capacity-summary');
+      clear(sum);sum.classList.toggle('over',total>capacity);
+      sum.append(el('p',fmt(step.volumeUl)+' µL target + '+fmt(step.transitionUl)+' µL displacement'),el('p','Fill '+fmt(total)+' / '+fmt(capacity)+' µL · No refill within step','small'));
+      if(total>capacity){const error=el('p','Capacity exceeded. Reduce target or displacement volume.','small');error.setAttribute('role','alert');sum.append(error);}
+      const pulsed=isPulsed(step),action=deliveryFor(step),warning=$('step-low-flow-warning'),chipPorts=project.ports.filter(port=>port.role==='chip');
+      clear(warning);warning.hidden=!pulsed;warning.append(el('p',LOW_FLOW_WARNING));
+      if(action&&action.pulse)warning.append(el('p',fmt(action.pulse.pulseVolumeUl)+' µL per pulse · '+fmt(action.pulse.onSeconds)+' s on / '+fmt(action.pulse.offSeconds)+' s off · Ideal timing'));
+      $('pulse-volume-field').hidden=!pulsed;
+      $('chip-destination-field').hidden=chipPorts.length===1&&chipPorts[0].id===step.chipPort;
+      const temporary=el('div');renderDeliveryPreview(temporary,step);
+      const next=temporary.children[0],existing=$('delivery-preview');
+      if(existing&&next){
+        existing.hidden=false;const summary=existing.querySelector('summary');
+        for(const child of Array.from(existing.children))if(child!==summary)child.remove();
+        for(const child of Array.from(next.children))if(child.tagName!=='SUMMARY')existing.append(child);
+      }else if(next)readout.append(next);
+      else if(existing)existing.hidden=true;
+    }else{
+      clear(readout);
+      if(step.type==='wash'){
+        addReadout(readout,'Total wash volume',fmt(step.volumeUl*step.cycles)+' µL');addReadout(readout,'Estimated time',clock(approximateStepTime(step)));
+        readout.append(el('p','Cleans the pump and common path to waste. Does not replace liquid in the chip inlet line.'));
+      }else{
+        addReadout(readout,'Duration',clock(step.durationSec));
+        readout.append(el('p','For reaction time or observation. Does not trigger a camera or external device.'));
+      }
     }
   }
   function renderDeliveryPreview(parent,step){
