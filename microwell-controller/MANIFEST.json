@@ -14,7 +14,7 @@
     "examples/three_step_example.json": "55ed65a6b95d4c44eb97f072ea087f4e57b069120a80d31ee1ec7f3ab5d1c42e",
     "executor.py": "914cbe405e11cd66c99dcdae15b99b4754f923357b112ca1dcf62006a2f1aaa7",
     "hardware.py": "19c5764d6f4dfe95fbd2fbf8ca698e523881f34a55323db546c013508586ceaa",
-    "install_serial_windows.bat": "1ccff69bbda0822b7410881b4b706ae43b5dfa3e5966a2c977006e786f262a8d",
+    "install_serial_windows.bat": "cde7df59c5be16685a3ce0c5d4259c2e890e3fe66269300d8e97771dcadf440b",
     "modbus.py": "c1bf32194e9459b2a40d413ab2475ca33081d3997bda477f725b3eb5539881da",
     "packaging/README_Windows_zh-TW.txt": "597736b4488bdbfc205468f41a8b0acee951f7a90212831b58ad0b3498d393f8",
     "packaging/Start_Microwell.cmd": "259a3ca06b3f2e68ea6e2e5c00b340b7f7d042ea8f1ef0cc95c80fd66dbd9a65",
