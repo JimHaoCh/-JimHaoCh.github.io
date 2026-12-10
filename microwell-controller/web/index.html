@@ -6,18 +6,23 @@
   <meta name="color-scheme" content="light dark">
   <title>Microwell Flow · Protocol editor</title>
   <link rel="stylesheet" href="style.css">
+  <script src="i18n.js" defer></script>
   <script src="core.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
   <div class="app-shell">
     <header class="app-header">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">μ</span><h1>Microwell Flow</h1><span class="version">v0.1.2</span></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">μ</span><h1>Microwell Flow</h1><span class="version">v0.1.3</span></div>
       <nav class="app-tabs" aria-label="Workspaces">
         <button class="tab active" type="button" data-tab="protocol" aria-current="page">Protocol</button>
         <button class="tab" type="button" data-tab="run">Run</button>
         <button class="tab" type="button" data-tab="setup">Setup</button>
       </nav>
+      <div class="language-switch" role="group" aria-label="Interface language">
+        <button type="button" id="lang-zh" lang="zh-Hant" aria-pressed="true">繁中</button>
+        <button type="button" id="lang-en" lang="en" aria-pressed="false">English</button>
+      </div>
     </header>
 
     <section id="active-run-strip" class="active-run-strip" aria-label="Current execution" hidden>
@@ -51,7 +56,7 @@
             <p class="secondary small timing-note">Estimated timing includes filling and pulse intervals; excludes valve, communication and position-confirmation delays.</p>
             <div class="validation-box" id="validation-box" hidden><h3 id="validation-title">Protocol check</h3><ul id="validation-list"></ul></div>
           </section>
-          <aside class="inspector" aria-label="Selected step settings">
+          <aside id="step-inspector" class="inspector" aria-label="Selected step settings">
             <div class="section-heading"><div><p class="eyebrow">Step settings</p><h2 id="inspector-title">Select a step</h2></div><span id="step-type-badge" class="type-badge"></span></div>
             <div id="inspector-fields"></div>
             <div id="inspector-readout" class="inspector-readout"></div>
@@ -62,6 +67,12 @@
       <section id="review-panel" class="panel review-panel" aria-label="Hardware run review" hidden>
         <div class="section-heading"><div><h2>Review hardware run</h2><p>Check the protocol, connections and initial fluid state.</p></div><button type="button" id="review-back">Back to Protocol</button></div>
         <div id="review-summary" class="review-summary"></div>
+        <section class="supply-panel" aria-labelledby="supply-title">
+          <h3 id="supply-title">Volume needed at each port</h3>
+          <table class="supply-table"><thead><tr><th scope="col">Port</th><th scope="col">Fluid / destination</th><th scope="col">Planned draw</th><th scope="col">Direct waste</th></tr></thead><tbody id="supply-rows"></tbody></table>
+          <p class="secondary small">Calculated from this protocol. Allow separately for manual priming and reservoir residual volume.</p>
+        </section>
+        <p id="review-hardware-limits" class="pulse-warning" role="status" hidden></p>
         <p id="review-warning" class="pulse-warning" hidden>Below 60 µL/min, delivery is pulsed and may be unstable. The set rate is a time average.</p>
         <p id="review-connection" class="secondary"></p>
         <fieldset class="run-checks"><legend>Confirm before each start</legend>
@@ -78,13 +89,15 @@
         <section id="simulation-monitor" aria-label="Simulation monitor">
           <div class="run-controls"><label class="speed-label">Playback speed <select id="simulation-speed"><option value="1">1×</option><option value="10">10×</option><option value="60" selected>60×</option><option value="600">600×</option></select></label><button type="button" id="pause-simulation" disabled>Pause after step</button></div>
           <div class="execution-state"><span class="mode-label">Simulation</span><h3 id="run-state" role="status">No simulation started</h3><p id="run-current" class="secondary">Edit a protocol, then select Simulate.</p>
+            <p class="live-port"><span>Modeled valve port</span> <strong id="sim-active-port">—</strong></p>
             <div class="run-values"><div><span>Simulated new reagent total</span><strong id="run-dose">0 µL</strong></div><div><span>Simulation time</span><strong id="run-clock">00:00</strong></div><div><span>Target average flow</span><strong id="run-average-flow">—</strong></div></div>
           </div>
           <details class="monitor-details"><summary>Position details &amp; events</summary><div class="detail-values"><span>Simulated valve <b id="run-valve">Not selected</b></span><span>Simulated pump content <b id="run-piston">0 µL</b></span><span>Model instantaneous flow <b id="run-instant-flow">0 µL/min</b></span></div><div class="section-heading"><p class="secondary small">Names are captured when the run starts.</p><button type="button" id="export-log" disabled>Export simulation log</button></div><ol id="log-list"><li class="secondary">No simulation events.</li></ol></details>
         </section>
         <section id="hardware-monitor" aria-label="Hardware run monitor" hidden>
           <div class="run-controls"><span class="mode-label">Hardware</span><button id="refresh-hardware" type="button">Refresh run status</button></div>
-          <div class="execution-state"><h3 id="hardware-run-state" role="status">No hardware run loaded</h3><p id="hardware-current-route" class="secondary">Device status has not been checked.</p><p id="hardware-current-phase" class="phase-label">—</p>
+          <div class="execution-state"><h3 id="hardware-run-state" class="run-context" role="status">No hardware run loaded</h3><p id="hardware-current-route" class="secondary">Device status has not been checked.</p><p id="hardware-current-phase" class="phase-label">—</p>
+            <p class="live-port"><span>Valve port readback</span> <strong id="hardware-active-port">—</strong></p>
             <div class="run-values"><div><span>New reagent estimate · Protocol total</span><strong id="hardware-volume">—</strong><small>From pump position</small></div><div><span>Elapsed time</span><strong id="hardware-elapsed">—</strong></div><div><span>Target average flow</span><strong id="hardware-average-flow">—</strong></div></div>
             <p id="hardware-displacement" class="secondary small"></p>
           </div>
@@ -105,7 +118,7 @@
             </div>
             <fieldset class="bus-selection"><legend>RS485 wiring</legend><label><input type="radio" name="bus-mode" value="isolated"> Separate USB adapters, or one device connected</label><label><input type="radio" name="bus-mode" value="shared"> Shared adapter with different device addresses</label><p id="bus-warning" class="secondary small">Choose the actual wiring before reading devices. Addresses are never changed automatically.</p></fieldset>
             <details class="setup-details"><summary>Connection details</summary><div class="device-fields"><label for="pump-baud">Pump baud rate<select id="pump-baud" data-edit><option value="9600">9600</option></select></label><label for="valve-baud">Valve baud rate<select id="valve-baud" data-edit><option value="9600">9600</option></select></label></div><p class="secondary small">8N1 · Initial address 128 must be checked on each device separately. Address 127 is not used.</p><dl class="device-facts"><dt>Pump</dt><dd>HC-ZS-2-250-A-P2-1-4-R</dd><dt>Valve</dt><dd>HC-JYF-X1-1.6-8-4-R</dd></dl></details>
-            <details class="setup-details"><summary>Diagnostics &amp; manual stop</summary><p class="secondary small">Read status does not home, rotate the valve or pump fluid. STOP acknowledgement alone does not confirm physical stopping.</p><button type="button" id="stop-pump" class="danger">Send one pump STOP</button><pre id="diagnostic-output">No diagnostic query.</pre></details>
+            <details class="setup-details"><summary>Diagnostics &amp; manual stop</summary><p class="secondary small">Read status does not home, rotate the valve or pump fluid. STOP acknowledgement alone does not confirm physical stopping.</p><button type="button" id="stop-pump" class="danger">Send one pump STOP</button><p id="diagnostic-summary" class="secondary small" role="status"></p><details><summary>Raw device response</summary><pre id="diagnostic-output">No diagnostic query.</pre></details></details>
           </section>
         </div>
       </section>

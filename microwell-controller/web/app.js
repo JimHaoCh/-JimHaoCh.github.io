@@ -3,6 +3,11 @@
   'use strict';
   const Core = window.MicrowellCore;
   const $ = id => document.getElementById(id);
+  const UI = window.MicrowellI18n;
+  const msg = UI.message;
+  const inspector = $('step-inspector');
+  const workspace = document.querySelector('.workspace');
+  const narrow = window.matchMedia ? window.matchMedia('(max-width: 800px)') : null;
   const STORAGE_KEY = 'microwell-flow-project-v1';
   const LOW_FLOW_WARNING = 'Below 60 µL/min, delivery is pulsed and may be unstable. The set rate is a time average.';
   const ROLES = {reagent:'Reagent',wash:'Wash',chip:'Chip inlet',waste:'Waste',unused:'Unused'};
@@ -10,7 +15,7 @@
   const uid = () => window.crypto && crypto.randomUUID ? crypto.randomUUID() : 'step-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
   const fmt = value => Number.isFinite(value) ? Number(value.toFixed(3)).toLocaleString('en-US',{maximumFractionDigits:3}) : 'Not set';
   const clock = seconds => {if(!Number.isFinite(seconds)||seconds<0)return 'Not set';const n=Math.floor(seconds),h=Math.floor(n/3600),m=Math.floor(n%3600/60),s=n%60;return (h?String(h).padStart(2,'0')+':':'')+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');};
-  const el = (tag,text,className) => {const node=document.createElement(tag);if(text!==undefined&&text!==null)node.textContent=text;if(className)node.className=className;return node;};
+  const el = (tag,text,className) => {const node=document.createElement(tag);if(text!==undefined&&text!==null)UI.put(node,text);if(className)node.className=className;return node;};
   let project, selectedId=null, undoStack=[], redoStack=[], inspected=false, run=null, lastRecord=null, animationId=null, draggedId=null;
   let apiInfo=null, apiBusy=false, activeTab='protocol', unsaved=false;
   let monitorMode='simulation', manualStopWarning='';
@@ -18,19 +23,33 @@
   const detailsOpen=new Set(), deviceProbe={pump:null,valve:null};
   let hardwareStatus=null,hardwareTimer=null,hardwareStarting=false,hardwareDiscovering=false,hardwareStopRequested=false,hardwareFollow=false,hardwareEpoch=0;
   const HARDWARE_STATES=['idle','preflight','running','stopping','completed','stopped','fault'];
-  if(!Core){$('notice').hidden=false;$('notice').textContent='core.js is missing. Keep the complete program folder together, then open index.html.';$('notice').classList.add('error');return;}
+  if(!Core){$('notice').hidden=false;UI.put($('notice'),'core.js is missing. Keep the complete program folder together, then open index.html.');$('notice').classList.add('error');return;}
   project=Core.defaultProject();
-  try{const saved=localStorage.getItem(STORAGE_KEY);if(saved){project=Core.parse(saved);$('save-status').textContent='Restored the previous draft from this browser.';}}catch(error){$('save-status').textContent='Draft was not restored: '+error.message;$('save-status').classList.add('error');}
+  // Only a newly created example takes names from the current language.
+  // A restored draft or imported project's strings are experiment data.
+  project.name=UI.display(project.name);
+  for(const port of project.ports) port.name=UI.display(port.name);
+  try{const saved=localStorage.getItem(STORAGE_KEY);if(saved){project=Core.parse(saved);UI.put($('save-status'),'Restored the previous draft from this browser.');}}catch(error){UI.put($('save-status'),'Draft was not restored: '+error.message);$('save-status').classList.add('error');}
   selectedId=project.steps.length?project.steps[0].id:null;
 
   function hardwareActive(){return hardwareStarting||Boolean(hardwareStatus&&['preflight','running','stopping','unknown'].includes(hardwareStatus.state));}
   function locked(){return Boolean(run&&(run.running||run.paused))||hardwareActive()||hardwareDiscovering;}
   function portName(id,source=project){const p=source.ports.find(port=>port.id===Number(id));return 'P'+id+' · '+(p&&p.name?p.name:'Unnamed');}
-  function stepTitle(step,source=project){if(step.type==='infuse')return portName(step.sourcePort,source);if(step.type==='wash')return 'Wash · '+portName(step.washPort,source);return step.label||'Wait';}
-  function showNotice(message,error=false){$('notice').textContent=message;$('notice').classList.toggle('error',error);$('notice').hidden=!message;}
+  function stepTitle(step,source=project){
+    if(step.type==='infuse')return UI.raw(portName(step.sourcePort,source));
+    if(step.type==='wash')return msg('Wash · {0}',portName(step.washPort,source));
+    return UI.raw(step.label||'');
+  }
+  function routeDescription(step,source){
+    const route=step.type==='wait'?step.label:step.type==='wash'
+      ? portName(step.washPort,source)+' → '+portName(step.wastePort,source)
+      : portName(step.sourcePort,source)+' → '+portName(step.chipPort,source);
+    return msg('Step {0} of {1} · {2}',source.steps.indexOf(step)+1,source.steps.length,route);
+  }
+  function showNotice(message,error=false){UI.put($('notice'),error&&message&&typeof message==='string'?UI.report(message):message);$('notice').classList.toggle('error',error);$('notice').hidden=!message;}
   function saveDraft(){
-    if(readValidation().errors.length){unsaved=true;$('save-status').textContent='The draft has missing or conflicting settings and was not saved. The previous valid draft is retained.';$('save-status').classList.add('error');return;}
-    try{localStorage.setItem(STORAGE_KEY,JSON.stringify(project));unsaved=false;$('save-status').textContent='Draft saved in this browser · '+new Date().toLocaleTimeString('en-US');$('save-status').classList.remove('error');}catch(error){unsaved=true;$('save-status').textContent='This browser could not save the draft. Use File → Export JSON to keep a backup.';$('save-status').classList.add('error');}
+    if(readValidation().errors.length){unsaved=true;UI.put($('save-status'),'The draft has missing or conflicting settings and was not saved. The previous valid draft is retained.');$('save-status').classList.add('error');return;}
+    try{localStorage.setItem(STORAGE_KEY,JSON.stringify(project));unsaved=false;UI.put($('save-status'),'Draft saved in this browser · '+new Date().toLocaleTimeString('en-US'));$('save-status').classList.remove('error');}catch(error){unsaved=true;UI.put($('save-status'),'This browser could not save the draft. Use File → Export JSON to keep a backup.');$('save-status').classList.add('error');}
   }
   function remember(){undoStack.push(JSON.stringify(project));if(undoStack.length>80)undoStack.shift();redoStack=[];}
   function mutate(fn){
@@ -66,31 +85,70 @@
     const uncertain=Boolean(data&&['stopping','stopped','fault','unknown'].includes(data.state)&&!data.physicalStopConfirmed);
     const failed=Boolean(data&&data.state==='fault');
     const hasHardware=hardwareActive()||uncertain||failed||Boolean(manualStopWarning);
+    $('active-run-strip').dataset.mode=hardwareActive()||(!simActive&&hasHardware)?'hardware':'simulation';
     $('active-run-strip').hidden=!(simActive||hasHardware);
     $('stop-hardware').hidden=!hardwareActive();$('stop-simulation').hidden=!simActive;
-    $('global-mode').textContent=hardwareActive()||(!simActive&&hasHardware)?'Hardware':'Simulation';
-    if(hardwareStarting)$('global-run-state').textContent='Starting hardware run · Awaiting service response';
+    UI.put($('global-mode'),hardwareActive()||(!simActive&&hasHardware)?'Hardware':'Simulation');
+    if(hardwareStarting)UI.put($('global-run-state'),'Starting hardware run · Awaiting service response');
     else if(hardwareActive()||(!simActive&&hasHardware)){
-      $('global-run-state').textContent=data&&data.state==='unknown'?'Status unknown · Physical stop unconfirmed':uncertain?'Physical stop unconfirmed':manualStopWarning&&!hardwareActive()?'Manual STOP · Physical stop unconfirmed':$('hardware-run-state').textContent;
-    }else $('global-run-state').textContent=$('run-state').textContent;
+      UI.put($('global-run-state'),data&&data.state==='unknown'?'Status unknown · Physical stop unconfirmed':uncertain?'Physical stop unconfirmed':manualStopWarning&&!hardwareActive()?'Manual STOP · Physical stop unconfirmed':UI.source($('hardware-run-state')));
+    }else UI.put($('global-run-state'),UI.source($('run-state')));
     let alert='';
     if(data&&data.state==='unknown')alert='Device status unknown. Start and stop commands were not retried. Physical stop is unconfirmed. Refresh run status and check the device.';
-    else if(uncertain)alert=(failed?'Hardware fault: '+(data.error||'Further actions were cancelled.')+' ':'')+(data.stopAcknowledged?'STOP acknowledged. ':'Stop acknowledgement is unconfirmed. ')+'Physical stop is unconfirmed. Check the device before continuing.';
+    else if(uncertain){
+      const ack=UI.system(data.stopAcknowledged?'STOP acknowledged.':'Stop acknowledgement is unconfirmed.');
+      const physical=UI.system('Physical stop is unconfirmed. Check the device before continuing.');
+      alert=failed?msg('Hardware fault: {0} {1} {2}',UI.system(data.error||'Further actions were cancelled.'),ack,physical):msg('{0} {1}',ack,physical);
+    }
     else if(failed)alert='Hardware run fault: '+(data.error||'Further actions were cancelled.');
     else if(manualStopWarning&&!hardwareActive())alert=manualStopWarning;
-    $('global-run-alert').textContent=alert;$('global-run-alert').hidden=!alert;
+    UI.put($('global-run-alert'),alert);$('global-run-alert').hidden=!alert;
   }
+  function hardwareLimits(){
+    return project.steps.flatMap(step=>Core.hardwareStepIssues(step));
+  }
+
+  function renderSupply(compiled){
+    const body=$('supply-rows');
+    clear(body);
+    if(!compiled)return;
+    const discharge=new Map();
+    for(const action of compiled.actions){
+      if(action.type==='dispense'&&['wash','conditioning'].includes(action.phase)){
+        discharge.set(action.portId,(discharge.get(action.portId)||0)+action.volumeUl);
+      }
+    }
+    for(const port of project.ports){
+      const draw=compiled.perPortConsumption[port.id],waste=discharge.get(port.id)||0;
+      if(!draw&&!waste)continue;
+      const row=el('tr');
+      const id=el('th','P'+port.id);
+      id.setAttribute('scope','row');
+      row.append(id,el('td',UI.raw(port.name)),el('td',draw?fmt(draw)+' µL':'—'),el('td',waste?fmt(waste)+' µL':'—'));
+      body.append(row);
+    }
+    if(!body.children.length){
+      const row=el('tr'),cell=el('td','No liquid is drawn or sent to waste in this protocol.');
+      cell.setAttribute('colspan','4');row.append(cell);body.append(row);
+    }
+  }
+
   function renderReview(){
     const box=$('review-summary');clear(box);const compiled=compiledOrNull();
-    box.append(el('h3',project.name));
+    renderSupply(compiled);
+    const limits=hardwareLimits(),limitNote=$('review-hardware-limits');
+    limitNote.hidden=!limits.length;
+    UI.put(limitNote,UI.lines(limits.map(issue=>msg('Step {0} · {1}',project.steps.findIndex(step=>step.id===issue.stepId)+1,UI.system(issue.message)))));
+    box.append(el('h3',UI.raw(project.name)));
     if(compiled)box.append(el('p',project.steps.length+' steps · '+fmt(compiled.totalDoseUl)+' µL new reagent · Estimated '+clock(compiled.totalSeconds),'secondary'));
     const list=el('ol');
     for(const step of project.steps){
-      const item=el('li');item.append(el('strong',step.type==='infuse'?'Infuse · '+portName(step.sourcePort)+' → '+portName(step.chipPort):step.type==='wash'?'Wash · '+portName(step.washPort)+' → '+portName(step.wastePort):step.label||'Wait'));
+      const item=el('li');item.append(el('strong',step.type==='infuse'?msg('Infuse · {0} → {1}',portName(step.sourcePort),portName(step.chipPort)):step.type==='wash'?msg('Wash · {0} → {1}',portName(step.washPort),portName(step.wastePort)):UI.raw(step.label||'Wait')));
       item.append(el('p',step.type==='infuse'?fmt(step.volumeUl)+' µL target + '+fmt(step.transitionUl)+' µL displacement · '+fmt(step.flowUlMin)+' µL/min average':step.type==='wash'?fmt(step.volumeUl)+' µL × '+step.cycles+' cycles':clock(step.durationSec),'secondary small'));list.append(item);
     }
     box.append(list);$('review-warning').hidden=!project.steps.some(isPulsed);
-    $('review-connection').textContent=location.protocol==='file:'?'Offline file: hardware execution requires Start_Microwell.cmd.': ['pump','valve'].map(device=>(device==='pump'?'Pump: ':'Valve: ')+($(device+'-probe-state').textContent||'Not checked')).join(' · ')+'. Start performs fresh device and initial-position checks.';
+    UI.put($('review-connection'),location.protocol==='file:'?'Offline file: hardware execution requires Start_Microwell.cmd.':
+      msg('Pump: {0} · Valve: {1}. Start performs fresh device and initial-position checks.',UI.system(UI.source($('pump-probe-state'))),UI.system(UI.source($('valve-probe-state')))));
   }
   function openReview(){
     if(locked()||apiBusy)return;
@@ -104,7 +162,7 @@
     let message='Choose the actual wiring before reading devices. Addresses are never changed automatically.',error=false;
     if(same&&a.address===b.address){message='Address conflict: both devices use the same serial port and address. Verify them separately or use separate adapters.';error=true;}
     else if(mode&&mode.value==='shared'&&(!same||a.baudrate!==b.baudrate)){message='A shared bus requires the same serial port and baud rate, with different device addresses.';error=true;}
-    $('bus-warning').textContent=message;$('bus-warning').classList.toggle('error',error);
+    UI.put($('bus-warning'),message);$('bus-warning').classList.toggle('error',error);
   }
   function closeCommandMenus(){document.querySelectorAll('.command-menu').forEach(menu=>{menu.open=false;});}
 
@@ -130,19 +188,19 @@
     $('open-project').disabled=editingLocked;$('file-input').disabled=editingLocked;
     $('run-simulation').disabled=editingLocked;$('review-run').disabled=editingLocked;
     $('pause-simulation').disabled=!run||(!run.running&&!run.paused);
-    $('pause-simulation').textContent=run&&run.paused?'Resume simulation':run&&run.pauseRequested?'Pause after step requested':'Pause after step';
+    UI.put($('pause-simulation'),run&&run.paused?'Resume simulation':run&&run.pauseRequested?'Pause after step requested':'Pause after step');
     $('stop-simulation').disabled=!run||(!run.running&&!run.paused);
     $('export-log').disabled=!lastRecord;
     $('probe-pump').disabled=offline||apiBusy||busy;$('probe-valve').disabled=offline||apiBusy||busy;$('refresh-ports').disabled=offline||apiBusy||hardwareActive();
     $('stop-pump').disabled=offline||apiBusy||hardwareActive();
-    $('run-hardware').disabled=offline||editingLocked;
+    $('run-hardware').disabled=offline||editingLocked||hardwareLimits().length>0;
     $('stop-hardware').disabled=apiBusy||!hardwareActive()||hardwareStopRequested;
     $('refresh-hardware').disabled=offline||apiBusy||hardwareDiscovering;
     $('export-hardware-log').disabled=!hardwareStatus||hardwareStatus.state==='idle';
     for(const id of ['routing','primed','pulsed'])$('ack-'+id).disabled=editingLocked;
     for(const device of ['pump','valve'])for(const field of ['port','address','baud'])$(device+'-'+field).disabled=busy||apiBusy;
     document.querySelectorAll('input[name="bus-mode"]').forEach(n=>n.disabled=editingLocked);
-    document.querySelectorAll('.clip').forEach(node=>{node.draggable=!editingLocked;});renderGlobalRunState();
+    document.querySelectorAll('.clip').forEach(node=>{node.draggable=!editingLocked&&!(narrow&&narrow.matches&&node.dataset.id===selectedId);});renderGlobalRunState();
   }
   function renderPorts(){
     const grid=$('port-grid');
@@ -154,23 +212,31 @@
     for(const port of project.ports){
       const row=el('tr');
       const number=el('td','P'+port.id);
-      const nameCell=el('td'),input=el('input');input.id='port-name-'+port.id;input.value=port.name;input.maxLength=Core.LIMITS.name;input.autocomplete='off';input.dataset.edit='';input.setAttribute('aria-label','Name for port '+port.id);input.addEventListener('change',()=>mutate(()=>{port.name=input.value.trim();}));nameCell.append(input);
-      const roleCell=el('td'),select=el('select');select.id='port-role-'+port.id;select.dataset.edit='';select.setAttribute('aria-label','Role for port '+port.id);
+      const nameCell=el('td'),input=el('input');input.id='port-name-'+port.id;input.value=port.name;input.maxLength=Core.LIMITS.name;input.autocomplete='off';input.dataset.edit='';UI.attr(input,'aria-label','Name for port '+port.id);input.addEventListener('change',()=>mutate(()=>{port.name=input.value.trim();}));nameCell.append(input);
+      const roleCell=el('td'),select=el('select');select.id='port-role-'+port.id;select.dataset.edit='';UI.attr(select,'aria-label','Role for port '+port.id);
       for(const [value,text] of Object.entries(ROLES)){const option=el('option',text);option.value=value;select.append(option);}
       select.value=port.role;select.addEventListener('change',()=>mutate(()=>{port.role=select.value;}));roleCell.append(select);
       row.append(number,nameCell,roleCell);grid.append(row);
     }
   }
   function approximateStepTime(step){if(step.type==='wait')return step.durationSec;let value=0;if(step.type==='infuse'){value=(step.volumeUl+step.transitionUl)/step.flowUlMin*60+(step.volumeUl+step.transitionUl)/step.aspirateFlowUlMin*60;value+=(step.conditioningUl||0)*(step.conditioningCycles||0)/step.aspirateFlowUlMin*120;}else value=step.cycles*step.volumeUl*(1/step.flowUlMin+1/step.aspirateFlowUlMin)*60;return value;}
+  function positionInspector(){
+    const card=narrow&&narrow.matches?document.querySelector('.clip.selected'):null;
+    const parent=card||workspace;
+    if(inspector.parentNode!==parent)parent.appendChild(inspector);
+    inspector.classList.toggle('inline-editor',Boolean(card));
+  }
+  if(narrow)narrow.addEventListener('change',positionInspector);
+
   function renderClips(){
     const target=$('clips');
     const stable=target.children.length===project.steps.length&&project.steps.every((step,index)=>target.children[index].dataset.id===step.id);
-    if(!stable)clear(target);
-    const selected=project.steps.findIndex(step=>step.id===selectedId);$('selection-label').textContent=selected<0?'No step selected':'Step '+(selected+1)+' selected';
+    if(!stable){if(inspector.parentNode!==workspace)workspace.appendChild(inspector);clear(target);}
+    const selected=project.steps.findIndex(step=>step.id===selectedId);UI.put($('selection-label'),selected<0?'No step selected':'Step '+(selected+1)+' selected');
     if(!project.steps.length){if(!target.children.length)target.append(el('p','Choose Add step to begin a protocol.','empty-state'));return;}
     project.steps.forEach((step,index)=>{
       const stepId=step.id,card=stable?target.children[index]:el('article',null,'clip');
-      card.setAttribute('role','listitem');card.dataset.id=stepId;card.classList.toggle('selected',stepId===selectedId);card.draggable=!locked()&&!apiBusy;
+      card.setAttribute('role','listitem');card.dataset.id=stepId;card.classList.toggle('selected',stepId===selectedId);card.draggable=!locked()&&!apiBusy&&!(narrow&&narrow.matches&&stepId===selectedId);
       card.classList.toggle('current',Boolean(run&&run.compiled.actions[run.index]&&run.compiled.actions[run.index].stepId===stepId&&locked()));
       card.classList.toggle('completed',Boolean(run&&run.completedSteps.includes(stepId)));
       // Keep the button itself attached across a blur-driven value update.
@@ -178,14 +244,18 @@
       const button=stable?card.querySelector('.clip-select'):el('button',null,'clip-select');clear(button);
       button.type='button';button.setAttribute('aria-pressed',String(stepId===selectedId));
       const order=el('span',String(index+1)+' · '+(step.type==='infuse'?'Infuse':step.type==='wash'?'Wash to waste':'Wait'),'clip-order');
-      button.append(order,el('h3',stepTitle(step)));
+      const title=step.type==='wait'?UI.raw(step.label):step.type==='infuse'
+        ? portName(step.sourcePort)+' → '+portName(step.chipPort)
+        : portName(step.washPort)+' → '+portName(step.wastePort);
+      button.append(order,el('h3',title));
+      card.dataset.kind=step.type;
       if(step.type==='infuse'){
         button.append(el('span',fmt(step.volumeUl)+' µL · '+fmt(step.flowUlMin)+' µL/min avg','clip-volume'));
         if(isPulsed(step))button.append(el('span','Pulsed','pulsed-badge'));
       }else if(step.type==='wash'){
-        button.append(el('span','To '+portName(step.wastePort),'clip-route'),el('span',fmt(step.volumeUl)+' µL × '+step.cycles+' cycle'+(step.cycles===1?'':'s'),'clip-volume'));
+        button.append(el('span',fmt(step.volumeUl)+' µL × '+step.cycles+' cycle'+(step.cycles===1?'':'s'),'clip-volume'));
       }else button.append(el('span','Pump remains still','clip-route'));
-      const state=stable?card.querySelector('.clip-state'):el('div',null,'clip-state');state.textContent=clock(approximateStepTime(step))+' estimated';
+      const state=stable?card.querySelector('.clip-state'):el('div',null,'clip-state');UI.put(state,clock(approximateStepTime(step))+' estimated');
       if(!stable){
         button.addEventListener('click',()=>selectStep(stepId));card.append(button,state);
         // Event handlers resolve the current project by ID, not a retained step object.
@@ -197,9 +267,18 @@
         target.append(card);
       }
     });
+    positionInspector();
   }
   function numericField(parent,step,key,label,min=0,max=null,note=''){
-    const box=el('div',null,'field'),id='field-'+key,lab=el('label',label),input=el('input');lab.htmlFor=id;input.id=id;input.type='number';input.min=String(min);if(max!==null)input.max=String(max);input.step=key==='pulseVolumeUl'?'1':'any';input.value=step[key]===null?'':step[key]===undefined&&key==='pulseVolumeUl'?1:step[key];input.dataset.edit='';input.addEventListener('change',()=>mutate(()=>{step[key]=input.value===''?null:Number(input.value);}));box.append(lab,input);if(note)box.append(el('small',note));parent.append(box);return box;
+    const box=el('div',null,'field'),id='field-'+key,lab=el('label',label),input=el('input');lab.htmlFor=id;input.id=id;input.type='number';input.min=String(min);if(max!==null)input.max=String(max);input.step=key==='pulseVolumeUl'?'1':'any';input.value=step[key]===null?'':step[key]===undefined&&key==='pulseVolumeUl'?1:step[key];input.dataset.edit='';input.addEventListener('change',()=>mutate(()=>{step[key]=input.value===''?null:Number(input.value);}));box.append(lab,input);if(note)box.append(el('small',note));
+    const hint=el('small',null,'field-hint');hint.id='hint-'+key;hint.hidden=true;hint.setAttribute('aria-live','polite');box.append(hint);
+    input.setAttribute('aria-describedby',hint.id);
+    if(step.type==='infuse'&&key==='flowUlMin'){
+      const pulse=el('p',null,'pulse-warning');pulse.id='step-low-flow-warning';pulse.hidden=true;
+      box.append(pulse);input.setAttribute('aria-describedby',hint.id+' '+pulse.id);
+    }
+    input.addEventListener('input',()=>updateFieldHint(input,step,key,input.value===''?null:Number(input.value)));
+    parent.append(box);return box;
   }
   function portField(parent,step,key,label,roles){
     const box=el('div',null,'field'),id='field-'+key,lab=el('label',label),select=el('select');lab.htmlFor=id;select.id=id;select.dataset.edit='';
@@ -210,15 +289,43 @@
     const details=el('details'),key=step.id+':'+id;details.id=id;details.open=detailsOpen.has(key);details.append(el('summary',label));
     details.addEventListener('toggle',()=>{if(details.open)detailsOpen.add(key);else detailsOpen.delete(key);});return details;
   }
+  function stepRoute(step){
+    const source=portName(step.type==='wash'?step.washPort:step.sourcePort);
+    const destination=portName(step.type==='wash'?step.wastePort:step.chipPort);
+    return msg('① Aspirate from {0}   ② To {1}',source,destination);
+  }
+
+  function updateFieldHint(input,step,field,value){
+    const draft=Object.assign({},step,{[field]:value});
+    const issue=Core.hardwareStepIssues(draft).find(item=>item.field===field);
+    const hint=$('hint-'+field);
+    if(!hint)return;
+    let message=issue?issue.message:'';
+    if(step.type==='infuse'&&field==='flowUlMin'){
+      const warning=$('step-low-flow-warning'),pulsed=value>=1&&value<60;
+      if(warning){
+        warning.hidden=!pulsed;
+        const fill=Number(step.volumeUl)+Number(step.transitionUl);
+        const pulse=Math.min(Number(step.pulseVolumeUl??1),fill);
+        UI.put(warning,pulsed&&pulse>0?msg('Pulsed average · {0} µL per pulse · ideal {1} s on / {2} s off. Flow may be unstable.',
+          fmt(pulse),fmt(pulse),fmt(pulse*(60/value-1))):LOW_FLOW_WARNING);
+      }
+      if(value===60||value===120)message='Continuous delivery · hardware rate supported.';
+    }
+    hint.hidden=!message;
+    hint.classList.toggle('model-only',Boolean(issue));
+    UI.put(hint,message);
+  }
+
   function renderInspector(){
     const fields=$('inspector-fields'),readout=$('inspector-readout'),step=project.steps.find(s=>s.id===selectedId);
     if(step&&step===inspectorStep&&step.type===inspectorType){refreshInspectorValues(step);return;}
     inspectorStep=step||null;inspectorType=step?step.type:null;clear(fields);clear(readout);
-    if(!step){$('inspector-title').textContent='Select a step';$('step-type-badge').textContent='';fields.append(el('p','Add or select a step in the timeline.','secondary small'));return;}
-    $('inspector-title').textContent=stepTitle(step);$('step-type-badge').textContent=step.type==='infuse'?'Infuse':step.type==='wash'?'Wash':'Wait';
+    if(!step){UI.put($('inspector-title'),'Select a step');UI.put($('step-type-badge'),'');fields.append(el('p','Add or select a step in the timeline.','secondary small'));return;}
+    UI.put($('inspector-title'),step.type==='wait'?UI.raw(step.label):stepTitle(step));UI.put($('step-type-badge'),step.type==='infuse'?'Infuse':step.type==='wash'?'Wash to waste':'Wait');
     if(step.type==='infuse'){
       const chipPorts=project.ports.filter(port=>port.role==='chip');
-      fields.append(el('p','To '+portName(step.chipPort),'step-destination'));
+      fields.append(el('p',stepRoute(step),'step-destination'));
       const primary=el('div',null,'primary-fields');primary.id='infuse-primary-fields';
       portField(primary,step,'sourcePort','Source',['reagent']);
       numericField(primary,step,'volumeUl','Target volume (µL)',0.001);
@@ -228,8 +335,7 @@
       const sum=el('div',null,'capacity-summary');sum.id='capacity-summary';sum.classList.toggle('over',total>capacity);
       sum.append(el('p',fmt(step.volumeUl)+' µL target + '+fmt(step.transitionUl)+' µL displacement'),el('p','Fill '+fmt(total)+' / '+fmt(capacity)+' µL · No refill within step','small'));
       if(total>capacity){const error=el('p','Capacity exceeded. Reduce target or displacement volume.','small');error.setAttribute('role','alert');sum.append(error);}fields.append(sum);
-      const pulsed=isPulsed(step),action=deliveryFor(step);
-      const warning=el('div',null,'pulse-warning');warning.id='step-low-flow-warning';warning.hidden=!pulsed;warning.append(el('p',LOW_FLOW_WARNING));if(action&&action.pulse)warning.append(el('p',fmt(action.pulse.pulseVolumeUl)+' µL per pulse · '+fmt(action.pulse.onSeconds)+' s on / '+fmt(action.pulse.offSeconds)+' s off · Ideal timing'));fields.append(warning);
+      const pulsed=isPulsed(step);
       const details=stepDetails('delivery-details','Delivery details',step),inner=el('div',null,'detail-fields');
       const chipField=portField(inner,step,'chipPort','Chip inlet',['chip']);chipField.id='chip-destination-field';chipField.hidden=chipPorts.length===1&&chipPorts[0].id===step.chipPort;
       numericField(inner,step,'transitionUl','Line displacement (µL)',0,null,'Additional volume before the target dose. Calibrate for the tubing and transition zone.');
@@ -241,6 +347,7 @@
       details.append(inner);fields.append(details);
       renderDeliveryPreview(readout,step);
     }else if(step.type==='wash'){
+      fields.append(el('p',stepRoute(step),'step-destination'));
       portField(fields,step,'washPort','Wash source',['wash']);portField(fields,step,'wastePort','Waste port',['waste']);numericField(fields,step,'volumeUl','Wash volume per cycle (µL)',0.001);numericField(fields,step,'cycles','Cycles',1);
       const details=stepDetails('wash-details','Wash details',step),inner=el('div',null,'detail-fields');numericField(inner,step,'flowUlMin','Dispense rate (µL/min)',0.001);numericField(inner,step,'aspirateFlowUlMin','Aspiration rate (µL/min)',0.001);details.append(inner);fields.append(details);
       addReadout(readout,'Total wash volume',fmt(step.volumeUl*step.cycles)+' µL');addReadout(readout,'Estimated time',clock(approximateStepTime(step)));
@@ -248,11 +355,12 @@
     }else{
       const box=el('div',null,'field'),lab=el('label','Step name'),input=el('input');lab.htmlFor='wait-label';input.id='wait-label';input.value=step.label||'';input.maxLength=120;input.dataset.edit='';input.addEventListener('change',()=>mutate(()=>{step.label=input.value.trim();}));box.append(lab,input);fields.append(box);numericField(fields,step,'durationSec','Wait duration (s)',0.001);addReadout(readout,'Duration',clock(step.durationSec));readout.append(el('p','For reaction time or observation. Does not trigger a camera or external device.'));
     }
+    for(const input of fields.querySelectorAll('input[type="number"]')){const key=input.id.slice(6);updateFieldHint(input,step,key,step[key]);}
   }
   function refreshInspectorValues(step){
     const fields=$('inspector-fields'),readout=$('inspector-readout');
-    $('inspector-title').textContent=stepTitle(step);
-    $('step-type-badge').textContent=step.type==='infuse'?'Infuse':step.type==='wash'?'Wash':'Wait';
+    UI.put($('inspector-title'),step.type==='wait'?UI.raw(step.label):stepTitle(step));
+    UI.put($('step-type-badge'),step.type==='infuse'?'Infuse':step.type==='wash'?'Wash to waste':'Wait');
     const roles={sourcePort:['reagent'],chipPort:['chip'],washPort:['wash'],wastePort:['waste']};
     for(const control of fields.querySelectorAll('input,select')){
       if(control.id==='wait-label'){control.value=step.label||'';continue;}
@@ -260,20 +368,21 @@
       if(roles[key]){
         for(const option of control.querySelectorAll('option')){
           const port=project.ports.find(item=>item.id===Number(option.value));
-          if(port){option.textContent=portName(port.id);option.disabled=!roles[key].includes(port.role)&&step[key]!==port.id;}
+          if(port){UI.put(option,portName(port.id));option.disabled=!roles[key].includes(port.role)&&step[key]!==port.id;}
         }
         control.value=step[key];
-      }else control.value=step[key]===null?'':step[key]===undefined&&key==='pulseVolumeUl'?1:step[key];
+      }else{
+        control.value=step[key]===null?'':step[key]===undefined&&key==='pulseVolumeUl'?1:step[key];
+        updateFieldHint(control,step,key,step[key]);
+      }
     }
     if(step.type==='infuse'){
-      fields.querySelector('.step-destination').textContent='To '+portName(step.chipPort);
+      UI.put(fields.querySelector('.step-destination'),stepRoute(step));
       const total=Number(step.volumeUl)+Number(step.transitionUl),capacity=project.hardware.usableCapacityUl,sum=$('capacity-summary');
       clear(sum);sum.classList.toggle('over',total>capacity);
       sum.append(el('p',fmt(step.volumeUl)+' µL target + '+fmt(step.transitionUl)+' µL displacement'),el('p','Fill '+fmt(total)+' / '+fmt(capacity)+' µL · No refill within step','small'));
       if(total>capacity){const error=el('p','Capacity exceeded. Reduce target or displacement volume.','small');error.setAttribute('role','alert');sum.append(error);}
-      const pulsed=isPulsed(step),action=deliveryFor(step),warning=$('step-low-flow-warning'),chipPorts=project.ports.filter(port=>port.role==='chip');
-      clear(warning);warning.hidden=!pulsed;warning.append(el('p',LOW_FLOW_WARNING));
-      if(action&&action.pulse)warning.append(el('p',fmt(action.pulse.pulseVolumeUl)+' µL per pulse · '+fmt(action.pulse.onSeconds)+' s on / '+fmt(action.pulse.offSeconds)+' s off · Ideal timing'));
+      const pulsed=isPulsed(step),chipPorts=project.ports.filter(port=>port.role==='chip');
       $('pulse-volume-field').hidden=!pulsed;
       $('chip-destination-field').hidden=chipPorts.length===1&&chipPorts[0].id===step.chipPort;
       const temporary=el('div');renderDeliveryPreview(temporary,step);
@@ -287,6 +396,7 @@
     }else{
       clear(readout);
       if(step.type==='wash'){
+        UI.put(fields.querySelector('.step-destination'),stepRoute(step));
         addReadout(readout,'Total wash volume',fmt(step.volumeUl*step.cycles)+' µL');addReadout(readout,'Estimated time',clock(approximateStepTime(step)));
         readout.append(el('p','Cleans the pump and common path to waste. Does not replace liquid in the chip inlet line.'));
       }else{
@@ -319,34 +429,40 @@
       const seconds=compiled.actions.filter(action=>action.stepId===step.id).reduce((n,action)=>n+action.durationSec,0);
       if(!(seconds>0))continue;
       const segment=el('span',null,'time-segment '+step.type);segment.style.flex=String(seconds)+' 1 0';segment.classList.toggle('selected',step.id===selectedId);segment.setAttribute('aria-hidden','true');segments.append(segment);
-      labels.push(stepTitle(step)+': '+clock(seconds));
+      labels.push(msg('{0}: {1}',stepTitle(step),clock(seconds)));
     }
-    segments.setAttribute('aria-label','Estimated step durations. '+labels.join('; '));
+    UI.attr(segments,'aria-label',msg('Estimated step durations. {0}',UI.lines(labels)));
   }
   function renderSummary(){
     const target=$('plan-summary');clear(target);const compiled=compiledOrNull();if(!compiled){target.append(el('span','Parameters need attention. Check the protocol.'));return;}
     for(const [label,value] of [['Target volume',fmt(compiled.totalDoseUl)+' µL'],['Line displacement',fmt(compiled.totalTransitionUl)+' µL'],['To waste',fmt(compiled.totalWasteUl)+' µL'],['Estimated time',clock(compiled.totalSeconds)]]){const group=el('span',label);group.append(el('strong',value));target.append(group);}
   }
   function renderValidation(){
-    const result=readValidation();$('validation-box').hidden=false;$('validation-box').classList.toggle('has-errors',result.errors.length>0);$('validation-title').textContent=result.errors.length?result.errors.length+' issue'+(result.errors.length===1?'':'s')+' to correct':'Offline protocol check passed';
+    const result=readValidation();$('validation-box').hidden=false;$('validation-box').classList.toggle('has-errors',result.errors.length>0);UI.put($('validation-title'),result.errors.length?result.errors.length+' issue'+(result.errors.length===1?'':'s')+' to correct':hardwareLimits().length?'Hardware settings need correction · simulation available':'Offline protocol check passed');
     const list=$('validation-list');clear(list);const shown=new Set();
     for(const item of [...result.errors,...result.warnings]){
       if(item.code==='LOW_FLOW_PULSED'&&shown.has(item.code))continue;shown.add(item.code);
       const li=el('li',null,result.errors.includes(item)?'error':''),button=el('button',item.message);button.type='button';
-      button.addEventListener('click',()=>{if(item.stepId){chooseTab('protocol');selectStep(item.stepId);$('inspector-title').scrollIntoView({block:'nearest',behavior:'auto'});}else if(item.portId){chooseTab('setup');const node=$('port-name-'+item.portId);if(node)node.focus();}});
+      button.addEventListener('click',()=>{if(item.stepId){chooseTab('protocol');selectStep(item.stepId);
+          const field=item.field&&$('field-'+item.field);
+          if(field){for(let p=field.parentNode;p&&p!==inspector;p=p.parentNode)if(p.tagName==='DETAILS')p.open=true;field.focus();}
+          $('inspector-title').scrollIntoView({block:'nearest',behavior:'auto'});}else if(item.portId){chooseTab('setup');const node=$('port-name-'+item.portId);if(node)node.focus();}});
       li.append(button);list.append(li);
     }
     if(!result.errors.length&&!result.warnings.length)list.append(el('li','Ready for offline simulation.'));return result;
   }
 
-  function addStep(type){mutate(()=>{const first=role=>{const p=project.ports.find(p=>p.role===role);return p?p.id:1;};let step={id:uid(),type};if(type==='infuse')Object.assign(step,{sourcePort:first('reagent'),chipPort:first('chip'),volumeUl:100,transitionUl:20,flowUlMin:10,pulseVolumeUl:1,aspirateFlowUlMin:120,conditioningUl:0,conditioningCycles:0,wastePort:first('waste')});else if(type==='wash')Object.assign(step,{washPort:first('wash'),wastePort:first('waste'),volumeUl:100,cycles:1,flowUlMin:120,aspirateFlowUlMin:120});else Object.assign(step,{durationSec:60,label:'Reaction wait'});const index=project.steps.findIndex(s=>s.id===selectedId);project.steps.splice(index<0?project.steps.length:index+1,0,step);selectedId=step.id;});}
+  function addStep(type){mutate(()=>{const first=role=>{const p=project.ports.find(p=>p.role===role);return p?p.id:1;};let step={id:uid(),type};if(type==='infuse')Object.assign(step,{sourcePort:first('reagent'),chipPort:first('chip'),volumeUl:100,transitionUl:20,flowUlMin:10,pulseVolumeUl:1,aspirateFlowUlMin:120,conditioningUl:0,conditioningCycles:0,wastePort:first('waste')});else if(type==='wash')Object.assign(step,{washPort:first('wash'),wastePort:first('waste'),volumeUl:100,cycles:1,flowUlMin:120,aspirateFlowUlMin:120});else Object.assign(step,{durationSec:60,label:UI.display('Reaction wait')});const index=project.steps.findIndex(s=>s.id===selectedId);project.steps.splice(index<0?project.steps.length:index+1,0,step);selectedId=step.id;});}
   function moveStep(delta){const index=project.steps.findIndex(s=>s.id===selectedId),other=index+delta;if(index<0||other<0||other>=project.steps.length)return;mutate(()=>{[project.steps[index],project.steps[other]]=[project.steps[other],project.steps[index]];});}
   function download(name,content){const blob=new Blob([content],{type:'application/json;charset=utf-8'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   function filename(base){return String(base||'microwell-workflow').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').slice(0,80);}
   function exportProject(){try{download(filename(project.name)+'.json',Core.serialize(project));unsaved=false;showNotice('Protocol exported with port names, roles, and step settings.');}catch(error){showNotice('Could not export the protocol: '+error.message,true);inspected=true;renderValidation();}}
   async function importProject(file){if(!file||locked()||apiBusy)return;if(file.size>2*1024*1024){showNotice('The protocol file exceeds 2 MiB and was not imported.',true);return;}try{const loaded=Core.parse(await file.text());if(locked()||apiBusy){showNotice('A run or diagnostic operation started while the file was being read. The import was not applied; the current protocol is retained.');return;}remember();project=loaded;selectedId=project.steps.length?project.steps[0].id:null;inspected=false;run=null;saveDraft();renderAll();renderRunState();showNotice('Protocol imported. No hardware run was started.');}catch(error){showNotice('Import failed. The previous protocol is retained: '+error.message,true);}finally{$('file-input').value='';}}
 
-  function logEvent(kind,message,extra={}){if(!lastRecord)return;const event=Object.assign({wallTime:new Date().toISOString(),simulationSeconds:run?Number(run.elapsed.toFixed(5)):0,kind,message},extra);lastRecord.events.push(event);const node=el('li'),time=el('time',clock(event.simulationSeconds));node.append(time,document.createTextNode(message));const list=$('log-list');if(lastRecord.events.length===1)clear(list);list.append(node);while(list.children.length>250)list.firstChild.remove();list.scrollTop=list.scrollHeight;}
+  function logEvent(kind,message,extra={},action=null){if(!lastRecord)return;
+    let displayMessage=message;
+    if(action){const label=actionLabel(action);displayMessage=kind==='action_complete'?msg('{0} · {1}',label,UI.system('Simulation action completed')):label;}
+    const event=Object.assign({wallTime:new Date().toISOString(),simulationSeconds:run?Number(run.elapsed.toFixed(5)):0,kind,message},extra);lastRecord.events.push(event);const node=el('li'),time=el('time',clock(event.simulationSeconds));node.append(time,UI.text(displayMessage));const list=$('log-list');if(lastRecord.events.length===1)clear(list);list.append(node);while(list.children.length>250)list.firstChild.remove();list.scrollTop=list.scrollHeight;}
   async function startSimulation(){
     if(locked()||apiBusy)return;
     if(location.protocol!=='file:'){
@@ -361,11 +477,24 @@
     let compiled;try{compiled=Core.compile(project);}catch(error){showNotice(error.message,true);return;}
     if(!compiled.actions.length){showNotice('The protocol has no steps to simulate.',true);return;}
     if(animationId)cancelAnimationFrame(animationId);
-    lastRecord={format:'microwell-simulation-log',version:1,softwareVersion:'0.1.2',id:uid(),startedAt:new Date().toISOString(),status:'running',mode:'simulation',projectSnapshot:clone(compiled.projectSnapshot||project),timeBasis:'Modeled action time includes pulse intervals and excludes communication, valve switching, and position confirmation.',warnings:clone(compiled.warnings||[]),deliveryPlans:compiled.actions.filter(action=>action.phase==='delivery'&&action.type==='dispense').map(action=>({stepId:action.stepId,deliveryMode:action.deliveryMode||'continuous',averageFlowUlMin:action.flowUlMin,pulse:action.pulse?clone(action.pulse):null})),events:[]};
+    lastRecord={format:'microwell-simulation-log',version:1,softwareVersion:'0.1.3',id:uid(),startedAt:new Date().toISOString(),status:'running',mode:'simulation',projectSnapshot:clone(compiled.projectSnapshot||project),timeBasis:'Modeled action time includes pulse intervals and excludes communication, valve switching, and position confirmation.',warnings:clone(compiled.warnings||[]),deliveryPlans:compiled.actions.filter(action=>action.phase==='delivery'&&action.type==='dispense').map(action=>({stepId:action.stepId,deliveryMode:action.deliveryMode||'continuous',averageFlowUlMin:action.flowUlMin,pulse:action.pulse?clone(action.pulse):null})),events:[]};
     run={compiled,index:0,elapsedAction:0,elapsed:0,piston:0,valve:null,dose:0,completedSteps:[],running:true,paused:false,pauseRequested:false,lastTimestamp:performance.now(),actionStarted:false};monitorMode='simulation';chooseTab('run');
     showNotice('Simulation started. No control commands are sent to physical devices.');logEvent('start','Offline simulation started. Initial pump volume and fluid-path state are modeled.');if(compiled.actions.some(action=>action.deliveryMode==='pulsed'))logEvent('warning',LOW_FLOW_WARNING,{code:'PULSED_LOW_FLOW'});renderLocks();renderClips();renderRunState();animationId=requestAnimationFrame(tick);
   }
-  function beginAction(action){run.actionStarted=true;run.actionStartPiston=run.piston;run.actionStartDose=run.dose;if(action.type==='select')run.valve=action.portId;let label=action.label;if(action.deliveryMode==='pulsed')label+=' · Pulsed average '+fmt(action.flowUlMin)+' µL/min; on-rate '+fmt(action.pulse.baseFlowUlMin)+' µL/min; '+fmt(action.pulse.onSeconds)+' s on / '+fmt(action.pulse.offSeconds)+' s off';logEvent('action_start',label,{stepId:action.stepId,actionId:action.id,actionType:action.type,portId:action.portId,portName:portName(action.portId,lastRecord.projectSnapshot),deliveryMode:action.deliveryMode||null,pulse:action.pulse?clone(action.pulse):null});}
+  function actionLabel(action){
+    const snapshot=run.compiled.projectSnapshot;
+    const port=portName(action.portId,snapshot);
+    if(action.type==='wait')return UI.raw(action.label);
+    if(action.type==='select')return msg('Select {0}',port);
+    if(action.type==='aspirate')return msg('Aspirate {0} µL from {1}',fmt(action.volumeUl),port);
+    if(action.phase!=='delivery')return msg('Dispense {0} µL to {1}',fmt(action.volumeUl),port);
+    const label=msg('{0} → {1} · displacement {2} µL + target {3} µL',portName(action.sourcePort,snapshot),port,fmt(action.transitionUl),fmt(action.formalVolumeUl));
+    if(!action.pulse)return label;
+    const pulse=action.pulse;
+    return msg('{0} · {1}',label,msg('Pulse timing: {0} µL/min average, {1} µL/min while on, {2} s on / {3} s off',
+      fmt(action.flowUlMin),fmt(pulse.baseFlowUlMin),fmt(pulse.onSeconds),fmt(pulse.offSeconds)));
+  }
+  function beginAction(action){run.actionStarted=true;run.actionStartPiston=run.piston;run.actionStartDose=run.dose;if(action.type==='select')run.valve=action.portId;let label=action.label;if(action.deliveryMode==='pulsed')label+=' · Pulsed average '+fmt(action.flowUlMin)+' µL/min; on-rate '+fmt(action.pulse.baseFlowUlMin)+' µL/min; '+fmt(action.pulse.onSeconds)+' s on / '+fmt(action.pulse.offSeconds)+' s off';logEvent('action_start',label,{stepId:action.stepId,actionId:action.id,actionType:action.type,portId:action.portId,portName:portName(action.portId,lastRecord.projectSnapshot),deliveryMode:action.deliveryMode||null,pulse:action.pulse?clone(action.pulse):null},action);}
   function advanceAction(action,seconds){
     const before=run.elapsedAction;run.elapsedAction+=seconds;run.elapsed+=seconds;
     const progress=Core.deliveryAt(action,run.elapsedAction);
@@ -374,7 +503,7 @@
     return before;
   }
   function finishAction(action){
-    logEvent('action_complete',action.label+' · Simulation action completed',{stepId:action.stepId,actionId:action.id});
+    logEvent('action_complete',action.label+' · Simulation action completed',{stepId:action.stepId,actionId:action.id},action);
     const next=run.compiled.actions[run.index+1],stepFinished=!next||next.stepId!==action.stepId;
     if(stepFinished&&!run.completedSteps.includes(action.stepId))run.completedSteps.push(action.stepId);
     run.index++;run.elapsedAction=0;run.actionStarted=false;
@@ -389,24 +518,25 @@
   }
   function renderRunState(){
     if(!run){
-      $('run-state').textContent='No simulation started';$('run-current').textContent='Edit a protocol, then select Simulate.';$('run-clock').textContent='00:00';$('run-valve').textContent='Not selected';$('run-piston').textContent='0 µL';$('run-dose').textContent='0 µL';$('run-instant-flow').textContent='0 µL/min';$('run-average-flow').textContent='—';$('playhead').style.left='0%';$('playhead').hidden=true;renderGlobalRunState();return;
+      UI.put($('sim-active-port'),'—');UI.put($('run-state'),'No simulation started');UI.put($('run-current'),'Edit a protocol, then select Simulate.');UI.put($('run-clock'),'00:00');UI.put($('run-valve'),'Not selected');UI.put($('run-piston'),'0 µL');UI.put($('run-dose'),'0 µL');UI.put($('run-instant-flow'),'0 µL/min');UI.put($('run-average-flow'),'—');$('playhead').style.left='0%';$('playhead').hidden=true;renderGlobalRunState();return;
     }
     const action=run.compiled.actions[run.index],status=lastRecord.status,source=lastRecord.projectSnapshot;
     const step=action?source.steps.find(item=>item.id===action.stepId):null;
     const progress=action?Core.deliveryAt(action,run.elapsedAction):null;
     let phase=action?(action.type==='select'?'Switching valve':action.type==='aspirate'?'Filling':action.type==='wait'?'Waiting':'Delivering'):'Simulation';
-    let detail=step?'Step '+(source.steps.indexOf(step)+1)+' of '+source.steps.length+' · '+(step.type==='infuse'?portName(step.sourcePort,source)+' → '+portName(step.chipPort,source):step.type==='wash'?portName(step.washPort,source)+' → '+portName(step.wastePort,source):step.label||'Wait'):'';
+    let detail=step?routeDescription(step,source):'';
     if(action&&action.phase==='delivery'&&action.type==='dispense'&&run.running){
-      detail+=' · '+(progress.deliveredUl<(action.transitionUl||0)?'Line displacement; target volume not yet counted':'New reagent delivery');
+      detail=msg('{0} · {1}',detail,UI.system(progress.deliveredUl<(action.transitionUl||0)?'Line displacement; target volume not yet counted':'New reagent delivery'));
       if(action.deliveryMode==='pulsed')phase=progress.on?'Delivering pulse':'Between pulses';
     }
     if(status==='completed'){phase='Simulation completed';detail='All steps completed. Values are theoretical simulation results.';}
     if(status==='interrupted'){phase='Simulation interrupted';detail='The current step was not completed. No automatic resume or catch-up.';}
     if(run.paused){phase='Paused after step';detail='The next step has not started. Resume simulation to continue.';}
-    else if(run.pauseRequested)phase+=' · Pause after step requested';
-    $('run-state').textContent=phase;$('run-current').textContent=detail;$('run-clock').textContent=clock(run.elapsed);
-    $('run-valve').textContent=run.valve===null?'Not selected':portName(run.valve,source);$('run-piston').textContent=fmt(run.piston)+' µL';$('run-dose').textContent=fmt(run.dose)+' µL';$('run-instant-flow').textContent=fmt(run.running&&progress?progress.instantFlowUlMin:0)+' µL/min';
-    $('run-average-flow').textContent=step&&step.type==='infuse'?fmt(step.flowUlMin)+' µL/min':'—';
+    else if(run.pauseRequested)phase=msg('{0} · Pause after step requested',UI.system(phase));
+    UI.put($('sim-active-port'),run.valve===null?'Not selected':portName(run.valve,source));
+    UI.put($('run-state'),phase);UI.put($('run-current'),detail);UI.put($('run-clock'),clock(run.elapsed));
+    UI.put($('run-valve'),run.valve===null?'Not selected':portName(run.valve,source));UI.put($('run-piston'),fmt(run.piston)+' µL');UI.put($('run-dose'),fmt(run.dose)+' µL');UI.put($('run-instant-flow'),fmt(run.running&&progress?progress.instantFlowUlMin:0)+' µL/min');
+    UI.put($('run-average-flow'),step&&step.type==='infuse'?fmt(step.flowUlMin)+' µL/min':'—');
     $('playhead').hidden=false;$('playhead').style.left=Math.max(0,Math.min(100,100*run.elapsed/run.compiled.totalSeconds))+'%';
     document.querySelectorAll('.clip').forEach(node=>{node.classList.toggle('current',Boolean(action&&action.stepId===node.dataset.id&&locked()));node.classList.toggle('completed',run.completedSteps.includes(node.dataset.id));});
     renderGlobalRunState();
@@ -418,7 +548,7 @@
     for(const device of ['pump','valve']){
       const config=project.hardware[device];$(device+'-port').value=config.port||'';$(device+'-address').value=config.address;
       const select=$(device+'-baud');clear(select);for(const value of Core.BAUDRATES){const option=el('option',String(value));option.value=String(value);select.append(option);}select.value=String(config.baudrate||9600);
-      const probe=deviceProbe[device];$(device+'-probe-state').textContent=probe&&probe.key===JSON.stringify(config)?probe.label:'Not checked';
+      const probe=deviceProbe[device];UI.put($(device+'-probe-state'),probe&&probe.key===JSON.stringify(config)?probe.label:'Not checked');
     }
     renderBusWarning();
   }
@@ -426,18 +556,18 @@
   async function getApiInfo(){if(location.protocol==='file:')throw new Error('This is the offline file. Start the local service with the launcher to use device diagnostics and hardware control.');if(apiInfo)return apiInfo;const {response,data:info}=await readLocalJson('/api/info',{cache:'no-store'});if(!response.ok)throw new Error('The local service is not ready.');if(!info||!info.token)throw new Error('The local service did not provide session authentication.');apiInfo=info;return info;}
   async function fetchApi(path,body,acceptRunState=false){const info=await getApiInfo();const {response,data}=await readLocalJson(path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-Microwell-Token':info.token}:{},body:body?JSON.stringify(body):undefined,cache:'no-store'});if(!data||typeof data!=='object')throw new Error('The local service response format is not recognized.');if(!response.ok||(data.error&&!(acceptRunState&&HARDWARE_STATES.includes(data.state)))){const error=new Error(typeof data.error==='string'?data.error:'Diagnostic failed ('+response.status+').');error.responseData=data;error.status=response.status;error.endpoint=path;throw error;}return data;}
   function connectionGuard(device){const config=project.hardware[device];if(!config.port)throw new Error('Enter the '+(device==='pump'?'Pump':'Valve')+' USB serial port.');const mode=document.querySelector('input[name="bus-mode"]:checked');if(!mode)throw new Error('Select the current RS485 wiring arrangement first.');const a=project.hardware.pump,b=project.hardware.valve;const normalize=p=>String(p||'').trim().toLowerCase();const same=normalize(a.port)&&normalize(a.port)===normalize(b.port);if(mode.value==='shared'&&(!same||a.address===b.address||a.baudrate!==b.baudrate))throw new Error('A shared bus requires the same serial port, different device addresses, and the same baud rate. Verify addresses with each device connected separately. This release does not change addresses automatically.');if(mode.value==='isolated'&&same&&a.address===b.address)throw new Error('Both devices use the same serial port and address, which may cause conflicting replies. For a single-device query, clear the disconnected device port; otherwise use separate adapters.');if(!Number.isInteger(config.address)||config.address<1||config.address>247||config.address===127)throw new Error('Enter a device address from 1 to 247, excluding 127. Broadcast addresses are not permitted.');return {device,port:config.port.trim(),address:config.address,baudrate:config.baudrate};}
-  async function diagnostic(task){if(apiBusy)return;apiBusy=true;renderLocks();try{await task();}catch(error){$('diagnostic-output').textContent=error.responseData?JSON.stringify(error.responseData,null,2):error.message;showNotice(error.message,true);}finally{apiBusy=false;renderLocks();}}
-  async function refreshPorts(){await diagnostic(async()=>{const info=await getApiInfo();const data=await fetchApi('/api/ports');clear($('available-ports'));for(const port of data.ports||[]){const option=el('option',port.description||'');option.value=port.device;$('available-ports').append(option);}$('api-status').textContent='Local service ready · '+(data.ports||[]).length+' serial ports.';$('diagnostic-output').textContent=JSON.stringify(data,null,2);});}
+  async function diagnostic(task){if(apiBusy)return;UI.put($('diagnostic-summary'),'');apiBusy=true;renderLocks();try{await task();}catch(error){UI.put($('diagnostic-summary'),msg('Equipment / service report: {0}',UI.system(error.message)));UI.put($('diagnostic-output'),error.responseData?JSON.stringify(error.responseData,null,2):error.message);showNotice(error.message,true);}finally{apiBusy=false;renderLocks();}}
+  async function refreshPorts(){await diagnostic(async()=>{const info=await getApiInfo();const data=await fetchApi('/api/ports');clear($('available-ports'));for(const port of data.ports||[]){const option=el('option',UI.raw(port.description||''));option.value=port.device;$('available-ports').append(option);}UI.put($('api-status'),'Local service ready · '+(data.ports||[]).length+' serial ports.');UI.put($('diagnostic-output'),JSON.stringify(data,null,2));});}
   async function probe(device){
     if(locked()){showNotice('End the current run before using device diagnostics.',true);return;}
     await diagnostic(async()=>{
       const body=connectionGuard(device);let data;
       try{data=await fetchApi('/api/probe',body);}catch(error){deviceProbe[device]={key:JSON.stringify(project.hardware[device]),label:'Read failed'};renderDevices();throw error;}
       deviceProbe[device]={key:JSON.stringify(project.hardware[device]),label:'Read completed'};renderDevices();
-      $('api-status').textContent='Read-only query completed. Pumping was not started.';$('diagnostic-output').textContent=JSON.stringify(data,null,2);showNotice((device==='pump'?'Pump':'Valve')+' read-only query completed.');
+      UI.put($('diagnostic-summary'),UI.lines((data.warnings||[]).map(UI.system)));UI.put($('api-status'),'Read-only query completed. Pumping was not started.');UI.put($('diagnostic-output'),JSON.stringify(data,null,2));showNotice((device==='pump'?'Pump':'Valve')+' read-only query completed.');
     });
   }
-  async function stopPump(){if(hardwareActive()){await stopHardware();return;}await diagnostic(async()=>{const body=connectionGuard('pump');await getApiInfo();let data;try{data=await fetchApi('/api/stop',{port:body.port,address:body.address,baudrate:body.baudrate},true);}catch(error){const sent=error.responseData&&error.responseData.command_may_have_executed;if(sent===false){error.message='No STOP write was sent. Device status still requires confirmation. '+error.message;}else if(sent!==true&&error.status>=400&&error.status<500){error.message='The service did not accept the stop request. No STOP write was sent; device status still requires confirmation. '+error.message;}else{error.message='STOP acknowledgement is unconfirmed. The device may have received the command; status is unknown and the command was not retried. '+error.message;}manualStopWarning=error.message;renderGlobalRunState();throw error;}$('diagnostic-output').textContent=JSON.stringify(data,null,2);if(HARDWARE_STATES.includes(data.state)){hardwareStopRequested=true;acceptHardwareStatus(data);chooseTab('devices');queueHardwarePoll();showNotice('The service is handling the hardware stop request. Physical stop still requires confirmation.');}else{manualStopWarning=data.physical_stop_confirmed?'':'STOP was processed. Physical stop is unconfirmed; check the devices.';showNotice(data.physical_stop_confirmed?'The service reports physical stop confirmation.':manualStopWarning,!data.physical_stop_confirmed);renderGlobalRunState();}});}
+  async function stopPump(){if(hardwareActive()){await stopHardware();return;}await diagnostic(async()=>{const body=connectionGuard('pump');await getApiInfo();let data;try{data=await fetchApi('/api/stop',{port:body.port,address:body.address,baudrate:body.baudrate},true);}catch(error){const sent=error.responseData&&error.responseData.command_may_have_executed;if(sent===false){error.message='No STOP write was sent. Device status still requires confirmation. '+error.message;}else if(sent!==true&&error.status>=400&&error.status<500){error.message='The service did not accept the stop request. No STOP write was sent; device status still requires confirmation. '+error.message;}else{error.message='STOP acknowledgement is unconfirmed. The device may have received the command; status is unknown and the command was not retried. '+error.message;}manualStopWarning=error.message;renderGlobalRunState();throw error;}UI.put($('diagnostic-output'),JSON.stringify(data,null,2));if(HARDWARE_STATES.includes(data.state)){hardwareStopRequested=true;acceptHardwareStatus(data);chooseTab('devices');queueHardwarePoll();showNotice('The service is handling the hardware stop request. Physical stop still requires confirmation.');}else{manualStopWarning=data.physical_stop_confirmed?'':'STOP was processed. Physical stop is unconfirmed; check the devices.';showNotice(data.physical_stop_confirmed?'The service reports physical stop confirmation.':manualStopWarning,!data.physical_stop_confirmed);renderGlobalRunState();}});}
 
   function renderHardwareState(){
     const data=hardwareStatus;if(!data)return;
@@ -445,48 +575,60 @@
     const phases={preflight:'Preflight checks',select:'Switching valve',preparation:'Filling',conditioning:'Reagent conditioning',wash:'Wash to waste',delivery:'Delivering',transition:'Line displacement',formal:'New reagent delivery',wait:'Waiting',pulse_on:'Delivering pulse',pulse_off:'Between pulses',completed:'Completed'};
     const snapshot=data.projectSnapshot&&Array.isArray(data.projectSnapshot.steps)&&Array.isArray(data.projectSnapshot.ports)?data.projectSnapshot:project;
     const step=snapshot.steps.find(item=>item.id===data.stepId);
-    $('hardware-run-state').textContent=titles[data.state]||titles.unknown;
-    $('hardware-current-route').textContent=step?'Step '+(snapshot.steps.indexOf(step)+1)+' of '+snapshot.steps.length+' · '+(step.type==='infuse'?portName(step.sourcePort,snapshot)+' → '+portName(step.chipPort,snapshot):step.type==='wash'?portName(step.washPort,snapshot)+' → '+portName(step.wastePort,snapshot):step.label||'Wait'):(data.projectSnapshot?snapshot.name:'No active protocol snapshot');
-    $('hardware-current-phase').textContent=data.state==='unknown'?'Status unknown':data.state==='stopped'||data.state==='stopping'?'Stop requested':data.state==='fault'?'Fault':phases[data.phase]||'—';
+    UI.put($('hardware-run-state'),titles[data.state]||titles.unknown);
+    UI.put($('hardware-current-route'),step?routeDescription(step,snapshot):data.projectSnapshot?UI.raw(snapshot.name):'No active protocol snapshot');
+    UI.put($('hardware-current-phase'),data.state==='unknown'?'Status unknown':data.state==='stopped'||data.state==='stopping'?'Stop requested':data.state==='fault'?'Fault':phases[data.phase]||'—');
+    UI.put($('hardware-active-port'),['unknown','fault','stopped','stopping'].includes(data.state)?'Readback unconfirmed':
+      Number.isInteger(data.valvePort)?portName(data.valvePort,snapshot):'Awaiting readback');
+    if(data.state==='running'&&['delivery','pulse_on','pulse_off'].includes(data.phase)&&data.deliveryStage){
+      UI.put($('hardware-current-phase'),msg('{0} · {1}',UI.system(phases[data.phase]),UI.system(data.deliveryStage==='formal'?'New reagent delivery':'Line displacement')));
+    }
     const total=snapshot.steps.filter(item=>item.type==='infuse').reduce((n,item)=>n+item.volumeUl,0);
-    $('hardware-volume').textContent=Number.isFinite(data.formalVolumeUl)?fmt(data.formalVolumeUl)+' / '+fmt(total)+' µL':'—';
-    $('hardware-elapsed').textContent=Number.isFinite(data.elapsedSeconds)?clock(data.elapsedSeconds):'—';
-    $('hardware-average-flow').textContent=step&&step.type==='infuse'?fmt(step.flowUlMin)+' µL/min':'—';
-    $('hardware-displacement').textContent=Number.isFinite(data.displacedVolumeUl)?'Protocol line displacement estimate: '+fmt(data.displacedVolumeUl)+' µL':'';
+    UI.put($('hardware-volume'),Number.isFinite(data.formalVolumeUl)?fmt(data.formalVolumeUl)+' / '+fmt(total)+' µL':'—');
+    UI.put($('hardware-elapsed'),Number.isFinite(data.elapsedSeconds)?clock(data.elapsedSeconds):'—');
+    UI.put($('hardware-average-flow'),step&&step.type==='infuse'?fmt(step.flowUlMin)+' µL/min':'—');
+    UI.put($('hardware-displacement'),Number.isFinite(data.displacedVolumeUl)?'Protocol line displacement estimate: '+fmt(data.displacedVolumeUl)+' µL':'');
     const pulsed=snapshot.steps.some(isPulsed);
     const warning=data.warning&&(data.warning!==LOW_FLOW_WARNING||pulsed)?data.warning:'';
-    $('hardware-warning').textContent=warning;$('hardware-warning').hidden=!warning;
-    $('hardware-error').textContent=data.error?(typeof data.error==='string'?data.error:JSON.stringify(data.error)):'';$('hardware-error').hidden=!data.error;
+    UI.put($('hardware-warning'),warning);$('hardware-warning').hidden=!warning;
+    UI.put($('hardware-error'),data.error?UI.report(typeof data.error==='string'?data.error:JSON.stringify(data.error)):'');$('hardware-error').hidden=!data.error;
     const lines=[];
-    if(data.projectSnapshot&&data.projectSnapshot.name)lines.push('Protocol (service snapshot): '+data.projectSnapshot.name);
-    if(Number.isFinite(data.elapsedSeconds))lines.push('Elapsed hardware time: '+clock(data.elapsedSeconds));
-    if(data.action)lines.push('Current action: '+(typeof data.action==='string'?data.action:JSON.stringify(data.action)));
-    if(data.phase)lines.push('Current phase: '+(phases[data.phase]||data.phase));
-    if(data.valvePort!==undefined&&data.valvePort!==null)lines.push('Valve position readback: '+portName(data.valvePort,snapshot));
-    if(Number.isFinite(data.pumpPositionUl))lines.push('Pump position readback: '+fmt(data.pumpPositionUl)+' µL');
-    if(Number.isFinite(data.formalVolumeUl))lines.push('New reagent volume (position-derived): '+fmt(data.formalVolumeUl)+' µL');
-    if(Number.isFinite(data.displacedVolumeUl))lines.push('Line displacement (position-derived): '+fmt(data.displacedVolumeUl)+' µL');
-    if(data.pulseIndex!==undefined&&data.pulseIndex!==null)lines.push('Pulse index (service readback): '+data.pulseIndex);
-    if(warning)lines.push('Warning: '+warning);
-    if(data.error)lines.push('Error: '+(typeof data.error==='string'?data.error:JSON.stringify(data.error)));
-    if(['stopping','stopped','fault','unknown'].includes(data.state)){lines.push('STOP acknowledgement: '+(data.stopAcknowledged?'Received':'Unconfirmed'));lines.push(data.physicalStopConfirmed?'The service reported physical stop confirmation.':'Physical stop unconfirmed. Check the physical device.');}
-    if(Array.isArray(data.events)&&data.events.length){lines.push('','Recent events:');for(const event of data.events.slice(-12))lines.push((event.time?String(event.time)+' ':'')+(event.message||event.kind||JSON.stringify(event)));}
+    if(data.projectSnapshot)lines.push(msg('Protocol (service snapshot): {0}',snapshot.name));
+    if(Number.isFinite(data.elapsedSeconds))lines.push(msg('Elapsed hardware time: {0}',clock(data.elapsedSeconds)));
+    if(data.action)lines.push(msg('Current action: {0}',data.phase==='wait'?UI.raw(data.action):UI.system(data.action)));
+    if(data.phase)lines.push(msg('Current phase: {0}',UI.system(phases[data.phase]||data.phase)));
+    if(Number.isInteger(data.valvePort))lines.push(msg('Valve position readback: {0}',portName(data.valvePort,snapshot)));
+    if(Number.isFinite(data.pumpPositionUl))lines.push(msg('Pump position readback: {0}',fmt(data.pumpPositionUl)+' µL'));
+    if(Number.isFinite(data.formalVolumeUl))lines.push(msg('New reagent volume (position-derived): {0}',fmt(data.formalVolumeUl)+' µL'));
+    if(Number.isFinite(data.displacedVolumeUl))lines.push(msg('Line displacement (position-derived): {0}',fmt(data.displacedVolumeUl)+' µL'));
+    if(data.pulseIndex!=null)lines.push(msg('Pulse index (service readback): {0}',data.pulseIndex));
+    if(warning)lines.push(msg('Warning: {0}',UI.system(warning)));
+    if(data.error)lines.push(msg('Error: {0}',UI.system(typeof data.error==='string'?data.error:JSON.stringify(data.error))));
+    if(['stopping','stopped','fault','unknown'].includes(data.state)){
+      lines.push(msg('STOP acknowledgement: {0}',UI.system(data.stopAcknowledged?'Received':'Unconfirmed')));
+      lines.push(data.physicalStopConfirmed?'The service reported physical stop confirmation.':'Physical stop unconfirmed. Check the physical device.');
+    }
+    if(Array.isArray(data.events)&&data.events.length){
+      lines.push('','Recent events:');
+      for(const event of data.events.slice(-12))lines.push(msg('{0} {1}',event.time||'',UI.system(event.message||event.kind||JSON.stringify(event))));
+    }
     lines.push('','Volumes are position-derived estimates, not flow measurements. Actual average flow requires calibration.');
-    $('hardware-run-output').textContent=lines.join('\n');renderLocks();
+    UI.put($('hardware-run-output'),UI.lines(lines));renderLocks();
   }
   function acceptHardwareStatus(data){if(!data||!HARDWARE_STATES.includes(data.state))throw new Error('The hardware run state is not recognized.');if(data.runId&&hardwareStatus&&data.runId!==hardwareStatus.runId)hardwareStopRequested=false;if(hardwareStatus&&hardwareStatus.state==='unknown'&&['preflight','running'].includes(data.state))hardwareStopRequested=false;hardwareStatus=clone(data);if(['preflight','running','stopping'].includes(data.state)){monitorMode='hardware';renderMonitorMode();}if(['preflight','running','stopping'].includes(data.state))hardwareFollow=true;if(hardwareActive()&&run&&(run.running||run.paused))stopSimulation('An active hardware run was detected. Offline simulation was stopped; the two execution modes are mutually exclusive.');if(!hardwareActive()){hardwareFollow=false;if(hardwareTimer)clearTimeout(hardwareTimer);hardwareTimer=null;}renderHardwareState();}
   function unknownHardwareStatus(error){monitorMode='hardware';renderMonitorMode();hardwareStatus=Object.assign({},hardwareStatus||{},{state:'unknown',error:error.message,physicalStopConfirmed:false});hardwareFollow=false;if(hardwareTimer)clearTimeout(hardwareTimer);hardwareTimer=null;renderHardwareState();showNotice('Hardware status is unknown. No command was retried. Read run status; request a stop and check the devices if needed.',true);}
   function cancelHardwarePoll(){hardwareEpoch++;if(hardwareTimer)clearTimeout(hardwareTimer);hardwareTimer=null;}
   async function readHardwareSnapshot(){const {response,data}=await readLocalJson('/api/run-status',{cache:'no-store'});if(!response.ok){const error=new Error(data&&data.error||'Could not read hardware run status.');error.status=response.status;error.responseData=data;throw error;}return data;}
-  async function initializeHardwareStatus(){if(location.protocol==='file:')return;hardwareDiscovering=true;$('hardware-run-state').textContent='Checking the local service for an existing hardware run…';renderLocks();try{acceptHardwareStatus(await readHardwareSnapshot());if(hardwareActive()){chooseTab('devices');showNotice('An existing hardware run was found. This page is monitoring its status; no start command was resent.');queueHardwarePoll();}}catch(error){unknownHardwareStatus(error);}finally{hardwareDiscovering=false;renderLocks();}}
+  async function initializeHardwareStatus(){if(location.protocol==='file:')return;hardwareDiscovering=true;UI.put($('hardware-run-state'),'Checking the local service for an existing hardware run…');renderLocks();try{acceptHardwareStatus(await readHardwareSnapshot());if(hardwareActive()){chooseTab('devices');showNotice('An existing hardware run was found. This page is monitoring its status; no start command was resent.');queueHardwarePoll();}}catch(error){unknownHardwareStatus(error);}finally{hardwareDiscovering=false;renderLocks();}}
   function queueHardwarePoll(){if(!hardwareFollow||!hardwareActive()||hardwareTimer)return;const epoch=hardwareEpoch;hardwareTimer=setTimeout(async()=>{hardwareTimer=null;try{const data=await readHardwareSnapshot();if(epoch!==hardwareEpoch)return;acceptHardwareStatus(data);queueHardwarePoll();}catch(error){if(epoch===hardwareEpoch)unknownHardwareStatus(error);}},500);}
   async function startHardware(){
     if(location.protocol==='file:'){showNotice('Open Start_Microwell.cmd to start a hardware run.',true);return;}
     if(locked()||apiBusy)return;inspected=true;if(renderValidation().errors.length){showNotice('Correct the protocol errors before starting hardware.',true);return;}
+    if(hardwareLimits().length){showNotice('Correct the hardware-only settings before starting a hardware run.',true);return;}
     const acknowledgements={routing:$('ack-routing').checked,primed:$('ack-primed').checked,pulsed:$('ack-pulsed').checked};if(!Object.values(acknowledgements).every(Boolean)){showNotice('Confirm all three checklist items before starting hardware.',true);return;}
     let dispatched=false;apiBusy=true;renderLocks();
     try{connectionGuard('pump');connectionGuard('valve');await getApiInfo();cancelHardwarePoll();hardwareStarting=true;hardwareStopRequested=false;for(const id of ['routing','primed','pulsed'])$('ack-'+id).checked=false;renderLocks();monitorMode='hardware';chooseTab('run');dispatched=true;const data=await fetchApi('/api/run',{project:clone(project),acknowledgements},true);hardwareStarting=false;hardwareFollow=true;acceptHardwareStatus(data);showNotice('Hardware run submitted. Progress uses service readback; low-flow average delivery still requires calibration.');queueHardwarePoll();}
-    catch(error){hardwareStarting=false;if(dispatched&&(error.status===409||!(error.status>=400&&error.status<500))){unknownHardwareStatus(error);}else{$('hardware-run-state').textContent='The hardware run was not started.';$('hardware-run-output').textContent=error.responseData?JSON.stringify(error.responseData,null,2):error.message;showNotice(error.message,true);}}
+    catch(error){hardwareStarting=false;if(dispatched&&(error.status===409||!(error.status>=400&&error.status<500))){unknownHardwareStatus(error);}else{UI.put($('hardware-run-state'),'The hardware run was not started.');UI.put($('hardware-run-output'),error.responseData?JSON.stringify(error.responseData,null,2):error.message);showNotice(error.message,true);}}
     finally{apiBusy=false;renderLocks();}
   }
   async function refreshHardware(){if(location.protocol==='file:'){showNotice('Open Start_Microwell.cmd to read hardware status.',true);return;}if(apiBusy||hardwareDiscovering)return;cancelHardwarePoll();apiBusy=true;renderLocks();try{acceptHardwareStatus(await readHardwareSnapshot());showNotice(hardwareActive()?'Hardware run status refreshed; monitoring resumed without resending the start command.':'Hardware run status refreshed.');queueHardwarePoll();}catch(error){unknownHardwareStatus(error);}finally{apiBusy=false;renderLocks();}}
@@ -502,7 +644,7 @@
   document.querySelectorAll('input[name="bus-mode"]').forEach(input=>input.addEventListener('change',renderBusWarning));
   $('project-name').addEventListener('change',event=>mutate(()=>{project.name=event.target.value.trim();}));
   $('usable-capacity').addEventListener('change',event=>mutate(()=>{project.hardware.usableCapacityUl=event.target.value===''?null:Number(event.target.value);}));
-  $('new-project').addEventListener('click',()=>{if(locked())return;const old=clone(project);mutate(()=>{project=Core.defaultProject();project.name='New Microwell protocol';project.ports=old.ports;project.hardware=old.hardware;project.steps=[];selectedId=null;run=null;});renderRunState();showNotice('Created an empty protocol and retained the port settings. Use Undo to return.');});
+  $('new-project').addEventListener('click',()=>{if(locked())return;const old=clone(project);mutate(()=>{project=Core.defaultProject();project.name=UI.display('New Microwell protocol');project.ports=old.ports;project.hardware=old.hardware;project.steps=[];selectedId=null;run=null;});renderRunState();showNotice('Created an empty protocol and retained the port settings. Use Undo to return.');});
   $('save-project').addEventListener('click',exportProject);$('open-project').addEventListener('click',()=>$('file-input').click());$('file-input').addEventListener('change',event=>importProject(event.target.files[0]));
   $('add-infuse').addEventListener('click',()=>addStep('infuse'));$('add-wash').addEventListener('click',()=>addStep('wash'));$('add-wait').addEventListener('click',()=>addStep('wait'));
   $('move-before').addEventListener('click',()=>moveStep(-1));$('move-after').addEventListener('click',()=>moveStep(1));
@@ -515,11 +657,22 @@
   $('export-log').addEventListener('click',()=>{if(lastRecord)download('microwell-simulation-'+lastRecord.id+'.json',JSON.stringify(lastRecord,null,2));});
   for(const device of ['pump','valve'])for(const key of ['port','address','baud'])$(device+'-'+key).addEventListener('change',event=>mutate(()=>{project.hardware[device][key==='baud'?'baudrate':key]=key==='port'?event.target.value.trim():Number(event.target.value);}));
   $('refresh-ports').addEventListener('click',refreshPorts);$('probe-pump').addEventListener('click',()=>probe('pump'));$('probe-valve').addEventListener('click',()=>probe('valve'));$('stop-pump').addEventListener('click',stopPump);
-  $('run-hardware').addEventListener('click',startHardware);$('stop-hardware').addEventListener('click',stopHardware);$('refresh-hardware').addEventListener('click',refreshHardware);$('export-hardware-log').addEventListener('click',()=>{if(hardwareStatus)download('microwell-hardware-'+filename(hardwareStatus.runId||'status')+'.json',JSON.stringify({format:'microwell-hardware-log',softwareVersion:'0.1.2',exportedAt:new Date().toISOString(),status:hardwareStatus},null,2));});
+  $('run-hardware').addEventListener('click',startHardware);$('stop-hardware').addEventListener('click',stopHardware);$('refresh-hardware').addEventListener('click',refreshHardware);$('export-hardware-log').addEventListener('click',()=>{if(hardwareStatus)download('microwell-hardware-'+filename(hardwareStatus.runId||'status')+'.json',JSON.stringify({format:'microwell-hardware-log',softwareVersion:'0.1.3',exportedAt:new Date().toISOString(),status:hardwareStatus},null,2));});
   document.addEventListener('keydown',event=>{if(event.target.matches('input,textarea,select'))return;if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'){event.preventDefault();if(event.shiftKey)redo();else undo();}else if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();exportProject();}});
   window.addEventListener('beforeunload',event=>{if(locked()||unsaved){event.preventDefault();event.returnValue='';}});
+  function switchLanguage(language){
+    UI.setLanguage(language);
+    $('lang-zh').setAttribute('aria-pressed',String(language==='zh-TW'));
+    $('lang-en').setAttribute('aria-pressed',String(language==='en'));
+  }
+  for(const [id,language] of [['lang-zh','zh-TW'],['lang-en','en']]){
+    const button=$(id);
+    button.addEventListener('pointerdown',event=>event.preventDefault());
+    button.addEventListener('click',()=>switchLanguage(language));
+  }
+  switchLanguage(UI.language());
   renderAll();renderRunState();
-  if(location.protocol==='file:')$('hardware-current-route').textContent='Open Start_Microwell.cmd for device access. This file supports offline planning and simulation.';
+  if(location.protocol==='file:')UI.put($('hardware-current-route'),'Open Start_Microwell.cmd for device access. This file supports offline planning and simulation.');
   const ready=initializeHardwareStatus();
   // Small read-only test surface: helps verify that names stay tied to IDs.
   window.MicrowellUI={whenReady:()=>ready,getProject:()=>clone(project),getRunRecord:()=>lastRecord?clone(lastRecord):null,getHardwareStatus:()=>hardwareStatus?clone(hardwareStatus):null,getState:()=>({selectedId,activeTab,locked:locked(),running:Boolean(run&&run.running),paused:Boolean(run&&run.paused),hardwareActive:hardwareActive(),hardwareDiscovering})};

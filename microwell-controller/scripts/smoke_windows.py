@@ -124,7 +124,7 @@ def smoke(package_zip, arch, report):
                     http_checks = {}
                     # /api/ports is deliberately not requested: only static
                     # files and info are necessary to prove the packaged UI.
-                    for path in ("/", "/style.css", "/core.js", "/app.js", "/api/info"):
+                    for path in ("/", "/style.css", "/core.js", "/i18n.js", "/app.js", "/api/info"):
                         with urllib.request.urlopen(origin + path, timeout=10) as response:
                             body = response.read()
                             if response.status != 200 or not body:
@@ -132,11 +132,11 @@ def smoke(package_zip, arch, report):
                             http_checks[path] = {"status": response.status, "bytes": len(body), "content_type": response.headers.get("Content-Type")}
                             if path == "/":
                                 markup = body.decode("utf-8")
-                                if '<html lang="en">' not in markup or any(
+                                if any(f'id="lang-{language}"' not in markup for language in ("en", "zh")) or any(
                                     f'id="{panel}-panel"' not in markup for panel in ("protocol", "run", "setup")
                                 ):
-                                    raise ValueError("Packaged UI is missing the English Protocol / Run / Setup workspaces")
-                                http_checks[path]["english_workspaces"] = True
+                                    raise ValueError("Packaged UI is missing the language selector or a workspace")
+                                http_checks[path]["bilingual_workspaces"] = True
                             if path == "/api/info":
                                 api_info = json.loads(body)
                                 if api_info["version"] != info["version"] or api_info["hardware_execution_ready"] is not True or api_info["hardware_validated"] is not False:

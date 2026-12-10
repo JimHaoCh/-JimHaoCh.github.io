@@ -20,7 +20,7 @@ const report = {
 const server = http.createServer((req, res) => {
   const pathname = new URL(req.url, 'http://localhost').pathname;
   const files = { '/': ['index.html', 'text/html'], '/index.html': ['index.html', 'text/html'],
-    '/style.css': ['style.css', 'text/css'], '/core.js': ['core.js', 'text/javascript'], '/app.js': ['app.js', 'text/javascript'] };
+    '/i18n.js': ['i18n.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/core.js': ['core.js', 'text/javascript'], '/app.js': ['app.js', 'text/javascript'] };
   if (pathname === '/favicon.ico') { res.writeHead(204); res.end(); return; }
   if (!files[pathname]) { res.writeHead(404); res.end('Static fixture server: no backend available'); return; }
   const [name, type] = files[pathname];
@@ -44,6 +44,9 @@ async function openPage(width = 1366, theme = 'light', options = {}) {
     hasTouch: width === 320, isMobile: width === 320 });
   const fixture = { project: options.project || Core.defaultProject(), state: { state: 'idle', events: [] },
     requests: [], loseStart: Boolean(options.loseStart), unknownInitial: Boolean(options.unknownInitial) };
+  if (options.language !== 'default') await context.addInitScript(language => {
+    if (!localStorage.getItem('microwell-ui-language')) localStorage.setItem('microwell-ui-language', language);
+  }, options.language || 'en');
   if (options.project) await context.addInitScript(project => {
     localStorage.setItem('microwell-flow-project-v1', JSON.stringify(project));
   }, options.project);
@@ -158,7 +161,7 @@ async function configureAndReview(page) {
           assert(!(await page.locator('#field-transitionUl').isVisible()), 'Secondary displacement input starts collapsed');
           assert.equal(await page.locator('#field-sourcePort').inputValue(), '2');
           const language = await page.locator('body').innerText();
-          assert(!/[\u3400-\u9fff]/u.test(language), 'Unexpected Chinese system text in fresh default UI');
+          assert(!/[\u3400-\u9fff]/u.test(language.replace('繁中','')), 'Unexpected Chinese system text in fresh default UI');
           const protocol = await assertFit(page);
           if (width === 1366) for (const id of ['field-sourcePort', 'field-volumeUl', 'field-flowUlMin']) {
             const rect = await page.locator('#' + id).boundingBox();
@@ -167,13 +170,51 @@ async function configureAndReview(page) {
           await tab(page, 'setup'); await screenshot(page, 'setup-' + width + '-' + theme);
           const setup = await assertFit(page);
           assert.equal(await page.locator('[id^="port-name-"]').count(), 8);
-          assert(!/[\u3400-\u9fff]/u.test(await page.locator('body').innerText()), 'Unexpected Chinese setup text');
+          assert(!/[\u3400-\u9fff]/u.test((await page.locator('body').innerText()).replace('繁中','')), 'Unexpected Chinese setup text');
           await tab(page, 'run'); await screenshot(page, 'run-idle-' + width + '-' + theme);
           const run = await assertFit(page);
           return { protocol, setup, run };
         } finally { await context.close(); }
       });
     }
+
+    for(const width of [320,736,1366]) await check('Bilingual editing and supply review '+width,async()=>{
+      const {page,context,fixture}=await openPage(width,'light',{language:'default'});
+      try{
+        assert.equal(await page.locator('html').getAttribute('lang'),'zh-TW');
+        await assertFit(page);
+        await screenshot(page,'protocol-'+width+'-zh');
+        const original=await page.evaluate(()=>MicrowellUI.getProject());
+        const rate=page.locator('#field-flowUlMin');
+        await rate.fill('180');
+        assert.match(await page.locator('#hint-flowUlMin').innerText(),/60.*120/);
+        await page.locator('#lang-en').click();
+        assert.equal(await rate.inputValue(),'180');
+        assert.deepEqual(await page.evaluate(()=>MicrowellUI.getProject()),original,'switch must preserve the uncommitted edit');
+        await page.locator('#lang-zh').click();
+        await rate.press('Tab');
+        await page.locator('#review-run').click();
+        assert(await page.locator('#run-hardware').isDisabled());
+        assert.match(await page.locator('#review-hardware-limits').innerText(),/第 1 步/);
+        assert.match(await page.locator('#supply-rows').innerText(),/120 µL/);
+        await assertFit(page);await screenshot(page,'supply-'+width+'-zh');
+        await page.locator('#review-back').click();
+        await page.locator('.clip-select').nth(1).click();
+        const inline=await page.locator('#step-inspector').evaluate(n=>Boolean(n.parentElement.matches('.clip.selected')));
+        assert.equal(inline,width<=800);
+        assert.match(await page.locator('#step-inspector .step-destination').innerText(),/P7.*P8/);
+        const mutations=()=>fixture.requests.filter(r=>r.method==='POST').length;
+        assert.equal(mutations(),0);
+        await page.locator('#run-simulation').click();
+        await page.locator('#stop-simulation').waitFor();
+        const runId=await page.evaluate(()=>MicrowellUI.getRunRecord().id);
+        await page.locator('#lang-en').click();
+        assert.equal(await page.evaluate(()=>MicrowellUI.getRunRecord().id),runId);
+        await tab(page,'setup');await page.locator('#lang-zh').click();
+        await page.locator('#stop-simulation').click();assert.equal(mutations(),0);
+        await assertFit(page);
+      }finally{await context.close();}
+    });
 
     await check('Long names, short wash and source IDs', async () => {
       const { page, context } = await openPage(320);

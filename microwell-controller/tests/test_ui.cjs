@@ -52,7 +52,7 @@ test('invalid/empty draft does not overwrite last valid data and requests leave 
 test('local storage write failure is visible and cannot masquerade as saved', () => {
   const app = createApp({ failSet: true });
   app.change('project-name', '尚未保存');
-  assert.equal(app.storage.size, 0);
+  assert.equal(app.storage.has('microwell-flow-project-v1'), false);
   assert.match(app.$('save-status').textContent, /could not save/);
   assert.equal(app.leave().defaultPrevented, true);
 });
@@ -231,7 +231,7 @@ test('actual pulsed UI holds piston and formal dose steady during off periods', 
   assert.equal(app.$('run-dose').textContent, '1 µL');
   assert.equal(app.$('run-piston').textContent, '99 µL');
   const record = app.getRecord();
-  assert.equal(record.softwareVersion, '0.1.2');
+  assert.equal(record.softwareVersion, '0.1.3');
   assert.equal(record.deliveryPlans[0].deliveryMode, 'pulsed');
   assert.equal(record.deliveryPlans[0].pulse.includesFinalOff, true);
   assert.ok(record.events.some(event => event.kind === 'warning' && /may be unstable/.test(event.message)));
@@ -248,7 +248,7 @@ test('English editor exposes three primary infusion fields and retains displacem
   assert.equal(app.$('delivery-details').open,false);
   assert.equal(app.$('run-panel').hidden,true);
   assert.equal(app.$('active-run-strip').hidden,true);
-  assert.doesNotMatch(app.document.body.textContent,/[\u3400-\u9fff]/);
+  assert.doesNotMatch(app.document.body.textContent.replace(app.$('lang-zh').textContent,''),/[\u3400-\u9fff]/);
   assert.equal(app.$('pump-probe-state').textContent,'Not checked');
 });
 

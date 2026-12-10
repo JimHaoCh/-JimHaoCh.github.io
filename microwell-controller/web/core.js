@@ -90,6 +90,34 @@
     visit(value, 0);
   }
 
+  // These are limits of this driver's parameter registers. Model-only values
+  // stay in the original protocol so planning and simulation retain precision.
+  function hardwareStepIssues(step) {
+    const issues = [];
+    const volumes = step.type === 'infuse'
+      ? {volumeUl: 'Target volume', transitionUl: 'Line displacement', conditioningUl: 'Reagent conditioning volume'}
+      : step.type === 'wash' ? {volumeUl: 'Wash volume'} : {};
+    for (const [field, label] of Object.entries(volumes)) {
+      if (finite(step[field]) && !integer(step[field])) {
+        issues.push({code: 'HARDWARE_VOLUME_RESOLUTION', stepId: step.id, field,
+          message: label + ' must be a whole number of µL for hardware. Simulation keeps the entered value.'});
+      }
+    }
+    const rates = step.type === 'wash'
+      ? {aspirateFlowUlMin: 'Wash aspiration rate', flowUlMin: 'Wash discharge rate'}
+      : step.type === 'infuse' ? {aspirateFlowUlMin: 'Aspiration rate', flowUlMin: 'Continuous delivery rate'} : {};
+    for (const [field, label] of Object.entries(rates)) {
+      const rate = step[field];
+      if (!finite(rate) || rate <= 0) continue;
+      if (field === 'flowUlMin' && step.type === 'infuse' && rate >= 1 && rate < PULSE_BASE_FLOW_UL_MIN) continue;
+      if (rate !== 60 && rate !== 120) {
+        issues.push({code: 'HARDWARE_FLOW_RESOLUTION', stepId: step.id, field,
+          message: label + ' supports 60 or 120 µL/min on this hardware driver. This setting is available for simulation only.'});
+      }
+    }
+    return issues;
+  }
+
   function validate(project) {
     const errors = [];
     const warnings = [];
@@ -185,9 +213,6 @@
       else {
         if (finite(volume) && !Number.isFinite(volume * 60 / value)) problem('DURATION_OVERFLOW', label + ' produces a duration above the supported numeric range.', context);
         if (finite(volume) && volume > 0 && volume * 60 / value === 0) problem('DURATION_UNDERFLOW', label + ' produces a duration below the supported numeric range.', context);
-        if (value < PULSE_BASE_FLOW_UL_MIN || !Number.isInteger(value / 60)) {
-          warning('HARDWARE_FLOW_RESOLUTION', label + ' cannot be represented by the documented whole-µL/s speed setting. This setting is simulation-only until hardware preflight passes.', context);
-        }
       }
     }
     function capacity(volume, context, label) {
@@ -201,6 +226,7 @@
       if (typeof step.id !== 'string' || !step.id.trim() || step.id.length > 128 || ids.has(step.id)) {
         problem('STEP_ID', 'Step IDs must be nonempty, unique, and at most 128 characters.', context);
       } else ids.add(step.id);
+      warnings.push(...hardwareStepIssues(step));
       if (step.type === 'infuse') {
         ref(step, 'sourcePort', 'reagent', context);
         ref(step, 'chipPort', 'chip', context);
@@ -216,13 +242,9 @@
         } else {
           if (finite(total) && total > 0 && total * 60 / step.flowUlMin === 0) problem('DURATION_UNDERFLOW', 'Average flow rate produces a duration below the supported numeric range.', context);
           if (step.flowUlMin < PULSE_BASE_FLOW_UL_MIN) warning('LOW_FLOW_PULSED', LOW_FLOW_WARNING, context);
-          else if (!Number.isInteger(step.flowUlMin / 60)) warning('HARDWARE_FLOW_RESOLUTION', 'Continuous delivery rate cannot be represented by the documented whole-µL/s speed setting. This setting is simulation-only until hardware preflight passes.', context);
         }
         if (own(step, 'pulseVolumeUl') && (!integer(step.pulseVolumeUl) || step.pulseVolumeUl < 1 || step.pulseVolumeUl > 250)) {
           problem('PULSE_VOLUME', 'Pulse volume must be a whole number from 1 to 250 µL; the default is 1 µL.', context);
-        }
-        if (finite(total) && total > 0 && !Number.isInteger(total)) {
-          warning('HARDWARE_VOLUME_RESOLUTION', 'The total delivery volume is fractional. Simulation preserves the exact volume; the final pulse or target position cannot be represented by the documented whole-µL position setting. Hardware preflight is required.', context);
         }
         prepRate(step.aspirateFlowUlMin, 'Aspiration rate', total, context);
         quantity(step.conditioningUl, 'Reagent conditioning volume', context, true);
@@ -238,7 +260,6 @@
           ref(step, 'wastePort', 'waste', context);
           capacity(step.conditioningUl, context, 'Reagent conditioning volume per cycle');
           prepRate(step.aspirateFlowUlMin, 'Reagent conditioning rate', step.conditioningUl, context);
-          if (finite(step.conditioningUl) && !Number.isInteger(step.conditioningUl)) warning('HARDWARE_VOLUME_RESOLUTION', 'Reagent conditioning volume cannot be represented by the documented whole-µL position setting. Simulation preserves the value; hardware preflight is required.', context);
         } else if (afterWash || (lastSource !== null && lastSource !== step.sourcePort)) {
           warning('CONDITIONING_SKIPPED', 'This step has no reagent conditioning of the pump and common path. Use carryover calibration to decide whether conditioning is needed.', context);
         }
@@ -250,7 +271,6 @@
         ref(step, 'wastePort', 'waste', context);
         quantity(step.volumeUl, 'Wash volume per cycle', context, false);
         capacity(step.volumeUl, context, 'Wash volume per cycle');
-        if (finite(step.volumeUl) && step.volumeUl > 0 && !Number.isInteger(step.volumeUl)) warning('HARDWARE_VOLUME_RESOLUTION', 'Wash volume cannot be represented by the documented whole-µL position setting. Simulation preserves the value; hardware preflight is required.', context);
         if (!integer(step.cycles) || step.cycles < 1 || step.cycles > LIMITS.cycles) problem('WASH_CYCLES', 'Wash cycles must be a whole number from 1 to 100.', context);
         prepRate(step.aspirateFlowUlMin, 'Wash aspiration rate', step.volumeUl, context);
         prepRate(step.flowUlMin, 'Wash discharge rate', step.volumeUl, context);
@@ -466,5 +486,5 @@
 
   return Object.freeze({ FORMAT, VERSION, ROLES, BAUDRATES, LIMITS,
     PULSE_BASE_FLOW_UL_MIN, LOW_FLOW_WARNING, newId, portLabel, deliveryAt,
-    defaultProject, validate, compile, serialize, parse });
+    defaultProject, validate, hardwareStepIssues, compile, serialize, parse });
 });

@@ -1,16 +1,18 @@
-# Microwell Flow v0.1.2
+# Microwell Flow v0.1.3
 
-An English timeline interface for a 250 µL plunger pump and an eight-port selector valve over USB–RS485. Build a sequential protocol, name each port, simulate delivery, and explicitly start a hardware run through the local service.
+A Traditional Chinese / English timeline interface for a 250 µL plunger pump and an eight-port selector valve over USB–RS485. Build a sequential protocol, name each port, simulate delivery, and explicitly start a hardware run through the local service.
 
 **Below 60 µL/min, delivery is pulsed and may be unstable. The set rate is a time average.** Pump position is used to estimate delivered volume; the application does not measure flow or reagent concentration. Hardware calibration and physical stop verification remain outstanding.
 
 ## Start on Windows
 
-Download the matching `Windows_arm64.zip`, `Windows_x64.zip`, or `Windows_x86.zip` from the `microwell-v0.1.2` preview release. Extract the entire ZIP and double-click **Start_Microwell.cmd**. Keep its console open while using the interface. Python and pyserial are included; the USB–RS485 adapter still requires the manufacturer's appropriate Windows driver.
+Download the matching `Windows_arm64.zip`, `Windows_x64.zip`, or `Windows_x86.zip` from the v0.1.3 test build. Extract the entire ZIP and double-click **Start_Microwell.cmd**. Keep its console open while using the interface. Python and pyserial are included; the USB–RS485 adapter still requires the manufacturer's appropriate Windows driver.
 
 The service opens `http://127.0.0.1:8765` in the default browser. Using the same browser and address preserves the existing local draft. Export the protocol as JSON for a portable backup. The x86 package is tested under WOW64 on x64 Windows; it has not been verified on a physical 32-bit Windows installation. The packages are portable ZIPs, not signed installers or single-file executables.
 
-`Microwell_Controller_v0.1.2.html` supports offline editing and simulation. Hardware operations require the local service started by the launcher.
+`Microwell_Controller_v0.1.3.html` supports offline editing and simulation. Hardware operations require the local service started by the launcher.
+
+The first launch uses Traditional Chinese. Use **繁中 / English** in the header to switch in place. Port and protocol names are operator data and keep their original spelling. Live language changes do not send device commands.
 
 ## Workspaces
 
@@ -19,6 +21,8 @@ The service opens `http://127.0.0.1:8765` in the default browser. Using the same
 Add **Infuse**, **Wash to waste**, or **Wait** steps. Select a step to edit it; reorder by dragging or by **Move earlier / Move later**. Copy, delete, undo, redo, import and export remain available.
 
 For an infusion, the primary fields are **Source**, **Target volume (µL)**, and **Average flow rate (µL/min)**. Target volume means new reagent at the chip inlet; it excludes line displacement. The visible volume summary includes both quantities and checks their sum against the usable pump capacity. **Delivery details** contains line displacement, pulse volume, aspiration rate and reagent conditioning. No refill or automatic split is allowed within an infusion step.
+
+Step cards show the draw and discharge ports. On narrow displays the selected card contains its own settings. Hardware-only rate and volume restrictions appear alongside the field while typing. The review shows planned draw and direct discharge by port, including conditioning and repeated washes. Reserve additional liquid for manual priming and reservoir residual volume.
 
 The thin timeline uses estimated duration. Step cards remain large enough to select even when a wash is much shorter than an infusion. Timing includes modeled filling, delivery, pulse intervals and waits; it excludes valve and communication overhead.
 
@@ -35,7 +39,7 @@ The default mapping is:
 | P7 | Wash buffer | Wash source |
 | P8 | Waste | Direct waste outlet |
 
-Names may use any language. Renaming a port updates displays without changing its physical ID. Existing JSON files and drafts retain their names, roles and assignments; English defaults apply only to new protocols. Run logs retain the name snapshot captured at start.
+Names may use any language. Renaming a port updates displays without changing its physical ID. Existing JSON files and drafts retain their names, roles and assignments; new example names use the language active when created. Run logs retain the name snapshot captured at start.
 
 Configure each serial port, address and baud rate, then explicitly read device status. Both default addresses are 128 and must be checked individually. Devices sharing one RS485 adapter require different addresses and the same baud rate. Different adapters may use the same address on different COM ports. Opening the application does not probe devices, home the pump, prime tubing, change addresses or start motion.
 

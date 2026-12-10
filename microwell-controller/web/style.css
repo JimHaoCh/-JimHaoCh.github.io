@@ -257,3 +257,47 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   .run-checks label, .bus-selection label { min-height: 44px; align-items: center; }
 }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+
+/* Language and mode are accessible at the same location on every workspace. */
+.app-header { column-gap: 18px; }
+.app-tabs { margin-inline-start: auto; }
+.brand-mark { font-size: 32px; }
+.language-switch { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--line); background: var(--panel); border-radius: 9px; }
+.language-switch button { min-height: 30px; padding: 4px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: .88rem; }
+.language-switch button[aria-pressed=true] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px #152b401f; font-weight: 650; }
+.clip { border-color: var(--line); background: var(--surface); overflow-wrap: anywhere; }
+.clip[data-kind=wash] .clip-order { color: var(--teal); }
+.clip[data-kind=infuse] .clip-order { color: var(--blue); }
+.clip .clip-order { font-weight: 650; }
+.clip.selected { box-shadow: inset 0 3px 0 var(--blue); }
+.clip[data-kind=wash].selected { box-shadow: inset 0 3px 0 var(--teal); }
+.clip .clip-select { flex: 0 1 auto; }
+.clip .clip-state { margin-top: auto; }
+.step-destination { padding: 8px 10px; border-inline-start: 3px solid var(--teal); background: var(--teal-soft); color: var(--ink); font-size: .88rem; }
+.field-hint { display: block; margin-top: 4px; color: var(--muted); line-height: 1.4; }
+.field-hint.model-only { padding: 6px 8px; border-inline-start: 3px solid var(--amber); background: var(--amber-soft); color: var(--amber); }
+.supply-panel { margin-block: 18px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; }
+.supply-table { margin: 8px 0; width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.supply-table th,.supply-table td { padding: 7px 6px; border-bottom: 1px solid var(--line); text-align: start; overflow-wrap: anywhere; }
+.supply-table thead { color: var(--muted); font-size: .87rem; }
+.supply-table th:nth-last-child(-n+2),.supply-table td:nth-last-child(-n+2){ text-align: end; }
+#review-hardware-limits,#diagnostic-summary { white-space: pre-line; }
+.live-port { display: inline-flex; flex-wrap: wrap; gap: 5px 10px; align-items: baseline; margin: 10px 0 0; padding: 4px 10px; color: var(--ink); background: var(--teal-soft); border-radius: 5px; }
+.live-port span { color: var(--muted); font-size: .85rem; }
+.run-context { font-size: 1rem; color: var(--muted); }
+.phase-label { font-weight: 650; }
+.active-run-strip[data-mode=hardware] { border-inline-start: 4px solid var(--teal); }
+.active-run-strip[data-mode=simulation] { border-inline-start: 4px solid var(--blue); }
+@media (max-width: 800px) {
+  .clip.selected { grid-column: 1 / -1; }
+  .inspector.inline-editor { width: 100%; background: var(--surface); border-top: 1px solid var(--line); border-radius: 0 0 7px 7px; padding: 14px; }
+  .inspector.inline-editor .section-heading { margin-bottom: 10px; }
+}
+@media (max-width: 560px) {
+  .app-header .brand { flex: 1 1 auto; }
+  .app-header .app-tabs { order: 3; margin: 0; width: 100%; }
+  .app-tabs .tab { flex: 1; padding-inline: 6px; }
+  .language-switch button { min-height: 34px; padding-inline: 7px; }
+  .supply-panel { padding: 10px; }
+  .supply-table { font-size: .86rem; }
+}

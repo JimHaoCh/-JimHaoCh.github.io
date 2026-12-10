@@ -1,8 +1,8 @@
-Microwell Controller v0.1.2 — Windows 可攜版
+Microwell Controller v0.1.3 — Windows 可攜版
 
 啟動
 1. 先將整個 ZIP 解壓縮。不要在 ZIP 預覽視窗中直接執行。
-2. 雙擊 Start_Microwell.cmd，英文介面會在預設瀏覽器開啟。
+2. 雙擊 Start_Microwell.cmd，雙語介面會在預設瀏覽器開啟，右上角可切換繁中／English。
 3. 使用期間保留啟動視窗。按 Ctrl+C 關閉本機服務。
 4. 若瀏覽器未自動開啟，複製啟動視窗中 http://127.0.0.1:埠號 網址。
 
@@ -31,7 +31,7 @@ x86 為 32 位元程式；CI 於 64 位元 Windows 的 WOW64 環境執行，
 孔位名稱可在介面中自訂。Wash 至廢液只清洗幫浦與閥路徑，
 不會清洗通往晶片的管線；晶片入口置換需另行計算。
 
-Microwell_Controller_v0.1.2.html 為離線編輯／模擬版。
+Microwell_Controller_v0.1.3.html 為離線編輯／模擬版。
 需要串口診斷時請使用 Start_Microwell.cmd 啟動本機介面。
 
 BUILD_INFO.json 記錄版本、架構、來源 commit 及上游 runtime 雜湊。

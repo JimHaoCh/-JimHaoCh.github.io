@@ -1,7 +1,7 @@
-Microwell Controller v0.1.2 — Windows portable package
+Microwell Controller v0.1.3 — Windows portable package
 
 1. Extract the complete ZIP. Do not run directly from the ZIP preview.
-2. Double-click Start_Microwell.cmd. The English interface opens in your browser.
+2. Double-click Start_Microwell.cmd. The bilingual interface opens in your browser. Use the language switch at the top right.
 3. Keep the console open while using the application. Ctrl+C closes the service.
 4. If the browser does not open, copy the localhost URL from the console.
 
@@ -29,7 +29,7 @@ Defaults: P1 chip; P2–P6 Reagent 1–5; P7 Wash buffer; P8 Waste.
 Target volume means new reagent at the chip inlet. Line displacement is extra.
 Wash to waste cleans the pump/common path; it does not replace chip inlet liquid.
 
-Microwell_Controller_v0.1.2.html is the offline editor/simulator.
+Microwell_Controller_v0.1.3.html is the offline editor/simulator.
 Use Start_Microwell.cmd for hardware access. The program does not automatically
 home, prime, change device addresses or resume interrupted hardware operations.
 

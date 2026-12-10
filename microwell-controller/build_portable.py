@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parent
-OUTPUT = ROOT / "Microwell_Controller_v0.1.2.html"
+OUTPUT = ROOT / "Microwell_Controller_v0.1.3.html"
 
 
 class MarkupCheck(HTMLParser):
@@ -34,8 +34,8 @@ def build():
     if count != 1:
         raise ValueError("Expected one stylesheet")
     scripts = []
-    for name in ("core.js", "app.js"):
-        pattern = r'<script\s+src="' + re.escape(name) + r'"\s+defer></script>'
+    for name in ("i18n.js", "core.js", "app.js"):
+        pattern = r'(?m)^[ \t]*<script\s+src="' + re.escape(name) + r'"\s+defer></script>'
         html, count = re.subn(pattern, "", html)
         if count != 1:
             raise ValueError("Expected one reference to " + name)
@@ -48,8 +48,8 @@ def build():
     check = MarkupCheck()
     check.feed(html)
     check.close()
-    if check.scripts != 2:
-        raise ValueError("Expected two inline scripts")
+    if check.scripts != 3:
+        raise ValueError("Expected three inline scripts")
     OUTPUT.write_text(html, encoding="utf-8")
     print(str(OUTPUT))
     return OUTPUT

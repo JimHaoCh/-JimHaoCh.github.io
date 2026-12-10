@@ -199,6 +199,7 @@ function createApp(options = {}) {
   const web = path.join(__dirname, '../web');
   const document = parseHtml(fs.readFileSync(path.join(web, 'index.html'), 'utf8'));
   const storage = new Map(Object.entries(options.storage || {}));
+  if (!options.defaultLanguage && !storage.has('microwell-ui-language')) storage.set('microwell-ui-language', options.language || 'en');
   const windowEvents = new EventTarget();
   const frames = new Map();
   const blobs = new Map();
@@ -229,6 +230,7 @@ function createApp(options = {}) {
   context.window = context;
   context.globalThis = context;
   vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(web, 'i18n.js'), 'utf8'), context, { filename: 'i18n.js', timeout: 5000 });
   vm.runInContext(fs.readFileSync(path.join(web, 'core.js'), 'utf8'), context, { filename: 'core.js', timeout: 5000 });
   vm.runInContext(fs.readFileSync(path.join(web, 'app.js'), 'utf8'), context, { filename: 'app.js', timeout: 5000 });
   const $ = id => { const node = document.getElementById(id); if (!node) throw new Error('DOM node missing: ' + id); return node; };

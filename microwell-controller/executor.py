@@ -352,7 +352,7 @@ class Runner:
             self.event("Hardware run started. Displayed volumes are position-derived estimates, not flow sensor measurements.")
             for step in project["steps"]:
                 self.check_cancel()
-                self.update(stepId=step["id"], pulseIndex=0)
+                self.update(stepId=step["id"], pulseIndex=0, deliveryStage=None)
                 if step["type"] == "wait":
                     self.update(action=step.get("label", "Wait"), phase="wait")
                     self.wait(step["durationSec"])
@@ -367,10 +367,12 @@ class Runner:
                     move(total, step["aspirateFlowUlMin"])
                     select(step["chipPort"])
                     flow, delivered, pulse_index = step["flowUlMin"], 0, 0
+                    self.update(deliveryStage="transition" if step["transitionUl"] else "formal")
 
                     def progress(current):
                         out = max(0, min(total, total - current))
-                        self.update(formalVolumeUl=dose_before + max(0, out - step["transitionUl"]),
+                        self.update(deliveryStage="transition" if out < step["transitionUl"] else "formal",
+                                    formalVolumeUl=dose_before + max(0, out - step["transitionUl"]),
                                     displacedVolumeUl=displaced_before + min(step["transitionUl"], out))
 
                     if flow < 60:
