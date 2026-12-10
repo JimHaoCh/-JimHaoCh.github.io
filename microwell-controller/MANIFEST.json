@@ -3,8 +3,7 @@
   "build_date": "2026-12-10",
   "files": {
     ".gitignore": "694a53d5f5bdb7ea6a4da95e7d0a8cd185a0342d0fddd4c6d3c405fef19617c3",
-    "Microwell_Controller_v0.1.0.html": "4c75ffe6a0cddfb92c863cf678903bc1653be205a2f7ee7a1bb2e9a5e21bcc61",
-    "Microwell_Controller_v0.1.2.html": "fece98e78064f0f0cc8a8d128c1fa60bc44caebbbd27a1e2fa55642147378cc7",
+    "Microwell_Controller_v0.1.2.html": "5165d9e0a99017b1f831f90ce65e14e8ca402a4348c7c2212ce0c4275d96da7a",
     "README.md": "296c873c0c1b3d180c9eaf96d5c2ec5f548907af15ef35cea0791b8f5ee7934c",
     "README_zh-TW.md": "c336b2a56a9bce54113cf94d3e2a93675762adfb088ce598ffc5279f5d2f2da4",
     "app.py": "95d298c1ef29b14172b783edb7d7fbf198ebecfa8fb0203ebd9096e1c4ff29f3",
@@ -12,7 +11,7 @@
     "docs/HARDWARE.md": "b633009ad4b8e89d8bec1d9a43e81976d68c6e26a1b1ac088d157589a4f7622a",
     "docs/RELEASE_v0.1.1.md": "465249944f400d598a5346617bfbf7dc9923f64d8cfd9196cb1cb55d140ca7d4",
     "docs/RELEASE_v0.1.2.md": "6bcbba792faaa85b8856183eff5b918f78363ef34ac7388741d203ff3e3eef8f",
-    "docs/VALIDATION.md": "a4dc597253eb0fd7a9667db0eb89c642fa46bef261b15e342ef75e7468d57425",
+    "docs/VALIDATION.md": "9b220478e06f6df9cd37dac59deddbe855008ec43809654f2b28c3c7e5102695",
     "docs/WINDOWS_PACKAGING.md": "8d4a5f282eb8c6225b685e2998574e5f5238312617bfa7ceb7813f92e771e6de",
     "examples/three_step_example.json": "99cb9ade6fb769440875850280682f5e22817d0e4a3758f96203ad3dbf8324b8",
     "executor.py": "5c7809529cc684dd1af2419ebf4108f97d6a57db0668afa4ca863f0cbb6d8ea9",
@@ -24,7 +23,7 @@
     "packaging/Start_Microwell.cmd": "259a3ca06b3f2e68ea6e2e5c00b340b7f7d042ea8f1ef0cc95c80fd66dbd9a65",
     "packaging/windows-runtime-lock.json": "0373ea512f6089e47dec88a40b4e89ed4491242ee49d2f54fcbe64eb8993df82",
     "requirements-hardware.txt": "0b81718d1cbe8a7696e45a9388c9205272b5e345cd79d0cf1ccfb7a9fd1925e9",
-    "scripts/browser_smoke.cjs": "c1dee61101f8a2a3e4d68cb926b0eb75ad20c8d6e8901a9cd4efc5a3f520dba4",
+    "scripts/browser_smoke.cjs": "378fa3d83320830b70475cd62c6bf5d7e11b99781dac1ff5b85c976982876751",
     "scripts/build_windows.py": "ad0585f37ae4a7840d6d202692abe4652dc9fd9ec694539f319edd3cd844ae53",
     "scripts/smoke_windows.py": "2506720a1b6df9dc46cdf7e919043db6354f090b8b838fb1bcf584c823e460f9",
     "start_windows.bat": "ff106a8b7c5867a15b1af29dac1b07d54e9178b2227adda108add3d09c74819d",
@@ -33,18 +32,18 @@
     "tests/test_executor.py": "11ba571c5efc75e38d718788e695762a64c236ef79f2fb7188979ace99b67434",
     "tests/test_hardware.py": "35ecdf77246ff9f9a6c56242da3f87878aea169597fabaf9bd7271b4da922452",
     "tests/test_server.py": "90838f1be89389279521884413b4552564775520e1b1e95ba63af3fb5c4ee374",
-    "tests/test_ui.cjs": "ee9f2d9ea9d1bb547f179da9af5e05c1b001b7e3fc25562d63201208b49bbc1f",
+    "tests/test_ui.cjs": "c8628c74bedb70110c74eda684bdf90f1be8fc2e10c04a02491757f1f532b82e",
     "tests/test_ui_diagnostics.cjs": "097ec278f613b585953af6b726fda66d24c7e4dc50e48daa4f2848d9e3d6f197",
     "tests/test_ui_hardware.cjs": "29f161650ef2c60beb943021a21a0e9a53540891e8f67441dd5af041f54dd6ac",
     "tests/test_ui_math.cjs": "e5eac96acd3d491677343f22291150c8a05dedbbff98999871f5f4600cd60619",
     "tests/test_windows_packaging.py": "d08b5fd96a5a00d6659b1a54f73e3fa514b8f43829fb4ade4f0f41da5e0a2616",
-    "web/app.js": "a018a46c81cd843223ee1c186235b501f744a8c02f9793d694490a43eed5f08c",
+    "web/app.js": "d1fe2fccc375063b405761af05c06e5698c6df0f569c990cc0dee432f023d3a6",
     "web/core.js": "90c501e925a99df30edb80c5162618ae5b57ae32d16bc91755f1fd4ded610281",
     "web/index.html": "8a7cd5a67715e2016f98a00942aa74b23a20f0a7fa8095ab882cc1a5668e1ac4",
     "web/style.css": "6f4155f6dd06e98275b61cea14d490e9d1ae25d53540649bcb2d4b28bb15dd15"
   },
   "workflow": {
     "repository_path": ".github/workflows/microwell-build.yml",
-    "sha256": "6b38d66099f3065134d635364717cbde50499b1d0d26665c6c1b6acafa844066"
+    "sha256": "ac23bd46651596235d129c17ab9dd5f8a0aca077a64ad13a157c94d45add3e81"
   }
 }

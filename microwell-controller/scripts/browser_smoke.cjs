@@ -243,7 +243,12 @@ async function configureAndReview(page) {
         await tab(page, 'run'); await screenshot(page, 'run-hardware-' + width); await assertFit(page);
         assert.match(await page.locator('#global-run-state').innerText(), /hardware run|pulse/i);
         assert.match(await page.locator('#hardware-current-phase').innerText(), /between pulses/i);
+        assert(await page.locator('#hardware-monitor').getByText('From pump position', { exact: true }).isVisible());
+        const positionDetails = page.locator('#hardware-monitor details.monitor-details');
+        await positionDetails.locator('summary').click();
+        assert(await page.locator('#hardware-run-output').isVisible());
         assert.match(await page.locator('#hardware-run-output').innerText(), /position/i);
+        await positionDetails.locator('summary').click();
         for (const name of ['protocol', 'setup', 'run']) {
           await tab(page, name); assert(await page.locator('#stop-hardware').isVisible());
           assert(!(await page.locator('#stop-hardware').isDisabled()));

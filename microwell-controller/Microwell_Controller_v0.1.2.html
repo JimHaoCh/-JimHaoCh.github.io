@@ -863,6 +863,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   let project, selectedId=null, undoStack=[], redoStack=[], inspected=false, run=null, lastRecord=null, animationId=null, draggedId=null;
   let apiInfo=null, apiBusy=false, activeTab='protocol', unsaved=false;
   let monitorMode='simulation', manualStopWarning='';
+  let mutationInProgress=false;
   const detailsOpen=new Set(), deviceProbe={pump:null,valve:null};
   let hardwareStatus=null,hardwareTimer=null,hardwareStarting=false,hardwareDiscovering=false,hardwareStopRequested=false,hardwareFollow=false,hardwareEpoch=0;
   const HARDWARE_STATES=['idle','preflight','running','stopping','completed','stopped','fault'];
@@ -881,7 +882,21 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     try{localStorage.setItem(STORAGE_KEY,JSON.stringify(project));unsaved=false;$('save-status').textContent='Draft saved in this browser · '+new Date().toLocaleTimeString('en-US');$('save-status').classList.remove('error');}catch(error){unsaved=true;$('save-status').textContent='This browser could not save the draft. Use File → Export JSON to keep a backup.';$('save-status').classList.add('error');}
   }
   function remember(){undoStack.push(JSON.stringify(project));if(undoStack.length>80)undoStack.shift();redoStack=[];}
-  function mutate(fn){if(locked()||apiBusy){showNotice('Protocol and port settings are locked during a run or diagnostic operation.');return;}remember();fn();closeCommandMenus();run=null;inspected=false;saveDraft();renderAll();renderRunState();}
+  function mutate(fn){
+    // Removing a focused input can synchronously emit a second native change
+    // while its first change is rebuilding the DOM. The model is already
+    // committed; never enter a second replaceChildren or duplicate its undo.
+    if(mutationInProgress)return;
+    if(locked()||apiBusy){showNotice('Protocol and port settings are locked during a run or diagnostic operation.');return;}
+    mutationInProgress=true;
+    try{
+      const before=JSON.stringify(project);fn();
+      // A delayed duplicate change must also remain a no-op after rendering.
+      if(JSON.stringify(project)===before)return;
+      undoStack.push(before);if(undoStack.length>80)undoStack.shift();redoStack=[];
+      closeCommandMenus();run=null;inspected=false;saveDraft();renderAll();renderRunState();
+    }finally{mutationInProgress=false;}
+  }
   function selectStep(id){selectedId=id;renderClips();renderInspector();renderOverview();renderLocks();}
   function chooseTab(name){
     name=({workflow:'protocol',ports:'setup',devices:'run'})[name]||name;

@@ -39,6 +39,22 @@ jobs:
         run: node --test tests/test_*.cjs
       - name: Build self-contained offline editor
         run: python build_portable.py
+      - name: Verify committed source manifest
+        run: |
+          python - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          from scripts.build_windows import application_version
+          manifest = json.loads(Path('MANIFEST.json').read_text(encoding='utf-8'))
+          assert manifest['version'] == application_version()
+          for relative, expected in manifest['files'].items():
+              source = Path(relative)
+              assert source.is_file(), f'Missing manifest file: {relative}'
+              assert hashlib.sha256(source.read_bytes()).hexdigest() == expected, relative
+          workflow = manifest['workflow']
+          source = Path('..') / workflow['repository_path']
+          assert hashlib.sha256(source.read_bytes()).hexdigest() == workflow['sha256']
+          PY
       - name: Check release version
         run: python -c "from scripts.build_windows import application_version; assert application_version() == '0.1.2'"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

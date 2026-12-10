@@ -313,3 +313,43 @@ test('capacity failure stays visible and stops simulation without automatic step
   app.click('run-simulation');assert.equal(app.getRecord(),null);
   assert.equal(app.getProject().steps.length,3);
 });
+
+test('a native change during focused-input replacement does not re-enter rendering or duplicate undo', () => {
+  const app=createApp(),originalName=app.getProject().ports[1].name,input=app.$('port-name-2');
+  const grid=app.$('port-grid'),replace=grid.replaceChildren.bind(grid);
+  let replacing=false,triggered=false,renderCount=0;
+  grid.replaceChildren=function(...nodes){
+    assert.equal(replacing,false,'replaceChildren must not re-enter while removing a focused input');
+    replacing=true;renderCount++;
+    try{
+      if(!triggered){triggered=true;app.fire(input,'change');}
+      return replace(...nodes);
+    }finally{replacing=false;}
+  };
+  input.focus();input.value='Long sample name with native blur change';
+  assert.doesNotThrow(()=>app.fire(input,'change'));
+  assert.equal(app.getProject().ports[1].name,input.value);
+  assert.equal(renderCount,1);
+  // A native duplicate delivered after the original callback also adds no edit.
+  app.fire(input,'change');assert.equal(renderCount,1);
+  app.click('undo');assert.equal(app.getProject().ports[1].name,originalName);
+  assert.equal(app.$('undo').disabled,true,'one user edit must create exactly one undo entry');
+  app.click('redo');assert.equal(app.getProject().ports[1].name,'Long sample name with native blur change');
+});
+
+test('numeric change reentry preserves the edited dose and clears the guard for later independent edits', () => {
+  const app=createApp(),input=app.$('field-volumeUl'),fields=app.$('inspector-fields');
+  const replace=fields.replaceChildren.bind(fields);let triggered=false;
+  fields.replaceChildren=function(...nodes){
+    if(!triggered){triggered=true;app.fire(input,'change');}
+    return replace(...nodes);
+  };
+  app.change('field-volumeUl','125');
+  assert.equal(app.getProject().steps[0].volumeUl,125);
+  assert.match(app.$('capacity-summary').textContent,/145 \/ 250 µL/);
+  app.change('field-flowUlMin','15');
+  assert.equal(app.getProject().steps[0].flowUlMin,15);
+  app.click('undo');assert.equal(app.getProject().steps[0].volumeUl,125);
+  assert.equal(app.getProject().steps[0].flowUlMin,10);
+  app.click('undo');assert.equal(app.getProject().steps[0].volumeUl,100);
+});
