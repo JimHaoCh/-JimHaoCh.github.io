@@ -19,18 +19,18 @@ def enumerate_ports() -> list[dict]:
     try:
         from serial.tools import list_ports
     except ImportError as exc:
-        raise HardwareError("實體通訊需要 pyserial；請先安裝 requirements-hardware.txt。") from exc
+        raise HardwareError("Serial communication requires pyserial. Install requirements-hardware.txt first.") from exc
     try:
         return [{"port": item.device, "description": item.description,
                  "hardware_id": item.hwid} for item in list_ports.comports()]
     except Exception as exc:
-        raise HardwareError(f"無法列出串列埠：{exc}") from exc
+        raise HardwareError(f"Could not enumerate serial ports: {exc}") from exc
 
 
 def read_snapshot(port: str, address: int, device: str, baudrate: int = 9600) -> dict:
     """Read only. Never change address/baud, home, select a port, or start motion."""
     if device not in ("pump", "valve"):
-        raise ValueError("device 須為 pump 或 valve。")
+        raise ValueError("device must be pump or valve.")
     with RTUClient(port, address, baudrate) as client:
         identity = client.read_registers(0x001B, 5)
         if device == "pump":
@@ -47,18 +47,18 @@ def read_snapshot(port: str, address: int, device: str, baudrate: int = 9600) ->
     values.update(dict(zip(("reported_address", "baud_code_raw", "type_raw",
                             "version_raw", "error_raw"), identity)))
     pairs.extend(zip(range(0x001B, 0x0020), identity))
-    warnings = ["查詢成功不代表流路、停止狀態或低流率已通過實機驗證。"]
+    warnings = ["A successful read does not verify the fluid path, physical stop state, or low-flow performance."]
     if identity[0] != address:
-        warnings.append("回讀位址與指定值不同；請分別連接設備核對。")
+        warnings.append("The reported address differs from the requested address. Connect each device separately to verify it.")
     type_matches = (identity[2] >> 8 == 2) if device == "pump" else (identity[2] == 8)
     if not type_matches:
-        warnings.append("回讀類型與附件的 250 µL 幫浦／八通閥編碼不符，需核對韌體版本。")
+        warnings.append("The reported type does not match the documented 250 µL pump or eight-port valve. Check the firmware version.")
     if identity[4] != 0:
-        warnings.append("錯誤暫存器非零，請保留原始碼供原廠判讀；不自動復位。")
+        warnings.append("The error register is nonzero. Keep the raw value for the manufacturer; no automatic reset is performed.")
     if device == "pump":
-        warnings.append("速度與運動狀態保留原始值；未證實小數速度倍率或完成旗標。")
+        warnings.append("Speed and motion state are shown as raw values. Fractional speed scaling and completion flags have not been verified.")
     else:
-        warnings.append("目前孔位等於目標孔位仍不單獨視為機械停止確認。")
+        warnings.append("Matching current and target ports alone does not confirm a physical stop.")
     return {"device": device, "port": port, "address": address, "baudrate": baudrate,
             "observed_at": datetime.now(timezone.utc).isoformat(), "values": values,
             "registers": {f"0x{register:04X}": value for register, value in pairs},
@@ -76,12 +76,12 @@ def stop_pump(port: str, address: int, baudrate: int = 9600) -> dict:
     with RTUClient(port, address, baudrate) as client:
         identity = client.read_registers(0x001B, 3)
         if identity[0] != address:
-            raise HardwareError("回讀位址不符；未送出 STOP，請核對幫浦的串列埠與位址。")
+            raise HardwareError("The reported address does not match. STOP was not sent; check the pump serial port and address.")
         if identity[2] >> 8 != 2:
-            raise HardwareError("回讀類型不符合 250 µL 幫浦；未送出 STOP，避免對閥或其他機型寫入。")
+            raise HardwareError("The reported type does not match the 250 µL pump. STOP was not sent to avoid writing to a valve or another device model.")
         client.write_register(0x0008, 0)
     return {"device": "pump", "port": port, "address": address,
             "command": "STOP", "command_acknowledged": True,
             "physical_stop_confirmed": False,
-            "message": "已收到 STOP 指令回覆；尚未確認實體停止，請查看幫浦與流路。",
+            "message": "STOP acknowledged. Physical stop is unconfirmed; check the pump and fluid path.",
             "observed_at": datetime.now(timezone.utc).isoformat()}

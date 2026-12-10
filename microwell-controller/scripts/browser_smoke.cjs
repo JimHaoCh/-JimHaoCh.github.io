@@ -1,0 +1,296 @@
+'use strict';
+/* Real Chromium layout and interaction checks. The fixture server serves static
+ * files only. Every /api request is intercepted, and no serial service is run. */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const { chromium } = require('playwright');
+
+const root = path.resolve(process.env.MICROWELL_PROJECT_ROOT || path.join(__dirname, '..'));
+const output = path.resolve(process.env.MICROWELL_BROWSER_OUTPUT || path.join(root, 'dist', 'browser-review'));
+const Core = require(path.join(root, 'web', 'core.js'));
+fs.mkdirSync(output, { recursive: true });
+const report = {
+  status: 'running', source_commit: process.env.GITHUB_SHA || null,
+  playwright: require('playwright/package.json').version,
+  scope: 'Real Chromium rendering and browser interactions against static files and mocked API. No hardware or serial service.',
+  checks: [], screenshots: [], page_errors: [], blocked_network: [], api_requests: []
+};
+const server = http.createServer((req, res) => {
+  const pathname = new URL(req.url, 'http://localhost').pathname;
+  const files = { '/': ['index.html', 'text/html'], '/index.html': ['index.html', 'text/html'],
+    '/style.css': ['style.css', 'text/css'], '/core.js': ['core.js', 'text/javascript'], '/app.js': ['app.js', 'text/javascript'] };
+  if (pathname === '/favicon.ico') { res.writeHead(204); res.end(); return; }
+  if (!files[pathname]) { res.writeHead(404); res.end('Static fixture server: no backend available'); return; }
+  const [name, type] = files[pathname];
+  res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(fs.readFileSync(path.join(root, 'web', name)));
+});
+let browser, origin;
+
+async function screenshot(page, name) {
+  const filename = name + '.png';
+  await page.screenshot({ path: path.join(output, filename), fullPage: true, animations: 'disabled' });
+  report.screenshots.push(filename);
+}
+async function check(name, fn) {
+  try { const detail = await fn(); report.checks.push({ name, status: 'passed', ...(detail || {}) }); }
+  catch (error) { report.checks.push({ name, status: 'failed', error: error.stack || String(error) }); }
+}
+async function openPage(width = 1366, theme = 'light', options = {}) {
+  const context = await browser.newContext({ viewport: { width, height: 768 }, colorScheme: theme,
+    deviceScaleFactor: 1, reducedMotion: 'reduce', acceptDownloads: true,
+    hasTouch: width === 320, isMobile: width === 320 });
+  const fixture = { project: options.project || Core.defaultProject(), state: { state: 'idle', events: [] },
+    requests: [], loseStart: Boolean(options.loseStart), unknownInitial: Boolean(options.unknownInitial) };
+  if (options.project) await context.addInitScript(project => {
+    localStorage.setItem('microwell-flow-project-v1', JSON.stringify(project));
+  }, options.project);
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  page.setDefaultNavigationTimeout(10000);
+  page.on('pageerror', error => report.page_errors.push({ width, theme, message: error.message }));
+  await page.route('**/*', async route => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.origin !== origin) { report.blocked_network.push(request.url()); await route.abort(); return; }
+    if (!url.pathname.startsWith('/api/')) { await route.continue(); return; }
+    const entry = { path: url.pathname, method: request.method() };
+    fixture.requests.push(entry); report.api_requests.push(entry);
+    const json = data => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
+    if (url.pathname === '/api/run-status') {
+      if (fixture.unknownInitial) { await route.abort('failed'); return; }
+      await json(fixture.state); return;
+    }
+    if (url.pathname === '/api/info') {
+      await json({ token: 'browser-fixture-token', hardware_execution_ready: true, hardware_validated: false }); return;
+    }
+    if (url.pathname === '/api/ports') { await json({ ports: [] }); return; }
+    if (url.pathname === '/api/run') {
+      const body = request.postDataJSON(); fixture.project = body.project;
+      assert.deepEqual(body.acknowledgements, { routing: true, primed: true, pulsed: true });
+      if (fixture.loseStart) { await route.abort('failed'); return; }
+      fixture.state = { state: 'running', runId: 'browser-fixture-run', phase: 'pulse_off',
+        action: 'Between pulses; no refill', stepId: fixture.project.steps[0].id,
+        elapsedSeconds: 192, valvePort: 1, pumpPositionUl: 98,
+        formalVolumeUl: 2, displacedVolumeUl: 20, pulseIndex: 22,
+        physicalStopConfirmed: false, projectSnapshot: fixture.project, events: [] };
+      await json(fixture.state); return;
+    }
+    if (url.pathname === '/api/run-stop') {
+      fixture.state = { ...fixture.state, state: 'stopped', action: 'Further commands cancelled.',
+        physicalStopConfirmed: false, stopAcknowledged: true };
+      await json(fixture.state); return;
+    }
+    await route.fulfill({ status: 501, contentType: 'application/json', body: JSON.stringify({ error: 'Unimplemented test fixture endpoint' }) });
+  });
+  await page.goto(origin, { waitUntil: 'load' });
+  await page.waitForFunction(() => window.MicrowellUI && window.MicrowellUI.whenReady);
+  await page.evaluate(() => window.MicrowellUI.whenReady());
+  await page.evaluate(() => document.fonts.ready);
+  return { page, context, fixture };
+}
+async function tab(page, name) { await page.locator('[data-tab="' + name + '"]').click(); }
+async function change(page, selector, value) {
+  await page.locator(selector).fill(String(value));
+  await page.locator(selector).dispatchEvent('change');
+}
+async function expandFor(page, selector) {
+  await page.locator(selector).evaluate(node => {
+    for (let parent = node.parentElement; parent; parent = parent.parentElement)
+      if (parent.tagName === 'DETAILS') parent.open = true;
+  });
+}
+async function geometry(page) {
+  return page.evaluate(() => {
+    const width = document.documentElement.clientWidth;
+    const overflow = [...document.querySelectorAll('body *')].filter(node => {
+      const style = getComputedStyle(node), rect = node.getBoundingClientRect();
+      return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0 &&
+        !(rect.width <= 1 && rect.height <= 1) &&
+        (rect.right > width + 2 || rect.left < -2);
+    }).map(node => ({ tag: node.tagName, id: node.id, class: node.className,
+      left: node.getBoundingClientRect().left, right: node.getBoundingClientRect().right }));
+    const controls = [...document.querySelectorAll('input:not([type=hidden]),select,textarea')].filter(node => {
+      const rect = node.getBoundingClientRect(); return rect.width > 0 && rect.height > 0;
+    });
+    const unlabelled = controls.filter(node => !(node.getAttribute('aria-label') || node.getAttribute('aria-labelledby') ||
+      node.closest('label') || (node.id && document.querySelector('label[for="' + CSS.escape(node.id) + '"]'))))
+      .map(node => node.id || node.tagName);
+    return { viewport: innerWidth, client: width, scroll: document.documentElement.scrollWidth, overflow, unlabelled };
+  });
+}
+async function assertFit(page) {
+  const layout = await geometry(page);
+  assert(layout.scroll <= layout.client + 2, JSON.stringify(layout));
+  assert.equal(layout.overflow.length, 0, JSON.stringify(layout));
+  assert.equal(layout.unlabelled.length, 0, 'Unlabelled visible inputs: ' + layout.unlabelled.join(', '));
+  return layout;
+}
+async function configureAndReview(page) {
+  await tab(page, 'setup');
+  await expandFor(page, '#pump-port'); await change(page, '#pump-port', 'COM3');
+  await expandFor(page, '#valve-port'); await change(page, '#valve-port', 'COM4');
+  const isolated = 'input[name="bus-mode"][value="isolated"]';
+  await expandFor(page, isolated); await page.locator(isolated).check();
+  await tab(page, 'protocol'); await page.locator('#review-run').click();
+  assert(await page.locator('#review-panel').isVisible());
+  for (const name of ['routing', 'primed', 'pulsed']) await page.locator('#ack-' + name).check();
+}
+
+(async () => {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  origin = 'http://127.0.0.1:' + server.address().port;
+  try {
+    browser = await chromium.launch({ headless: true,
+      ...(process.env.MICROWELL_CHROMIUM ? { executablePath: process.env.MICROWELL_CHROMIUM } : {}) });
+    report.chromium = browser.version();
+
+    for (const width of [1366, 1024, 736, 320]) for (const theme of ['light', 'dark']) {
+      await check('Layout ' + width + ' ' + theme, async () => {
+        const { page, context } = await openPage(width, theme);
+        try {
+          await screenshot(page, 'protocol-' + width + '-' + theme);
+          assert.match(await page.locator('html').getAttribute('lang'), /^en/);
+          assert.equal(await page.locator('[data-tab]').count(), 3);
+          assert(await page.locator('#protocol-panel').isVisible());
+          assert(!(await page.locator('#run-dose').isVisible()), 'Idle protocol must not show simulation values');
+          assert(!(await page.locator('#field-transitionUl').isVisible()), 'Secondary displacement input starts collapsed');
+          assert.equal(await page.locator('#field-sourcePort').inputValue(), '2');
+          const language = await page.locator('body').innerText();
+          assert(!/[\u3400-\u9fff]/u.test(language), 'Unexpected Chinese system text in fresh default UI');
+          const protocol = await assertFit(page);
+          if (width === 1366) for (const id of ['field-sourcePort', 'field-volumeUl', 'field-flowUlMin']) {
+            const rect = await page.locator('#' + id).boundingBox();
+            assert(rect && rect.y >= 0 && rect.y + rect.height <= 768, id + ' is below the laptop viewport');
+          }
+          await tab(page, 'setup'); await screenshot(page, 'setup-' + width + '-' + theme);
+          const setup = await assertFit(page);
+          assert.equal(await page.locator('[id^="port-name-"]').count(), 8);
+          assert(!/[\u3400-\u9fff]/u.test(await page.locator('body').innerText()), 'Unexpected Chinese setup text');
+          await tab(page, 'run'); await screenshot(page, 'run-idle-' + width + '-' + theme);
+          const run = await assertFit(page);
+          return { protocol, setup, run };
+        } finally { await context.close(); }
+      });
+    }
+
+    await check('Long names, short wash and source IDs', async () => {
+      const { page, context } = await openPage(320);
+      try {
+        await tab(page, 'setup');
+        const name = '樣品 A <img src=x>' + 'X'.repeat(42);
+        await change(page, '#port-name-2', name);
+        await screenshot(page, 'setup-long-name-320'); await assertFit(page);
+        await tab(page, 'protocol'); await change(page, '#field-flowUlMin', 1);
+        assert.equal(await page.locator('#field-sourcePort').inputValue(), '2');
+        const project = await page.evaluate(() => MicrowellUI.getProject());
+        assert.equal(project.ports[1].id, 2); assert.equal(project.ports[1].name, name);
+        assert.equal(project.steps[0].sourcePort, 2); assert.equal(await page.locator('img').count(), 0);
+        await screenshot(page, 'protocol-long-name-320'); await assertFit(page);
+        await page.setViewportSize({ width: 1366, height: 768 });
+        const wash = await page.locator('.clip-select').nth(1).boundingBox();
+        assert(wash && wash.width >= 44 && wash.height >= 44, 'Short wash must remain selectable');
+        await screenshot(page, 'protocol-short-wash-1366'); await assertFit(page);
+      } finally { await context.close(); }
+    });
+
+    await check('Old JSON and non-English names survive import', async () => {
+      const { page, context } = await openPage();
+      try {
+        const imported = Core.defaultProject(); imported.name = '既有實驗流程';
+        imported.ports[1].name = '培養液 A'; imported.ports[2].name = '抗體 B';
+        imported.steps[0].volumeUl = 88; imported.steps[0].transitionUl = 17;
+        imported.steps[0].pulseVolumeUl = 2;
+        await page.locator('#file-input').setInputFiles({ name: 'legacy-v1.json', mimeType: 'application/json',
+          buffer: Buffer.from(JSON.stringify(imported)) });
+        await page.waitForFunction(() => MicrowellUI.getProject().name === '既有實驗流程');
+        assert.deepEqual(await page.evaluate(() => MicrowellUI.getProject()), imported);
+        assert.equal(await page.locator('#field-sourcePort').inputValue(), '2');
+        await page.reload(); await page.evaluate(() => MicrowellUI.whenReady());
+        assert.deepEqual(await page.evaluate(() => MicrowellUI.getProject()), imported);
+      } finally { await context.close(); }
+    });
+
+    await check('Capacity rejection and simulation mode separation', async () => {
+      const { page, context, fixture } = await openPage();
+      try {
+        await change(page, '#field-volumeUl', 240);
+        assert((await page.evaluate(() => MicrowellCore.validate(MicrowellUI.getProject()).errors)).some(e => e.code === 'CAPACITY'));
+        if (!(await page.locator('#run-simulation').isDisabled())) await page.locator('#run-simulation').click();
+        assert.equal(await page.evaluate(() => MicrowellUI.getState().running), false);
+        await change(page, '#field-volumeUl', 100);
+        await page.locator('#run-simulation').click();
+        await page.waitForFunction(() => MicrowellUI.getState().running);
+        await tab(page, 'run'); await page.locator('#simulation-speed').selectOption('1');
+        for (const name of ['protocol', 'setup', 'run']) {
+          await tab(page, name); assert(await page.locator('#stop-simulation').isVisible());
+          assert(!(await page.locator('#stop-simulation').isDisabled()));
+          assert(await page.locator('#active-run-strip').isVisible());
+        }
+        await page.locator('#stop-simulation').click();
+        assert.equal(fixture.requests.filter(r => r.method === 'POST').length, 0, 'Simulation must send no control request');
+        await screenshot(page, 'run-simulation-stopped-1366');
+      } finally { await context.close(); }
+    });
+
+    for (const width of [1366, 320]) await check('Hardware stop persists across tabs at ' + width, async () => {
+      const { page, context, fixture } = await openPage(width);
+      try {
+        await configureAndReview(page); await screenshot(page, 'review-' + width); await assertFit(page);
+        await page.locator('#run-hardware').click();
+        await page.waitForFunction(() => MicrowellUI.getHardwareStatus()?.state === 'running');
+        await tab(page, 'run'); await screenshot(page, 'run-hardware-' + width); await assertFit(page);
+        assert.match(await page.locator('#global-run-state').innerText(), /hardware run|pulse/i);
+        assert.match(await page.locator('#hardware-current-phase').innerText(), /between pulses/i);
+        assert.match(await page.locator('#hardware-run-output').innerText(), /position/i);
+        for (const name of ['protocol', 'setup', 'run']) {
+          await tab(page, name); assert(await page.locator('#stop-hardware').isVisible());
+          assert(!(await page.locator('#stop-hardware').isDisabled()));
+          assert(await page.locator('#active-run-strip').isVisible());
+        }
+        await page.locator('#stop-hardware').click();
+        await page.waitForFunction(() => MicrowellUI.getHardwareStatus()?.state === 'stopped');
+        for (const name of ['protocol', 'setup', 'run']) {
+          await tab(page, name); assert(await page.locator('#global-run-alert').isVisible());
+          assert.match(await page.locator('#global-run-alert').innerText(), /stop.*unconfirmed|unconfirmed.*stop/i);
+          assert.equal(await page.evaluate(() => MicrowellUI.getHardwareStatus().state), 'stopped');
+        }
+        assert.equal(fixture.requests.filter(r => r.path === '/api/run').length, 1);
+        assert.equal(fixture.requests.filter(r => r.path === '/api/run-stop').length, 1);
+        await screenshot(page, 'run-stop-unconfirmed-' + width);
+      } finally { await context.close(); }
+    });
+
+    await check('Lost start reply remains unknown without replay', async () => {
+      const { page, context, fixture } = await openPage(1366, 'light', { loseStart: true });
+      try {
+        await configureAndReview(page); await page.locator('#run-hardware').click();
+        await page.waitForFunction(() => MicrowellUI.getHardwareStatus()?.state === 'unknown');
+        for (const name of ['protocol', 'setup', 'run']) {
+          await tab(page, name); assert(await page.locator('#global-run-alert').isVisible());
+          assert.match(await page.locator('#global-run-alert').innerText(), /unknown/i);
+          assert.equal(await page.evaluate(() => MicrowellUI.getState().locked), true);
+          assert(await page.locator('#run-hardware').isDisabled());
+          assert(await page.locator('#stop-hardware').isVisible());
+        }
+        assert.equal(fixture.requests.filter(r => r.path === '/api/run').length, 1);
+        await screenshot(page, 'run-start-unknown-1366');
+      } finally { await context.close(); }
+    });
+
+    await check('No page errors or external requests', async () => {
+      assert.deepEqual(report.page_errors, []); assert.deepEqual(report.blocked_network, []);
+    });
+    report.status = report.checks.some(check => check.status === 'failed') ? 'failed' : 'passed';
+  } catch (error) {
+    report.status = 'failed'; report.setup_error = error.stack || String(error);
+  } finally {
+    if (browser) await browser.close(); await new Promise(resolve => server.close(resolve));
+    fs.writeFileSync(path.join(output, 'browser-report.json'), JSON.stringify(report, null, 2) + '\n');
+    console.log(JSON.stringify({ status: report.status, checks: report.checks.length,
+      failed: report.checks.filter(check => check.status === 'failed').map(check => ({ name: check.name, error: check.error })),
+      screenshots: report.screenshots.length, output, ...(report.setup_error ? { setup_error: report.setup_error } : {}) }, null, 2));
+    if (report.status !== 'passed') process.exitCode = 1;
+  }
+})();

@@ -15,7 +15,7 @@
   // The device's documented speed unit is integer µL/s. This is a planning
   // setting, not a measurement of instantaneous flow or startup performance.
   const PULSE_BASE_FLOW_UL_MIN = 60;
-  const LOW_FLOW_WARNING = '低於 60 µL/min 時採反覆啟停取得平均流量，瞬時流量不連續且可能不穩定。';
+  const LOW_FLOW_WARNING = 'Below 60 µL/min, delivery is pulsed and may be unstable. The set rate is a time average.';
   let idCounter = 0;
   const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
   const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -33,7 +33,7 @@
     return {
       format: FORMAT,
       version: VERSION,
-      name: 'Microwell 多試劑流程',
+      name: 'Microwell assay',
       hardware: {
         pumpModel: 'HC-ZS-2-250-A-P2-1-4-R',
         valveModel: 'HC-JYF-X1-1.6-8-4-R',
@@ -43,14 +43,14 @@
         valve: { port: '', address: 128, baudrate: 9600 }
       },
       ports: [
-        { id: 1, name: 'Microwell 晶片', role: 'chip' },
-        { id: 2, name: '試劑 1', role: 'reagent' },
-        { id: 3, name: '試劑 2', role: 'reagent' },
-        { id: 4, name: '試劑 3', role: 'reagent' },
-        { id: 5, name: '試劑 4', role: 'reagent' },
-        { id: 6, name: '試劑 5', role: 'reagent' },
+        { id: 1, name: 'Microwell chip', role: 'chip' },
+        { id: 2, name: 'Reagent 1', role: 'reagent' },
+        { id: 3, name: 'Reagent 2', role: 'reagent' },
+        { id: 4, name: 'Reagent 3', role: 'reagent' },
+        { id: 5, name: 'Reagent 4', role: 'reagent' },
+        { id: 6, name: 'Reagent 5', role: 'reagent' },
         { id: 7, name: 'Wash buffer', role: 'wash' },
-        { id: 8, name: '廢液', role: 'waste' }
+        { id: 8, name: 'Waste', role: 'waste' }
       ],
       steps: [
         { id: newId('infuse'), type: 'infuse', sourcePort: 2, chipPort: 1,
@@ -70,19 +70,19 @@
     let count = 0;
     function visit(item, depth) {
       count += 1;
-      if (count > 100000 || depth > 32) throw new Error('流程資料過大或巢狀層級過深。');
+      if (count > 100000 || depth > 32) throw new Error('Protocol data is too large or nested too deeply.');
       if (item === null || typeof item === 'string' || typeof item === 'boolean') return;
       if (typeof item === 'number') {
-        if (!Number.isFinite(item)) throw new Error('流程資料不能含 NaN 或 Infinity。');
+        if (!Number.isFinite(item)) throw new Error('Protocol data cannot contain NaN or Infinity.');
         return;
       }
-      if (typeof item !== 'object') throw new Error('流程資料只能包含 JSON 值。');
-      if (ancestors.has(item)) throw new Error('流程資料不能含循環參照。');
+      if (typeof item !== 'object') throw new Error('Protocol data may contain only JSON values.');
+      if (ancestors.has(item)) throw new Error('Protocol data cannot contain circular references.');
       const proto = Object.getPrototypeOf(item);
-      if (!Array.isArray(item) && proto !== Object.prototype && proto !== null) throw new Error('流程資料必須是一般 JSON 物件。');
+      if (!Array.isArray(item) && proto !== Object.prototype && proto !== null) throw new Error('Protocol data must use plain JSON objects.');
       ancestors.add(item);
       Object.keys(item).forEach(key => {
-        if (key === '__proto__' || key === 'constructor' || key === 'prototype') throw new Error('流程資料含不允許的屬性名稱。');
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') throw new Error('Protocol data contains a disallowed property name.');
         visit(item[key], depth + 1);
       });
       ancestors.delete(item);
@@ -98,67 +98,67 @@
     try { checkJsonTree(project); }
     catch (error) { problem('JSON_DATA', error.message); return { errors, warnings }; }
     if (!object(project)) {
-      problem('PROJECT_OBJECT', '流程必須是 JSON 物件。');
+      problem('PROJECT_OBJECT', 'The protocol must be a JSON object.');
       return { errors, warnings };
     }
-    if (project.format !== FORMAT) problem('FORMAT', '這不是 Microwell 工作流檔案。');
-    if (project.version !== VERSION) problem('VERSION', '不支援此工作流格式版本。');
+    if (project.format !== FORMAT) problem('FORMAT', 'This is not a Microwell protocol file.');
+    if (project.version !== VERSION) problem('VERSION', 'This protocol format version is not supported.');
     if (typeof project.name !== 'string' || !project.name.trim() || project.name.length > LIMITS.title) {
-      problem('PROJECT_NAME', '流程名稱須為 1–120 個字元。');
+      problem('PROJECT_NAME', 'The protocol name must contain 1–120 characters.');
     }
     const hardware = object(project.hardware) ? project.hardware : {};
-    if (!object(project.hardware)) problem('HARDWARE', '缺少硬體設定。');
+    if (!object(project.hardware)) problem('HARDWARE', 'Hardware settings are missing.');
     for (const field of ['pumpModel', 'valveModel']) {
       if (typeof hardware[field] !== 'string' || !hardware[field].trim() || hardware[field].length > LIMITS.title) {
-        problem('MODEL_NAME', '幫浦與閥的型號必須是有效文字。');
+        problem('MODEL_NAME', 'Pump and valve model names must be valid text.');
       }
     }
-    if (hardware.capacityUl !== 250) problem('NOMINAL_CAPACITY', '本設定僅適用額定 250 µL 的幫浦。');
+    if (hardware.capacityUl !== 250) problem('NOMINAL_CAPACITY', 'This configuration supports only a nominal 250 µL pump.');
     if (!finite(hardware.usableCapacityUl) || hardware.usableCapacityUl <= 0 || hardware.usableCapacityUl > 250) {
-      problem('USABLE_CAPACITY', '可用容量須大於 0，且不可超過額定 250 µL。');
+      problem('USABLE_CAPACITY', 'Usable capacity must be greater than 0 and no more than the nominal 250 µL.');
     }
     for (const device of ['pump', 'valve']) {
       const config = hardware[device];
-      const deviceName = device === 'pump' ? '幫浦' : '切換閥';
-      if (!object(config)) { problem('SERIAL_CONFIG', deviceName + '缺少串列通訊設定。'); continue; }
-      if (typeof config.port !== 'string' || config.port.length > 256) problem('SERIAL_PORT', deviceName + '的串列埠格式不正確。');
+      const deviceName = device === 'pump' ? 'Pump' : 'Valve';
+      if (!object(config)) { problem('SERIAL_CONFIG', deviceName + ' serial settings are missing.'); continue; }
+      if (typeof config.port !== 'string' || config.port.length > 256) problem('SERIAL_PORT', deviceName + ' serial port format is invalid.');
       if (!integer(config.address) || config.address < 1 || config.address > 247 || config.address === 127) {
-        problem('DEVICE_ADDRESS', deviceName + '位址須為 1–247 的整數，且不使用未確認語意的 127。');
+        problem('DEVICE_ADDRESS', deviceName + ' address must be an integer from 1 to 247, excluding the reserved address 127.');
       }
-      if (!BAUDRATES.includes(config.baudrate)) problem('BAUDRATE', deviceName + '的鮑率不在支援的設定清單。');
+      if (!BAUDRATES.includes(config.baudrate)) problem('BAUDRATE', deviceName + ' baud rate is not supported.');
     }
     if (object(hardware.pump) && object(hardware.valve) && typeof hardware.pump.port === 'string' &&
         typeof hardware.valve.port === 'string' && hardware.pump.port.trim() &&
         hardware.pump.port.trim().toLowerCase() === hardware.valve.port.trim().toLowerCase()) {
-      if (hardware.pump.address === hardware.valve.address) warning('SHARED_ADDRESS', '同一串列埠的泵與閥位址相同；實機共線前須分別確認並配置唯一位址。');
-      if (hardware.pump.baudrate !== hardware.valve.baudrate) warning('SHARED_BAUDRATE', '同一串列埠的泵與閥鮑率不同，實機共線設定尚未成立。');
+      if (hardware.pump.address === hardware.valve.address) warning('SHARED_ADDRESS', 'Pump and valve use the same address on one serial port. Verify and configure unique addresses before using a shared bus.');
+      if (hardware.pump.baudrate !== hardware.valve.baudrate) warning('SHARED_BAUDRATE', 'Pump and valve on one serial port have different baud rates. The shared-bus configuration is not ready.');
     }
 
     const ports = new Map();
     const names = new Map();
-    if (!Array.isArray(project.ports) || project.ports.length !== 8) problem('PORT_COUNT', '必須保留 1–8 共八個實體孔位。');
+    if (!Array.isArray(project.ports) || project.ports.length !== 8) problem('PORT_COUNT', 'All eight physical ports, P1–P8, are required.');
     if (Array.isArray(project.ports)) project.ports.forEach(port => {
-      if (!object(port)) { problem('PORT_OBJECT', '孔位設定必須是物件。'); return; }
+      if (!object(port)) { problem('PORT_OBJECT', 'Each port configuration must be an object.'); return; }
       const context = integer(port.id) ? { portId: port.id } : {};
       if (!integer(port.id) || port.id < 1 || port.id > 8 || ports.has(port.id)) {
-        problem('PORT_ID', '實體孔號須為 1–8，且不可重複。', context);
+        problem('PORT_ID', 'Physical port IDs must be unique integers from 1 to 8.', context);
       } else ports.set(port.id, port);
-      if (!ROLES.includes(port.role)) problem('PORT_ROLE', '孔位用途不在支援清單。', context);
+      if (!ROLES.includes(port.role)) problem('PORT_ROLE', 'The port role is not supported.', context);
       if (typeof port.name !== 'string' || port.name.length > LIMITS.name) {
-        problem('PORT_NAME', '孔位名稱最多 64 個字元。', context);
+        problem('PORT_NAME', 'A port name may contain at most 64 characters.', context);
       } else if (port.role !== 'unused') {
         const normalized = normalizeName(port.name);
-        if (!normalized) problem('PORT_NAME_EMPTY', '使用中的孔位必須命名。', context);
-        else if (names.has(normalized)) problem('PORT_NAME_DUPLICATE', '使用中的孔位名稱重複：孔 ' + names.get(normalized) + ' 與孔 ' + port.id + '。', context);
+        if (!normalized) problem('PORT_NAME_EMPTY', 'Every active port must have a name.', context);
+        else if (names.has(normalized)) problem('PORT_NAME_DUPLICATE', 'Duplicate active port names: P' + names.get(normalized) + ' and P' + port.id + '.', context);
         else names.set(normalized, port.id);
       }
     });
-    for (let id = 1; id <= 8; id++) if (!ports.has(id)) problem('PORT_MISSING', '缺少實體孔 ' + id + '。', { portId: id });
+    for (let id = 1; id <= 8; id++) if (!ports.has(id)) problem('PORT_MISSING', 'Physical port P' + id + ' is missing.', { portId: id });
 
     const steps = Array.isArray(project.steps) ? project.steps : [];
-    if (!Array.isArray(project.steps)) problem('STEPS', '缺少工作流步驟陣列。');
-    if (steps.length === 0) problem('STEPS_EMPTY', '請加入至少一個工作流片段。');
-    if (steps.length > LIMITS.steps) problem('STEP_LIMIT', '工作流最多包含 ' + LIMITS.steps + ' 個片段。');
+    if (!Array.isArray(project.steps)) problem('STEPS', 'The protocol steps array is missing.');
+    if (steps.length === 0) problem('STEPS_EMPTY', 'Add at least one protocol step.');
+    if (steps.length > LIMITS.steps) problem('STEP_LIMIT', 'A protocol may contain at most ' + LIMITS.steps + ' steps.');
     const ids = new Set();
     let actionsCount = 0;
     let lastSource = null;
@@ -166,81 +166,81 @@
     function ref(step, field, role, context) {
       const id = step[field];
       if (!integer(id) || id < 1 || id > 8) {
-        problem('PORT_REFERENCE', field + ' 必須指定實體孔 1–8。', context); return;
+        problem('PORT_REFERENCE', field + ' must reference a physical port from P1 to P8.', context); return;
       }
       const port = ports.get(id);
       if (!port || port.role !== role) {
-        const roleName = { reagent: '試劑／樣品', wash: '洗液', chip: '晶片', waste: '廢液' }[role];
-        problem('PORT_ROLE_MISMATCH', '孔 ' + id + ' 必須設定為「' + roleName + '」用途。', Object.assign({}, context, { portId: id }));
+        const roleName = { reagent: 'Reagent', wash: 'Wash', chip: 'Chip inlet', waste: 'Waste' }[role];
+        problem('PORT_ROLE_MISMATCH', 'P' + id + ' must have the ' + roleName + ' role.', Object.assign({}, context, { portId: id }));
       }
     }
     function quantity(value, label, context, allowZero) {
       if (!finite(value) || (allowZero ? value < 0 : value <= 0)) {
-        problem('VOLUME', label + (allowZero ? '須為 0 或有限正數。' : '須為有限正數。'), context); return false;
+        problem('VOLUME', label + (allowZero ? ' must be zero or a finite positive number.' : ' must be a finite positive number.'), context); return false;
       }
       return true;
     }
     function prepRate(value, label, volume, context) {
-      if (!finite(value) || value <= 0) problem('PREPARATION_RATE', label + '須為有限正數，單位 µL/min。', context);
+      if (!finite(value) || value <= 0) problem('PREPARATION_RATE', label + ' must be a finite positive value in µL/min.', context);
       else {
-        if (finite(volume) && !Number.isFinite(volume * 60 / value)) problem('DURATION_OVERFLOW', label + '導致時間超出可計算範圍。', context);
-        if (finite(volume) && volume > 0 && volume * 60 / value === 0) problem('DURATION_UNDERFLOW', label + '導致時間小於可計算範圍。', context);
+        if (finite(volume) && !Number.isFinite(volume * 60 / value)) problem('DURATION_OVERFLOW', label + ' produces a duration above the supported numeric range.', context);
+        if (finite(volume) && volume > 0 && volume * 60 / value === 0) problem('DURATION_UNDERFLOW', label + ' produces a duration below the supported numeric range.', context);
         if (value < PULSE_BASE_FLOW_UL_MIN || !Number.isInteger(value / 60)) {
-          warning('HARDWARE_FLOW_RESOLUTION', label + '無法以目前文件的整數 µL/s 速度直接表示；此設定僅可模擬，實機須另行預檢。', context);
+          warning('HARDWARE_FLOW_RESOLUTION', label + ' cannot be represented by the documented whole-µL/s speed setting. This setting is simulation-only until hardware preflight passes.', context);
         }
       }
     }
     function capacity(volume, context, label) {
       if (finite(volume) && finite(hardware.usableCapacityUl) && volume > hardware.usableCapacityUl + 1e-9) {
-        problem('CAPACITY', label + '超過可用容量 ' + hardware.usableCapacityUl + ' µL；不能自動拆段補液。', context);
+        problem('CAPACITY', label + ' exceeds the usable capacity of ' + hardware.usableCapacityUl + ' µL. Refilling within a step is not supported.', context);
       }
     }
     steps.forEach((step, index) => {
-      if (!object(step)) { problem('STEP_OBJECT', '第 ' + (index + 1) + ' 個片段格式錯誤。'); return; }
+      if (!object(step)) { problem('STEP_OBJECT', 'Step ' + (index + 1) + ' has an invalid format.'); return; }
       const context = typeof step.id === 'string' ? { stepId: step.id } : {};
       if (typeof step.id !== 'string' || !step.id.trim() || step.id.length > 128 || ids.has(step.id)) {
-        problem('STEP_ID', '片段識別碼不可空白或重複，且須小於 129 字元。', context);
+        problem('STEP_ID', 'Step IDs must be nonempty, unique, and at most 128 characters.', context);
       } else ids.add(step.id);
       if (step.type === 'infuse') {
         ref(step, 'sourcePort', 'reagent', context);
         ref(step, 'chipPort', 'chip', context);
-        quantity(step.volumeUl, '正式新試劑量', context, false);
-        quantity(step.transitionUl, '前段置換量', context, true);
+        quantity(step.volumeUl, 'Target volume', context, false);
+        quantity(step.transitionUl, 'Line displacement', context, true);
         const total = finite(step.volumeUl) && finite(step.transitionUl) ? step.volumeUl + step.transitionUl : NaN;
         if (finite(step.volumeUl) && finite(step.transitionUl)) {
-          if (!Number.isFinite(total)) problem('TOTAL_VOLUME', '前段置換與正式新試劑的加總超出可計算範圍。', context);
-          else capacity(total, context, '前段置換與正式新試劑的單次排液量');
+          if (!Number.isFinite(total)) problem('TOTAL_VOLUME', 'Target volume plus line displacement exceeds the supported numeric range.', context);
+          else capacity(total, context, 'Target volume plus line displacement');
         }
         if (!finite(step.flowUlMin) || step.flowUlMin < 1) {
-          problem('INFUSION_RATE', '正式注入平均流率須為至少 1 µL/min 的有限數值。', context);
+          problem('INFUSION_RATE', 'Average flow rate must be a finite value of at least 1 µL/min.', context);
         } else {
-          if (finite(total) && total > 0 && total * 60 / step.flowUlMin === 0) problem('DURATION_UNDERFLOW', '正式注入流率導致時間小於可計算範圍。', context);
+          if (finite(total) && total > 0 && total * 60 / step.flowUlMin === 0) problem('DURATION_UNDERFLOW', 'Average flow rate produces a duration below the supported numeric range.', context);
           if (step.flowUlMin < PULSE_BASE_FLOW_UL_MIN) warning('LOW_FLOW_PULSED', LOW_FLOW_WARNING, context);
-          else if (!Number.isInteger(step.flowUlMin / 60)) warning('HARDWARE_FLOW_RESOLUTION', '連續注入流率無法以目前文件的整數 µL/s 速度直接表示；此設定僅可模擬，實機須另行預檢。', context);
+          else if (!Number.isInteger(step.flowUlMin / 60)) warning('HARDWARE_FLOW_RESOLUTION', 'Continuous delivery rate cannot be represented by the documented whole-µL/s speed setting. This setting is simulation-only until hardware preflight passes.', context);
         }
         if (own(step, 'pulseVolumeUl') && (!integer(step.pulseVolumeUl) || step.pulseVolumeUl < 1 || step.pulseVolumeUl > 250)) {
-          problem('PULSE_VOLUME', '每次脈衝量須為 1–250 µL 的整數；未設定時使用 1 µL。', context);
+          problem('PULSE_VOLUME', 'Pulse volume must be a whole number from 1 to 250 µL; the default is 1 µL.', context);
         }
         if (finite(total) && total > 0 && !Number.isInteger(total)) {
-          warning('HARDWARE_VOLUME_RESOLUTION', '本段總排液量含小數；模擬保留完整劑量，末次短脈衝或目標位置無法以目前文件的整數 µL 位置直接表示，實機須另行預檢。', context);
+          warning('HARDWARE_VOLUME_RESOLUTION', 'The total delivery volume is fractional. Simulation preserves the exact volume; the final pulse or target position cannot be represented by the documented whole-µL position setting. Hardware preflight is required.', context);
         }
-        prepRate(step.aspirateFlowUlMin, '備液吸入流率', total, context);
-        quantity(step.conditioningUl, '新試劑預洗量', context, true);
+        prepRate(step.aspirateFlowUlMin, 'Aspiration rate', total, context);
+        quantity(step.conditioningUl, 'Reagent conditioning volume', context, true);
         if (!integer(step.conditioningCycles) || step.conditioningCycles < 0 || step.conditioningCycles > LIMITS.cycles) {
-          problem('CONDITIONING_CYCLES', '新試劑預洗循環次數須為 0–100 的整數。', context);
+          problem('CONDITIONING_CYCLES', 'Reagent conditioning cycles must be a whole number from 0 to 100.', context);
         }
         const conditioningVolumePositive = finite(step.conditioningUl) && step.conditioningUl > 0;
         const conditioningCyclesPositive = integer(step.conditioningCycles) && step.conditioningCycles > 0;
         if (conditioningVolumePositive !== conditioningCyclesPositive) {
-          problem('CONDITIONING_PAIR', '新試劑預洗量與循環次數必須同時為 0，或同時大於 0。', context);
+          problem('CONDITIONING_PAIR', 'Reagent conditioning volume and cycles must both be zero, or both be greater than zero.', context);
         }
         if (conditioningCyclesPositive) {
           ref(step, 'wastePort', 'waste', context);
-          capacity(step.conditioningUl, context, '每次新試劑預洗量');
-          prepRate(step.aspirateFlowUlMin, '新試劑預洗流率', step.conditioningUl, context);
-          if (finite(step.conditioningUl) && !Number.isInteger(step.conditioningUl)) warning('HARDWARE_VOLUME_RESOLUTION', '新試劑預洗量無法以目前文件的整數 µL 位置直接表示；模擬保留原量，實機須另行預檢。', context);
+          capacity(step.conditioningUl, context, 'Reagent conditioning volume per cycle');
+          prepRate(step.aspirateFlowUlMin, 'Reagent conditioning rate', step.conditioningUl, context);
+          if (finite(step.conditioningUl) && !Number.isInteger(step.conditioningUl)) warning('HARDWARE_VOLUME_RESOLUTION', 'Reagent conditioning volume cannot be represented by the documented whole-µL position setting. Simulation preserves the value; hardware preflight is required.', context);
         } else if (afterWash || (lastSource !== null && lastSource !== step.sourcePort)) {
-          warning('CONDITIONING_SKIPPED', '本段未安排新試劑對泵與公共流路的預洗；需依殘液校正決定是否加入。', context);
+          warning('CONDITIONING_SKIPPED', 'This step has no reagent conditioning of the pump and common path. Use carryover calibration to decide whether conditioning is needed.', context);
         }
         actionsCount += 4 + (integer(step.conditioningCycles) && step.conditioningCycles > 0 ? step.conditioningCycles * 4 : 0);
         lastSource = step.sourcePort;
@@ -248,25 +248,25 @@
       } else if (step.type === 'wash') {
         ref(step, 'washPort', 'wash', context);
         ref(step, 'wastePort', 'waste', context);
-        quantity(step.volumeUl, '每次清洗量', context, false);
-        capacity(step.volumeUl, context, '每次清洗量');
-        if (finite(step.volumeUl) && step.volumeUl > 0 && !Number.isInteger(step.volumeUl)) warning('HARDWARE_VOLUME_RESOLUTION', '清洗量無法以目前文件的整數 µL 位置直接表示；模擬保留原量，實機須另行預檢。', context);
-        if (!integer(step.cycles) || step.cycles < 1 || step.cycles > LIMITS.cycles) problem('WASH_CYCLES', '清洗循環次數須為 1–100 的整數。', context);
-        prepRate(step.aspirateFlowUlMin, '洗液吸入流率', step.volumeUl, context);
-        prepRate(step.flowUlMin, '清洗排液流率', step.volumeUl, context);
+        quantity(step.volumeUl, 'Wash volume per cycle', context, false);
+        capacity(step.volumeUl, context, 'Wash volume per cycle');
+        if (finite(step.volumeUl) && step.volumeUl > 0 && !Number.isInteger(step.volumeUl)) warning('HARDWARE_VOLUME_RESOLUTION', 'Wash volume cannot be represented by the documented whole-µL position setting. Simulation preserves the value; hardware preflight is required.', context);
+        if (!integer(step.cycles) || step.cycles < 1 || step.cycles > LIMITS.cycles) problem('WASH_CYCLES', 'Wash cycles must be a whole number from 1 to 100.', context);
+        prepRate(step.aspirateFlowUlMin, 'Wash aspiration rate', step.volumeUl, context);
+        prepRate(step.flowUlMin, 'Wash discharge rate', step.volumeUl, context);
         actionsCount += integer(step.cycles) && step.cycles > 0 ? step.cycles * 4 : 0;
         afterWash = true;
       } else if (step.type === 'wait') {
-        if (!finite(step.durationSec) || step.durationSec < 0 || step.durationSec > 604800) problem('WAIT_DURATION', '等待時間須介於 0 秒與 7 天之間。', context);
-        if (typeof step.label !== 'string' || !step.label.trim() || step.label.length > LIMITS.title) problem('WAIT_LABEL', '等待片段名稱須為 1–120 個字元。', context);
+        if (!finite(step.durationSec) || step.durationSec < 0 || step.durationSec > 604800) problem('WAIT_DURATION', 'Wait duration must be between 0 seconds and 7 days.', context);
+        if (typeof step.label !== 'string' || !step.label.trim() || step.label.length > LIMITS.title) problem('WAIT_LABEL', 'The wait step name must contain 1–120 characters.', context);
         actionsCount += 1;
-      } else problem('STEP_TYPE', '不支援的片段類型。', context);
+      } else problem('STEP_TYPE', 'This step type is not supported.', context);
     });
-    if (actionsCount > LIMITS.actions) problem('ACTION_LIMIT', '展開後的動作超過 ' + LIMITS.actions + ' 項，請縮短流程或降低循環次數。');
-    warning('HARDWARE_UNVERIFIED', '實機操作仍待水路校正；脈衝啟停時序、閥位完成判準與定量需依實體設備驗證。');
-    warning('TIME_ESTIMATE', '時間是理論吸排液與等待時間；脈衝包含末次停流等待，不含閥切換、到位確認、加減速或通訊延遲。');
-    warning('INITIAL_STATE', '離線模擬以活塞可用液量 0 µL 開始；灌管、排泡與液體狀態須另行確認。');
-    if (steps.some(step => object(step) && step.type === 'infuse')) warning('TRANSITION_UNCALIBRATED', '前段置換量與晶片入口的新試劑判定需依實際管路校正；預設數字僅為示例。');
+    if (actionsCount > LIMITS.actions) problem('ACTION_LIMIT', 'The expanded protocol exceeds ' + LIMITS.actions + ' actions. Shorten the protocol or reduce the cycle count.');
+    warning('HARDWARE_UNVERIFIED', 'Hardware operation requires fluid-path calibration. Pulse timing, valve completion criteria, and delivered volume must be verified on the physical devices.');
+    warning('TIME_ESTIMATE', 'Estimated time includes aspiration, delivery, waits, and the final pulse interval. It excludes valve switching, position confirmation, acceleration, and communication delays.');
+    warning('INITIAL_STATE', 'Simulation starts with 0 µL in the pump. Line priming, air removal, and fluid state require separate confirmation.');
+    if (steps.some(step => object(step) && step.type === 'infuse')) warning('TRANSITION_UNCALIBRATED', 'Line displacement and new reagent arrival at the chip inlet require calibration with the actual tubing. Default values are examples.');
     return { errors, warnings };
   }
 
@@ -291,7 +291,7 @@
 
   function portLabel(project, id) {
     const port = project && Array.isArray(project.ports) ? project.ports.find(item => item.id === id) : null;
-    return '孔 ' + id + (port && port.name ? '｜' + port.name : '');
+    return 'P' + id + (port && port.name ? ' · ' + port.name : '');
   }
 
   function pulsePlan(volumeUl, averageFlowUlMin, pulseVolumeUl) {
@@ -322,9 +322,9 @@
    */
   function deliveryAt(action, elapsedSec = 0) {
     if (!object(action) || !finite(action.durationSec) || action.durationSec < 0) {
-      throw new TypeError('動作必須含有效的 durationSec。');
+      throw new TypeError('The action must have a valid durationSec.');
     }
-    if (!finite(elapsedSec)) throw new TypeError('動作經過時間須為有限秒數。');
+    if (!finite(elapsedSec)) throw new TypeError('Action elapsed time must be a finite number of seconds.');
     const elapsed = Math.min(action.durationSec, Math.max(0, elapsedSec));
     const complete = elapsed >= action.durationSec;
     const fluid = action.type === 'dispense' || action.type === 'aspirate';
@@ -339,7 +339,7 @@
             !integer(pulse.count) || pulse.count < 1 || !finite(pulse.pulseVolumeUl) ||
             pulse.pulseVolumeUl <= 0 || !finite(pulse.baseFlowUlMin) || pulse.baseFlowUlMin <= 0 ||
             !finite(pulse.lastVolumeUl) || pulse.lastVolumeUl <= 0) {
-          throw new TypeError('脈衝動作缺少有效的週期設定。');
+          throw new TypeError('The pulsed action is missing valid cycle settings.');
         }
         if (complete) {
           cycleIndex = pulse.count;
@@ -390,18 +390,18 @@
     }
     function select(step, portId, phase) {
       add(step, { type: 'select', portId, phase, durationSec: 0, durationKnown: false,
-        label: '選通 ' + portLabel(projectSnapshot, portId) });
+        label: 'Select ' + portLabel(projectSnapshot, portId) });
     }
     function aspirate(step, portId, volumeUl, flowUlMin, phase) {
       perPortConsumption[portId] += volumeUl;
       add(step, { type: 'aspirate', portId, volumeUl, flowUlMin, phase,
         deliveryMode: 'continuous', durationSec: volumeUl * 60 / flowUlMin, durationKnown: true, pistonFromUl: 0, pistonToUl: volumeUl,
-        label: '從 ' + portLabel(projectSnapshot, portId) + ' 吸入 ' + volumeUl + ' µL' });
+        label: 'Aspirate from ' + portLabel(projectSnapshot, portId) + ': ' + volumeUl + ' µL' });
     }
     function dispense(step, portId, volumeUl, flowUlMin, phase, extra) {
       add(step, Object.assign({ type: 'dispense', portId, volumeUl, flowUlMin, phase,
         deliveryMode: 'continuous', durationSec: volumeUl * 60 / flowUlMin, durationKnown: true, pistonFromUl: volumeUl, pistonToUl: 0,
-        label: '排至 ' + portLabel(projectSnapshot, portId) + '：' + volumeUl + ' µL' }, extra || {}));
+        label: 'Dispense to ' + portLabel(projectSnapshot, portId) + ': ' + volumeUl + ' µL' }, extra || {}));
     }
     projectSnapshot.steps.forEach(step => {
       if (step.type === 'infuse') {
@@ -425,8 +425,8 @@
           ...deliverySettings,
           formalVolumeUl: step.volumeUl, transitionUl: step.transitionUl, sourcePort: step.sourcePort,
           label: portLabel(projectSnapshot, step.sourcePort) + ' → ' + portLabel(projectSnapshot, step.chipPort) +
-            '；置換 ' + step.transitionUl + ' + 正式 ' + step.volumeUl + ' µL，' +
-            (pulsed ? '啟停平均 ' + step.flowUlMin + ' µL/min（含末次停流）' : '連續排液 ' + step.flowUlMin + ' µL/min')
+            '; displacement ' + step.transitionUl + ' + target ' + step.volumeUl + ' µL; ' +
+            (pulsed ? 'pulsed average ' + step.flowUlMin + ' µL/min (includes final interval)' : 'continuous delivery ' + step.flowUlMin + ' µL/min')
         });
         totalDoseUl += step.volumeUl;
         totalTransitionUl += step.transitionUl;
@@ -443,7 +443,7 @@
           durationKnown: true, label: step.label });
       }
     });
-    if (!Number.isFinite(totalSeconds)) throw new Error('理論總時間超出可計算範圍。');
+    if (!Number.isFinite(totalSeconds)) throw new Error('The estimated total duration exceeds the supported numeric range.');
     return { actions, totalSeconds, totalDoseUl, totalTransitionUl, totalWasteUl,
       perPortConsumption, projectSnapshot, warnings: report.warnings, excludesValveTime: true };
   }
@@ -454,12 +454,12 @@
   }
 
   function parse(json) {
-    if (typeof json !== 'string') throw new Error('請提供 JSON 文字。');
+    if (typeof json !== 'string') throw new Error('Provide JSON text.');
     const size = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(json).length : json.length * 3;
-    if (size > LIMITS.jsonBytes) throw new Error('流程檔案不可超過 2 MiB。');
+    if (size > LIMITS.jsonBytes) throw new Error('The protocol file must not exceed 2 MiB.');
     let project;
     try { project = JSON.parse(json); }
-    catch (_) { throw new Error('JSON 格式無法解析。'); }
+    catch (_) { throw new Error('The JSON text could not be parsed.'); }
     assertValid(project);
     return project;
   }

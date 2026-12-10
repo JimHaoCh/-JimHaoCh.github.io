@@ -56,7 +56,7 @@ def download_pinned(item, cache):
     if not destination.exists():
         temporary = destination.with_name(destination.name + ".part")
         try:
-            request = urllib.request.Request(url, headers={"User-Agent": "Microwell-Build/0.1.1"})
+            request = urllib.request.Request(url, headers={"User-Agent": "Microwell-Build/0.1.2"})
             with urllib.request.urlopen(request, timeout=60) as response, temporary.open("wb") as output:
                 shutil.copyfileobj(response, output)
             if sha256(temporary) != item["sha256"]:
@@ -163,13 +163,13 @@ def build(arch, output_dir, cache_dir):
         extract_zip(serial_wheel, package / "vendor")
         app_dir = package / "app"
         app_dir.mkdir()
-        for filename in ("app.py", "hardware.py", "modbus.py", "executor.py", "README_zh-TW.md", "requirements-hardware.txt"):
+        for filename in ("app.py", "hardware.py", "modbus.py", "executor.py", "README.md", "README_zh-TW.md", "requirements-hardware.txt"):
             shutil.copy2(ROOT / filename, app_dir / filename)
         for directory in ("web", "docs", "examples"):
             shutil.copytree(ROOT / directory, app_dir / directory,
                             ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         shutil.copy2(offline_html, package / offline_html.name)
-        for filename in ("Start_Microwell.cmd", "README_Windows_zh-TW.txt"):
+        for filename in ("Start_Microwell.cmd", "README_Windows.txt", "README_Windows_zh-TW.txt"):
             content = (ROOT / "packaging" / filename).read_text(encoding="utf-8")
             (package / filename).write_bytes(content.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8"))
         commit = os.environ.get("GITHUB_SHA", "local")

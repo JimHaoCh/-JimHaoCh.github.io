@@ -40,7 +40,7 @@ test('hardware start requires three current acknowledgements before any service 
   const app=await prepare();app.$('ack-pulsed').checked=false;
   await app.send('run-hardware');
   assert.deepEqual(app.requests.map(([path])=>path),['/api/run-status']);
-  assert.match(app.$('notice').textContent,/三個檢查/);
+  assert.match(app.$('notice').textContent,/three checklist/);
   assert.equal(app.getState().hardwareActive,false);
 });
 
@@ -58,8 +58,8 @@ test('explicit hardware start sends current named ports once, consumes checks, a
   app.fire(app.$('run-simulation'),'click');assert.equal(app.getRecord(),null);
   app.change('port-name-2','不可修改');assert.equal(app.getProject().ports[1].name,'培養液 A');
   assert.equal(app.requests.filter(([path])=>path==='/api/run').length,1);
-  assert.match(app.$('hardware-run-output').textContent,/位置推算/);
-  assert.match(app.$('hardware-run-output').textContent,/間歇等待/);
+  assert.match(app.$('hardware-run-output').textContent,/position-derived/);
+  assert.match(app.$('hardware-run-output').textContent,/Between pulses/);
   assert.equal(app.timers.size,1);assert.equal([...app.timers.values()][0].ms,500);
 });
 
@@ -80,7 +80,7 @@ test('lost start response remains unknown and blocks blind restart; no automatic
   await app.send('run-hardware');
   assert.equal(app.status().state,'unknown');assert.equal(app.getState().locked,true);
   assert.equal(app.$('run-hardware').disabled,true);assert.equal(app.$('stop-hardware').disabled,false);
-  assert.match(app.$('hardware-run-state').textContent,/未自動重送/);
+  assert.match(app.$('hardware-run-state').textContent,/Commands not retried/);
   assert.equal(app.timers.size,0);
   await app.send('run-hardware');assert.equal(app.requests.filter(([path])=>path==='/api/run').length,1);
 });
@@ -89,7 +89,7 @@ test('invalid workflow rejected by service does not claim motion or leave the UI
   const app=await prepare();service(app,()=>response({error:'實機位移量必須為整數 µL'},400));
   await app.send('run-hardware');
   assert.equal(app.getState().locked,false);assert.equal(app.getState().hardwareActive,false);
-  assert.match(app.$('hardware-run-state').textContent,/未啟動/);
+  assert.match(app.$('hardware-run-state').textContent,/was not started/);
   assert.match(app.$('hardware-run-output').textContent,/整數 µL/);
   assert.equal(app.timers.size,0);
 });
@@ -113,7 +113,7 @@ test('late poll response cannot overwrite a newer stop response; STOP acknowledg
   await app.send('stop-hardware');assert.equal(app.status().state,'stopped');
   resolvePoll(response(state(app,'running')));await pending;
   assert.equal(app.status().state,'stopped');assert.equal(app.getState().locked,false);
-  assert.match(app.$('hardware-run-output').textContent,/機械停止未確認/);
+  assert.match(app.$('hardware-run-output').textContent,/Physical stop unconfirmed/);
   assert.equal(app.timers.size,0);
   assert.equal(app.requests.filter(([path])=>path==='/api/run-stop').length,1);
 });
@@ -123,7 +123,7 @@ test('fault status with error text is a valid terminal state and preserves expor
   await app.send('run-hardware');await app.fireTimer();
   assert.equal(app.status().state,'fault');assert.equal(app.getState().locked,false);
   assert.match(app.$('hardware-run-output').textContent,/幫浦位置回讀逾時/);
-  assert.match(app.$('hardware-run-output').textContent,/機械停止未確認/);
+  assert.match(app.$('hardware-run-output').textContent,/Physical stop unconfirmed/);
   app.click('export-hardware-log');const download=app.document.downloads.at(-1);
   const exported=JSON.parse(await app.blobs.get(download.href).text());
   assert.equal(exported.format,'microwell-hardware-log');assert.equal(exported.status.state,'fault');
@@ -147,7 +147,7 @@ test('eight-second HTTP deadline releases busy controls without retrying an unce
   app.fireTimer();await pending;
   assert.equal(app.status().state,'unknown');assert.equal(app.$('run-hardware').disabled,true);
   assert.equal(app.$('stop-hardware').disabled,false);assert.equal(app.$('refresh-hardware').disabled,false);
-  assert.match(app.$('hardware-run-output').textContent,/8 秒/);
+  assert.match(app.$('hardware-run-output').textContent,/8 seconds/);
   assert.equal(app.requests.filter(([path])=>path==='/api/run').length,1);assert.equal(app.timers.size,0);
 });
 
@@ -159,7 +159,7 @@ test('explicitly reading an existing real run ends a local simulation and preser
   await app.send('refresh-hardware');
   assert.equal(app.getState().running,false);assert.equal(app.getState().hardwareActive,true);
   assert.equal(app.getRecord().status,'interrupted');
-  assert.ok(app.getRecord().events.some(event=>event.kind==='interrupted'&&/兩種執行模式互斥/.test(event.message)));
+  assert.ok(app.getRecord().events.some(event=>event.kind==='interrupted'&&/two execution modes are mutually exclusive/.test(event.message)));
   assert.equal(app.requests.filter(([path])=>path==='/api/run').length,0);
 });
 
@@ -173,7 +173,7 @@ test('HTTP reload detects the server run before allowing simulation or a second 
   resolveStatus(response(state(app,'running',{projectSnapshot:snapshot})));
   await app.ready;
   assert.equal(app.getState().hardwareDiscovering,false);assert.equal(app.getState().hardwareActive,true);
-  assert.equal(app.getState().activeTab,'devices');assert.equal(app.getProject().name,'Microwell 多試劑流程');
+  assert.equal(app.getState().activeTab,'run');assert.equal(app.getProject().name,'Microwell assay');
   assert.match(app.$('hardware-run-output').textContent,/先前分頁已啟動的流程/);
   assert.equal(app.$('stop-hardware').disabled,false);
   assert.deepEqual(app.requests.map(([path])=>path),['/api/run-status']);
@@ -183,8 +183,8 @@ test('an existing server run is checked again when simulation is explicitly star
   const app=await prepare();service(app,()=>response(state(app)));
   await app.send('run-simulation');
   assert.equal(app.getRecord(),null);assert.equal(app.getState().running,false);
-  assert.equal(app.getState().hardwareActive,true);assert.equal(app.getState().activeTab,'devices');
-  assert.match(app.$('notice').textContent,/已有實機流程/);
+  assert.equal(app.getState().hardwareActive,true);assert.equal(app.getState().activeTab,'run');
+  assert.match(app.$('notice').textContent,/has an active hardware run/);
   assert.equal(app.requests.filter(([path])=>path==='/api/run').length,0);
   assert.equal(app.timers.size,1);
 });
@@ -196,7 +196,7 @@ test('status recovery from unknown resumes monitoring without resending the work
   service(app,()=>response(state(app)));
   await app.send('refresh-hardware');
   assert.equal(app.status().state,'running');assert.equal(app.timers.size,1);
-  assert.doesNotMatch(app.$('notice').textContent,/狀態未知/);
+  assert.doesNotMatch(app.$('notice').textContent,/status.*unknown/i);
   assert.equal(app.requests.filter(([path])=>path==='/api/run').length,1);
 });
 
@@ -216,7 +216,7 @@ test('unreachable server at HTTP reload is shown as unknown instead of an idle a
   const app=createApp({protocol:'http:',fetch:async()=>{throw new Error('local host unavailable');}});
   await app.ready;
   assert.equal(app.getState().hardwareActive,true);assert.equal(app.$('run-simulation').disabled,true);
-  assert.match(app.$('hardware-run-state').textContent,/狀態未知/);
+  assert.match(app.$('hardware-run-state').textContent,/status.*unknown/i);
   assert.equal(app.$('refresh-hardware').disabled,false);
   assert.deepEqual(app.requests.map(([path])=>path),['/api/run-status']);
 });
@@ -233,7 +233,65 @@ test('standalone STOP redirected by the service attaches UI monitoring to the ex
   await app.send('stop-pump');
   assert.equal(app.status().state,'stopping');assert.equal(app.getState().hardwareActive,true);
   assert.equal(app.$('run-simulation').disabled,true);assert.equal(app.timers.size,1);
-  assert.match(app.$('hardware-run-state').textContent,/已要求中止/);
+  assert.match(app.$('hardware-run-state').textContent,/Stop requested/);
   assert.equal(app.requests.filter(([path])=>path==='/api/stop').length,1);
   assert.equal(app.requests.filter(([path])=>path==='/api/run-stop').length,0);
+});
+
+test('stop and unknown alerts survive navigation; terminal status never restarts from a tab change', async () => {
+  const app=await prepare();
+  service(app,path=>response(state(app,path==='/api/run-stop'?'stopped':'running',{stopAcknowledged:true})));
+  await app.send('run-hardware');
+  for(const tab of ['setup','protocol','run']){
+    app.document.querySelector('[data-tab="'+tab+'"]').click();
+    assert.equal(app.$('stop-hardware').hidden,false);assert.equal(app.$('stop-hardware').disabled,false);
+  }
+  await app.send('stop-hardware');const count=app.requests.length;
+  for(const tab of ['setup','protocol','run']){
+    app.document.querySelector('[data-tab="'+tab+'"]').click();
+    assert.equal(app.$('global-run-alert').hidden,false);
+    assert.match(app.$('global-run-state').textContent,/Physical stop unconfirmed/);
+    assert.match(app.$('global-run-alert').textContent,/STOP acknowledged/);
+  }
+  assert.equal(app.status().state,'stopped');assert.equal(app.requests.length,count);
+  assert.equal(app.$('stop-hardware').disabled,true);
+});
+
+test('View run returns to unresolved hardware after an earlier completed simulation', async () => {
+  const app=await prepare();service(app,()=>response({state:'idle',events:[]}));
+  app.$('simulation-speed').value='1';await app.send('run-simulation');app.frame(1660);
+  assert.equal(app.getRecord().status,'completed');
+  for(const name of ['routing','primed','pulsed'])app.$('ack-'+name).checked=true;
+  service(app,path=>response(state(app,path==='/api/run-stop'?'stopped':'running',{stopAcknowledged:true})));
+  await app.send('run-hardware');await app.send('stop-hardware');
+  app.document.querySelector('[data-tab="setup"]').click();app.click('view-active-run');
+  assert.equal(app.$('hardware-monitor').hidden,false);assert.equal(app.$('simulation-monitor').hidden,true);
+  assert.equal(app.$('global-run-alert').hidden,false);
+});
+
+test('hardware totals, names and low-flow warning remain tied to the service snapshot', async () => {
+  const app=await prepare(),snapshot=app.getProject();
+  snapshot.name='Completed protocol';snapshot.ports[1].name='Original sample';
+  const second=snapshot.steps[2];snapshot.steps[0].flowUlMin=60;second.flowUlMin=60;
+  service(app,()=>response(state(app,'completed',{projectSnapshot:snapshot,stepId:second.id,formalVolumeUl:200,displacedVolumeUl:40,warning:'Below 60 µL/min, delivery is pulsed and may be unstable. The set rate is a time average.'})));
+  await app.send('refresh-hardware');
+  app.change('port-name-3','Next sample');app.change('field-flowUlMin','5');
+  assert.match(app.$('hardware-current-route').textContent,/P3 · Reagent 2/);
+  assert.doesNotMatch(app.$('hardware-current-route').textContent,/Next sample/);
+  assert.equal(app.$('hardware-volume').textContent,'200 / 200 µL');
+  assert.match(app.$('hardware-displacement').textContent,/40 µL/);
+  assert.equal(app.$('hardware-average-flow').textContent,'60 µL/min');
+  assert.equal(app.$('hardware-warning').hidden,true);
+});
+
+test('a lost start acknowledgement remains globally unknown across tabs and locks edits', async () => {
+  const app=await prepare();service(app,()=>{throw new Error('lost acknowledgement');});
+  await app.send('run-hardware');
+  for(const tab of ['setup','protocol','run']){
+    app.document.querySelector('[data-tab="'+tab+'"]').click();
+    assert.equal(app.$('global-run-alert').hidden,false);
+    assert.match(app.$('global-run-alert').textContent,/Device status unknown/);
+    assert.equal(app.$('port-name-2').disabled,true);assert.equal(app.$('stop-hardware').disabled,false);
+  }
+  assert.equal(app.requests.filter(([path])=>path==='/api/run').length,1);
 });

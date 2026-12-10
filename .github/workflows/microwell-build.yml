@@ -1,8 +1,8 @@
-name: Microwell v0.1.1 Windows packages
+name: Microwell v0.1.2 Windows packages
 
 on:
   push:
-    branches: [microwell-v0.1.1]
+    branches: [microwell-ui-v0.1.2, microwell-v0.1.2]
     paths:
       - 'microwell-controller/**'
       - '.github/workflows/microwell-build.yml'
@@ -40,11 +40,41 @@ jobs:
       - name: Build self-contained offline editor
         run: python build_portable.py
       - name: Check release version
-        run: python -c "from scripts.build_windows import application_version; assert application_version() == '0.1.1'"
+        run: python -c "from scripts.build_windows import application_version; assert application_version() == '0.1.2'"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Microwell-v0.1.1-Offline
-          path: microwell-controller/Microwell_Controller_v0.1.1.html
+          name: Microwell-v0.1.2-Offline
+          path: microwell-controller/Microwell_Controller_v0.1.2.html
+          if-no-files-found: error
+          retention-days: 90
+
+  browser:
+    name: Chromium UI and responsive-layout checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: microwell-controller
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Install isolated browser test tools
+        run: npm install --prefix "$RUNNER_TEMP/microwell-browser-tools" --ignore-scripts --no-audit --no-fund playwright@1.57.0
+      - name: Install pinned Chromium and system dependencies
+        run: node "$RUNNER_TEMP/microwell-browser-tools/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Test English workspaces and capture real-browser screenshots
+        env:
+          MICROWELL_BROWSER_OUTPUT: test-results/browser
+        run: NODE_PATH="$RUNNER_TEMP/microwell-browser-tools/node_modules" node scripts/browser_smoke.cjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: Microwell-UI-v0.1.2
+          path: microwell-controller/test-results/browser/
           if-no-files-found: error
           retention-days: 90
 
@@ -91,21 +121,21 @@ jobs:
         run: >-
           python scripts/smoke_windows.py
           --arch ${{ matrix.arch }}
-          --package dist/Microwell_Controller_v0.1.1_Windows_${{ matrix.arch }}.zip
-          --report dist/Microwell_Controller_v0.1.1_Windows_${{ matrix.arch }}.smoke.json
+          --package dist/Microwell_Controller_v0.1.2_Windows_${{ matrix.arch }}.zip
+          --report dist/Microwell_Controller_v0.1.2_Windows_${{ matrix.arch }}.smoke.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: Microwell-v0.1.1-Windows-${{ matrix.arch }}
+          name: Microwell-v0.1.2-Windows-${{ matrix.arch }}
           path: microwell-controller/dist/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 90
 
   release:
-    name: Publish tested v0.1.1 preview assets
-    needs: [validate, windows]
-    if: github.ref == 'refs/heads/microwell-v0.1.1'
+    name: Publish tested v0.1.2 preview assets
+    needs: [validate, browser, windows]
+    if: github.ref == 'refs/heads/microwell-v0.1.2'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -116,7 +146,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: Microwell-v0.1.1-*
+          pattern: Microwell-v0.1.2-*
           path: release-assets
           merge-multiple: true
       - name: Verify all three passing reports match the uploaded ZIPs
@@ -126,7 +156,7 @@ jobs:
           from pathlib import Path
           directory = Path('release-assets')
           for arch in ('arm64', 'x64', 'x86'):
-              base = directory / f'Microwell_Controller_v0.1.1_Windows_{arch}'
+              base = directory / f'Microwell_Controller_v0.1.2_Windows_{arch}'
               report = json.loads(Path(str(base) + '.smoke.json').read_text(encoding='utf-8'))
               package = Path(str(base) + '.zip')
               assert report['status'] == 'passed', report
@@ -137,20 +167,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          MICROWELL_TAG: microwell-v0.1.1
+          MICROWELL_TAG: microwell-v0.1.2
         run: |
           set -euo pipefail
           if gh release view "$MICROWELL_TAG" >/dev/null 2>&1; then
             tag_commit=$(gh api "repos/$GH_REPO/git/ref/tags/$MICROWELL_TAG" --jq '.object.sha')
             if [ "$tag_commit" != "$GITHUB_SHA" ]; then
-              echo 'Existing v0.1.1 tag references another commit; refusing to overwrite published assets.' >&2
+              echo 'Existing v0.1.2 tag references another commit; refusing to overwrite published assets.' >&2
               exit 1
             fi
             gh release upload "$MICROWELL_TAG" release-assets/* --clobber
           else
             gh release create "$MICROWELL_TAG" release-assets/* \
               --target "$GITHUB_SHA" \
-              --title 'Microwell Controller v0.1.1 — Windows ARM64 / x64 / x86' \
-              --notes-file microwell-controller/docs/RELEASE_v0.1.1.md \
+              --title 'Microwell Controller v0.1.2 — Windows ARM64 / x64 / x86' \
+              --notes-file microwell-controller/docs/RELEASE_v0.1.2.md \
               --prerelease
           fi

@@ -34,8 +34,8 @@ test('renaming updates labels without changing physical routing or old run snaps
   const after = core.compile(project);
   assert.deepEqual(after.actions.map(item => [item.type, item.portId]), routing);
   assert.match(after.actions[0].label, /檢體 2026-12-10 α/);
-  assert.equal(before.projectSnapshot.ports[1].name, '試劑 1');
-  assert.equal(before.actions[0].label, '選通 孔 2｜試劑 1');
+  assert.equal(before.projectSnapshot.ports[1].name, 'Reagent 1');
+  assert.equal(before.actions[0].label, 'Select P2 · Reagent 1');
   assert.ok(Object.isFrozen(before.projectSnapshot.ports[1]));
   assert.throws(() => { before.projectSnapshot.ports[1].name = 'changed'; }, TypeError);
 });
@@ -44,7 +44,7 @@ test('physical ports may be displayed in another order while IDs remain authorit
   const project = plan();
   project.ports.reverse();
   assert.equal(core.compile(project).actions[0].portId, 2);
-  assert.equal(core.portLabel(project, 2), '孔 2｜試劑 1');
+  assert.equal(core.portLabel(project, 2), 'P2 · Reagent 1');
 });
 
 test('custom chip/wash/waste allocation changes only intended physical references', () => {
@@ -62,7 +62,7 @@ test('capacity includes transition; exactly usable volume passes, overfill canno
   assert.equal(core.validate(project).errors.length, 0);
   project.steps[0].volumeUl = 231;
   assert.ok(issue(project, 'CAPACITY'));
-  assert.throws(() => core.compile(project), /不能自動拆段補液/);
+  assert.throws(() => core.compile(project), /Refilling within a step is not supported/);
   project.steps[0].volumeUl = 100;
   project.hardware.usableCapacityUl = 110;
   assert.ok(issue(project, 'CAPACITY'));
@@ -193,13 +193,13 @@ test('serialization round trip preserves Chinese names and every physical associ
 
 test('invalid files, prototype data and circular objects are rejected without throwing from validate', () => {
   assert.throws(() => core.parse('{broken'), /JSON/);
-  assert.throws(() => core.parse('null'), /JSON 物件/);
+  assert.throws(() => core.parse('null'), /JSON object/);
   assert.throws(() => core.parse('{"format":"ne501-timeline-preview"}'), /Microwell/);
   const project = plan();
   project.version = 2;
-  assert.throws(() => core.parse(JSON.stringify(project)), /版本/);
+  assert.throws(() => core.parse(JSON.stringify(project)), /version/);
   const prototype = JSON.stringify(plan()).replace('"version":1', '"version":1,"__proto__":{"x":1}');
-  assert.throws(() => core.parse(prototype), /不允許/);
+  assert.throws(() => core.parse(prototype), /disallowed/);
   const circular = plan(); circular.self = circular;
   assert.equal(core.validate(circular).errors[0].code, 'JSON_DATA');
   assert.throws(() => core.parse(' '.repeat(2 * 1024 * 1024 + 1)), /2 MiB/);
@@ -279,7 +279,7 @@ test('10 µL/min means 1 second on at 60 and 5 seconds off, with no off-time del
     assert.equal(state.complete, time >= 18);
   }
   assert.equal(compiled.warnings.find(warning => warning.code === 'LOW_FLOW_PULSED').message,
-    '低於 60 µL/min 時採反覆啟停取得平均流量，瞬時流量不連續且可能不穩定。');
+    'Below 60 µL/min, delivery is pulsed and may be unstable. The set rate is a time average.');
 });
 
 test('formal dose is counted only after actual delivered volume crosses the transition boundary', () => {
@@ -348,7 +348,7 @@ test('changing pulse size preserves requested average, total volume, and capacit
   close(core.deliveryAt(action, 19.5).formalDeliveredUl, 9);
   project.steps[0].volumeUl = 250;
   assert.ok(issue(project, 'CAPACITY'));
-  assert.throws(() => core.compile(project), /不能自動拆段補液/);
+  assert.throws(() => core.compile(project), /Refilling within a step is not supported/);
 });
 
 test('pulse setting requires positive integer microlitres and has a stable optional default', () => {
@@ -426,7 +426,7 @@ test('version 1 saved projects retain old physical routing and names when pulse 
   const parsed = core.parse(core.serialize(project));
   assert.deepEqual(parsed, project);
   const compiled = core.compile(parsed);
-  assert.equal(compiled.actions[0].label, '選通 孔 1｜既有樣品甲');
+  assert.equal(compiled.actions[0].label, 'Select P1 · 既有樣品甲');
   assert.deepEqual(compiled.actions.map(action => action.portId), [1, 1, 7, 7, 6, 6, 8, 8, 2, 2, 7, 7]);
   assert.ok(compiled.actions.filter(action => action.phase === 'delivery' && action.type === 'dispense')
     .every(action => action.pulse.pulseVolumeUl === 1));

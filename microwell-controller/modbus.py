@@ -23,20 +23,20 @@ class ProtocolError(ModbusError):
 
 class DeviceException(ModbusError):
     def __init__(self, code: int):
-        super().__init__(f"設備回報 Modbus 例外：0x{code:02X}。")
+        super().__init__(f"The device reported Modbus exception 0x{code:02X}.")
         self.code = code
 
 
 def _integer(value: int, lower: int, upper: int, name: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or not lower <= value <= upper:
-        raise ValueError(f"{name} 須為 {lower}–{upper} 的整數。")
+        raise ValueError(f"{name} must be an integer from {lower} to {upper}.")
     return value
 
 
 def validate_address(address: int) -> int:
-    _integer(address, 1, 247, "設備位址")
+    _integer(address, 1, 247, "Device address")
     if address == 127:
-        raise ValueError("0x7F（127）在原廠資料中具有廣播語意，不能用於此介面。")
+        raise ValueError("The manufacturer documents broadcast semantics for 0x7F (127). This address is not permitted in this interface.")
     return address
 
 
@@ -56,42 +56,42 @@ def frame(payload: bytes) -> bytes:
 
 def read_request(address: int, register: int, count: int = 1) -> bytes:
     validate_address(address)
-    _integer(register, 0, 65535, "暫存器")
-    _integer(count, 1, 125, "暫存器數量")
+    _integer(register, 0, 65535, "Register")
+    _integer(count, 1, 125, "Register count")
     if register + count > 65536:
-        raise ValueError("讀取範圍超出暫存器上限。")
+        raise ValueError("The read range exceeds the register limit.")
     return frame(bytes((address, 3)) + register.to_bytes(2, "big") + count.to_bytes(2, "big"))
 
 
 def write_request(address: int, register: int, value: int) -> bytes:
     validate_address(address)
-    _integer(register, 0, 65535, "暫存器")
-    _integer(value, 0, 65535, "暫存器值")
+    _integer(register, 0, 65535, "Register")
+    _integer(value, 0, 65535, "Register value")
     return frame(bytes((address, 6)) + register.to_bytes(2, "big") + value.to_bytes(2, "big"))
 
 
 def decode_response(request: bytes, response: bytes) -> list[int]:
     if len(request) != 8 or request[1] not in (3, 6):
-        raise ValueError("僅支援 FC03 與 FC06 請求。")
+        raise ValueError("Only FC03 and FC06 requests are supported.")
     if len(response) < 5:
-        raise ProtocolError("回覆封包不完整。")
+        raise ProtocolError("The response frame is incomplete.")
     if frame(response[:-2]) != response:
-        raise ProtocolError("回覆 CRC 錯誤。")
+        raise ProtocolError("The response CRC is invalid.")
     if response[0] != request[0]:
-        raise ProtocolError("回覆位址與指定設備不符。")
+        raise ProtocolError("The response address does not match the requested device.")
     if response[1] == request[1] | 0x80:
         if len(response) != 5:
-            raise ProtocolError("例外回覆長度不正確。")
+            raise ProtocolError("The exception response length is invalid.")
         raise DeviceException(response[2])
     if response[1] != request[1]:
-        raise ProtocolError("回覆功能碼不符。")
+        raise ProtocolError("The response function code does not match.")
     if request[1] == 6:
         if response != request:
-            raise ProtocolError("寫入回覆的暫存器或數值與請求不符。")
+            raise ProtocolError("The write response register or value does not match the request.")
         return []
     count = int.from_bytes(request[4:6], "big")
     if response[2] != 2 * count or len(response) != 5 + 2 * count:
-        raise ProtocolError("讀取回覆的資料長度與請求不符。")
+        raise ProtocolError("The read response data length does not match the request.")
     return [int.from_bytes(response[i:i+2], "big") for i in range(3, 3+2*count, 2)]
 
 
@@ -110,7 +110,7 @@ def _serial_factory(**kwargs):
     try:
         import serial
     except ImportError as exc:
-        raise ModbusError("實體通訊需要 pyserial；請先安裝 requirements-hardware.txt。") from exc
+        raise ModbusError("Serial communication requires pyserial. Install requirements-hardware.txt first.") from exc
     return serial.Serial(**kwargs)
 
 
@@ -124,13 +124,13 @@ class RTUClient:
     def __init__(self, port: str, address: int, baudrate: int = 9600,
                  timeout: float = 0.75, serial_factory: Callable | None = None):
         if not isinstance(port, str) or not port.strip() or len(port) > 256:
-            raise ValueError("請選擇有效的串列埠。")
+            raise ValueError("Select a valid serial port.")
         validate_address(address)
-        _integer(baudrate, 1200, 115200, "鮑率")
+        _integer(baudrate, 1200, 115200, "Baud rate")
         if baudrate not in (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200):
-            raise ValueError("不支援此鮑率。")
+            raise ValueError("This baud rate is not supported.")
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0.05 <= timeout <= 5:
-            raise ValueError("通訊逾時須介於 0.05 與 5 秒。")
+            raise ValueError("The communication timeout must be between 0.05 and 5 seconds.")
         self.port, self.address, self.baudrate = port.strip(), address, baudrate
         self.timeout = float(timeout)
         self._factory = serial_factory or _serial_factory
@@ -148,7 +148,7 @@ class RTUClient:
             self._lock.release()
             if isinstance(exc, ModbusError):
                 raise
-            raise ModbusError(f"無法開啟 {self.port}：{exc}") from exc
+            raise ModbusError(f"Could not open {self.port}: {exc}") from exc
         return self
 
     def __exit__(self, exc_type, exc, traceback):
@@ -164,7 +164,7 @@ class RTUClient:
         # Preserve the original transaction error instead of hiding its
         # command_may_have_executed flag behind a second close failure.
         if close_error is not None and exc_type is None:
-            raise ModbusError(f"關閉串列埠失敗：{close_error}",
+            raise ModbusError(f"Could not close the serial port: {close_error}",
                               command_may_have_executed=self._write_attempted) from close_error
 
     def _read_exact(self, size: int, deadline: float) -> bytes:
@@ -172,19 +172,19 @@ class RTUClient:
         while len(data) < size:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise ModbusError("設備回覆逾時或封包不完整。")
+                raise ModbusError("The device response timed out or its frame is incomplete.")
             self._serial.timeout = remaining
             block = self._serial.read(size - len(data))
             if not block:
-                raise ModbusError("設備回覆逾時或封包不完整。")
+                raise ModbusError("The device response timed out or its frame is incomplete.")
             data.extend(block)
         return bytes(data)
 
     def exchange(self, request: bytes) -> list[int]:
         if self._serial is None:
-            raise ModbusError("串列埠尚未開啟。")
+            raise ModbusError("The serial port is not open.")
         if len(request) != 8 or request[0] != self.address or request[1] not in (3, 6) or frame(request[:-2]) != request:
-            raise ValueError("無效的 RTU 請求。")
+            raise ValueError("The RTU request is invalid.")
         is_write = request[1] == 6
         attempted = False
         try:
@@ -196,31 +196,31 @@ class RTUClient:
             self._write_attempted = self._write_attempted or is_write
             sent = self._serial.write(request)
             if sent != len(request):
-                raise ModbusError("串列傳送不完整；未補送或重送指令。")
+                raise ModbusError("The serial write was incomplete. The command was not completed or retried.")
             deadline = time.monotonic() + self.timeout
             prefix = self._read_exact(3, deadline)
             if prefix[0] != self.address:
-                raise ProtocolError("收到其他設備的回覆，請檢查位址與接線。")
+                raise ProtocolError("A response from another device was received. Check the addresses and wiring.")
             if prefix[1] == request[1] | 0x80:
                 expected = 5
             elif prefix[1] == request[1] == 3:
                 if prefix[2] != int.from_bytes(request[4:6], "big") * 2:
-                    raise ProtocolError("回覆資料長度不符。")
+                    raise ProtocolError("The response data length does not match.")
                 expected = 5 + prefix[2]
             elif prefix[1] == request[1] == 6:
                 expected = 8
             else:
-                raise ProtocolError("回覆功能碼不符。")
+                raise ProtocolError("The response function code does not match.")
             response = prefix + self._read_exact(expected-3, deadline)
             if getattr(self._serial, "in_waiting", 0):
-                raise ProtocolError("預期封包後仍有額外資料，可能發生位址衝突。")
+                raise ProtocolError("Extra data followed the expected frame. An address conflict may be present.")
             return decode_response(request, response)
         except Exception as exc:
             if isinstance(exc, ModbusError):
                 if is_write and attempted and not isinstance(exc, DeviceException):
                     exc.command_may_have_executed = True
                 raise
-            raise ModbusError(f"串列交易失敗：{exc}",
+            raise ModbusError(f"Serial transaction failed: {exc}",
                               command_may_have_executed=is_write and attempted) from exc
 
     def read_registers(self, register: int, count: int = 1) -> list[int]:

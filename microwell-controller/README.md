@@ -1,0 +1,77 @@
+# Microwell Flow v0.1.2
+
+An English timeline interface for a 250 µL plunger pump and an eight-port selector valve over USB–RS485. Build a sequential protocol, name each port, simulate delivery, and explicitly start a hardware run through the local service.
+
+**Below 60 µL/min, delivery is pulsed and may be unstable. The set rate is a time average.** Pump position is used to estimate delivered volume; the application does not measure flow or reagent concentration. Hardware calibration and physical stop verification remain outstanding.
+
+## Start on Windows
+
+Download the matching `Windows_arm64.zip`, `Windows_x64.zip`, or `Windows_x86.zip` from the `microwell-v0.1.2` preview release. Extract the entire ZIP and double-click **Start_Microwell.cmd**. Keep its console open while using the interface. Python and pyserial are included; the USB–RS485 adapter still requires the manufacturer's appropriate Windows driver.
+
+The service opens `http://127.0.0.1:8765` in the default browser. Using the same browser and address preserves the existing local draft. Export the protocol as JSON for a portable backup. The x86 package is tested under WOW64 on x64 Windows; it has not been verified on a physical 32-bit Windows installation. The packages are portable ZIPs, not signed installers or single-file executables.
+
+`Microwell_Controller_v0.1.2.html` supports offline editing and simulation. Hardware operations require the local service started by the launcher.
+
+## Workspaces
+
+### Protocol
+
+Add **Infuse**, **Wash to waste**, or **Wait** steps. Select a step to edit it; reorder by dragging or by **Move earlier / Move later**. Copy, delete, undo, redo, import and export remain available.
+
+For an infusion, the primary fields are **Source**, **Target volume (µL)**, and **Average flow rate (µL/min)**. Target volume means new reagent at the chip inlet; it excludes line displacement. The visible volume summary includes both quantities and checks their sum against the usable pump capacity. **Delivery details** contains line displacement, pulse volume, aspiration rate and reagent conditioning. No refill or automatic split is allowed within an infusion step.
+
+The thin timeline uses estimated duration. Step cards remain large enough to select even when a wash is much shorter than an infusion. Timing includes modeled filling, delivery, pulse intervals and waits; it excludes valve and communication overhead.
+
+**Simulate** runs the model. Simulation speed does not change the protocol's flow rate. **Pause after step** is a simulation control; it is not a hardware pause command. **Review & run** opens the hardware review, where routing, preparation and pulse/displacement conditions must be acknowledged before an explicit start.
+
+### Setup
+
+The default mapping is:
+
+| Port | Name | Role |
+| --- | --- | --- |
+| P1 | Microwell chip | Chip inlet |
+| P2–P6 | Reagent 1–5 | Reagent/sample |
+| P7 | Wash buffer | Wash source |
+| P8 | Waste | Direct waste outlet |
+
+Names may use any language. Renaming a port updates displays without changing its physical ID. Existing JSON files and drafts retain their names, roles and assignments; English defaults apply only to new protocols. Run logs retain the name snapshot captured at start.
+
+Configure each serial port, address and baud rate, then explicitly read device status. Both default addresses are 128 and must be checked individually. Devices sharing one RS485 adapter require different addresses and the same baud rate. Different adapters may use the same address on different COM ports. Opening the application does not probe devices, home the pump, prime tubing, change addresses or start motion.
+
+### Run
+
+The monitor distinguishes **Simulation** from **Hardware run**. It shows the current step and phase, the new reagent volume estimate, the configured average flow and elapsed time. **Between pulses** is a normal pulse interval. **Events** and diagnostic details can be expanded when needed.
+
+Stop controls and unresolved hardware status remain visible when changing workspaces. **Stop requested**, **STOP acknowledged**, and **Physical stop unconfirmed** describe different levels of evidence. An acknowledgement is not proof of mechanical stopping. A lost command acknowledgement is not retried automatically, and a disconnected or interrupted run is not automatically resumed.
+
+## Liquid-handling terms
+
+- **Line priming:** initial filling and removal of air, performed with confirmed equipment procedures. No automatic priming command is provided.
+- **Line displacement:** the extra delivery before counting the requested new reagent at the chip inlet. Its value requires calibration for the actual tubing and reagent exchange.
+- **Wash to waste:** wash buffer passes through the pump/common path to the waste port. This does not replace the liquid in the chip inlet line or all unselected branches.
+- **Reagent conditioning:** the selected reagent rinses the common path to waste before the infusion fill.
+
+The default example delivers two 100 µL targets, each with 20 µL displacement, at 10 µL/min average with 1 µL pulses, separated by one 100 µL wash. With 120 µL/min aspiration/wash, the modeled duration is 27 min 40 s. These are example settings, not measured performance.
+
+## Hardware limits retained from v0.1.1
+
+Below 60 µL/min, finite-volume movements are executed at 60 µL/min with intervals between them. Default pulse volume is 1 µL. Each pulse moves to an absolute position; the final interval is included in average-rate timing. Communication delays can reduce the achieved average rate. There is no catch-up pulse after a delayed movement.
+
+The current hardware driver permits continuous rates of 60 or 120 µL/min and whole-microlitre volumes. Other settings that are valid for simulation may be rejected by hardware preflight; the application does not silently round values. Each infusion fill, including displacement, must fit the usable capacity, which cannot exceed 250 µL.
+
+Before starting, confirm the tubing, manually primed/air-free lines and initial positions. The executor checks device identity, configuration, error state, pump zero position, stable valve selection, integer quantities and supported rates. The pump and valve have not been physically validated by this software release.
+
+## Development and evidence
+
+```sh
+python -m pip install -r requirements-hardware.txt
+python app.py
+python -m unittest discover -s tests -p "test_*.py"
+node --test tests/test_*.cjs
+python build_portable.py
+```
+
+The JSON format remains `microwell-workflow`, schema version 1. No migration rewrites imported names or port mappings. Runtime source is in `app.py`, `executor.py`, `hardware.py`, `modbus.py` and `web/`.
+
+See [validation](docs/VALIDATION.md), [Windows packaging](docs/WINDOWS_PACKAGING.md), [hardware references](docs/HARDWARE.md), and [Traditional Chinese instructions](README_zh-TW.md). CI reports identify the exact source commit and package hashes. Automated software and browser checks do not substitute for flow, dose, valve or physical stop measurements.

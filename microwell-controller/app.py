@@ -19,7 +19,7 @@ import webbrowser
 import hardware
 import executor
 
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 BODY_LIMIT = 2_097_152
 STATIC_FILES = {
@@ -32,7 +32,7 @@ STATIC_FILES = {
 
 
 def reject_constant(value):
-    raise ValueError(f"JSON 不接受 {value}。")
+    raise ValueError(f"JSON does not accept {value}.")
 
 
 class LocalServer(ThreadingHTTPServer):
@@ -85,7 +85,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _valid_host(self):
         if self.headers.get("Host") != urlsplit(self.server.origin).netloc:
-            self._send(403, {"error": "請使用啟動視窗提供的 127.0.0.1 網址。"})
+            self._send(403, {"error": "Use the 127.0.0.1 URL shown in the launcher window."})
             return False
         return True
 
@@ -97,7 +97,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"mode": "local", "version": VERSION, "token": self.server.token,
                              "hardware_execution_ready": True, "hardware_validated": False,
                              "capabilities": ["editor", "simulation", "serial_read", "pump_stop", "hardware_workflow", "pulsed_average"],
-                             "message": "本機執行器可用；設備實測與流量校正尚未完成。"})
+                             "message": "The local execution service is available. Hardware testing and flow calibration have not been completed."})
         elif path == "/api/run-status":
             self._send(200, self.server.runner.snapshot())
         elif path == "/api/ports":
@@ -112,82 +112,82 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 body = (self.server.web_root / filename).read_bytes()
             except OSError:
-                self._send(404, {"error": "介面檔案缺漏，請完整解壓縮後啟動。"})
+                self._send(404, {"error": "Interface files are missing. Extract the complete package before starting."})
                 return
             self._send(200, body, mime)
         else:
-            self._send(404, {"error": "此功能不存在。"})
+            self._send(404, {"error": "This endpoint does not exist."})
 
     def do_POST(self):
         if not self._valid_host():
             return
         if self.headers.get("Origin") != self.server.origin:
-            self._send(403, {"error": "串口操作只能從本機操作介面送出。"})
+            self._send(403, {"error": "Serial operations must originate from the local interface."})
             return
         token = self.headers.get("X-Microwell-Token", "")
         if not hmac.compare_digest(token.encode("utf-8"), self.server.token.encode("ascii")):
-            self._send(403, {"error": "工作階段已失效，請重新整理介面。"})
+            self._send(403, {"error": "The session has expired. Refresh the interface."})
             return
         path = urlsplit(self.path).path
         if path not in ("/api/probe", "/api/stop", "/api/run", "/api/run-stop"):
-            self._send(404, {"error": "此功能不存在；不提供原始暫存器寫入或自動復位。"})
+            self._send(404, {"error": "This endpoint does not exist. Raw register writes and automatic resets are not available."})
             return
         if self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
-            self._send(415, {"error": "請使用 JSON 請求。"})
+            self._send(415, {"error": "Use a JSON request."})
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= BODY_LIMIT:
-                self._send(413, {"error": "請求大小不正確。"})
+                self._send(413, {"error": "The request size is invalid."})
                 return
             raw = self.rfile.read(length)
             if len(raw) != length:
-                raise ValueError("請求未完整送達。")
+                raise ValueError("The request was not received in full.")
             data = json.loads(raw.decode("utf-8"), parse_constant=reject_constant)
             if not isinstance(data, dict):
-                raise ValueError("請求必須是 JSON 物件。")
+                raise ValueError("The request must be a JSON object.")
             if path == "/api/run":
                 if set(data) != {"project", "acknowledgements"}:
-                    raise ValueError("執行請求須包含流程與三項核對。")
+                    raise ValueError("A run request must include the protocol and all three acknowledgements.")
                 with self.server.control_lock:
                     result = self.server.runner.start(data["project"], data["acknowledgements"])
                 self._send(200, result)
                 return
             if path == "/api/run-stop":
                 if data:
-                    raise ValueError("中止請求不接受附加命令。")
+                    raise ValueError("A stop request does not accept additional commands.")
                 with self.server.control_lock:
                     result = self.server.runner.stop()
                 self._send(200, result)
                 return
             allowed = {"port", "address", "baudrate", "device"}
             if set(data) - allowed:
-                raise ValueError("請求含有未支援欄位。")
+                raise ValueError("The request contains unsupported fields.")
             port, address = data.get("port"), data.get("address")
             baudrate = data.get("baudrate", 9600)
             if not isinstance(port, str) or not port.strip() or len(port) > 256 or any(ord(c) < 32 for c in port):
-                raise ValueError("請選擇串列埠。")
+                raise ValueError("Select a serial port.")
             if isinstance(address, bool) or not isinstance(address, int) or not 1 <= address <= 247 or address == 127:
-                raise ValueError("位址須為 1–247 整數；0 與特殊位址 127 不可使用。")
+                raise ValueError("The address must be an integer from 1 to 247. Addresses 0 and 127 are not permitted.")
             if isinstance(baudrate, bool) or not isinstance(baudrate, int) or baudrate not in (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200):
-                raise ValueError("鮑率不正確。")
+                raise ValueError("The baud rate is invalid.")
             with self.server.control_lock:
                 running = self.server.runner.snapshot()["state"] in executor.ACTIVE
                 if path == "/api/probe":
                     device = data.get("device")
                     if device not in ("pump", "valve"):
-                        raise ValueError("請指定幫浦或切換閥。")
+                        raise ValueError("Specify the pump or valve.")
                     if running:
-                        raise executor.ExecutionError("實機流程進行中；請使用流程狀態，暫停額外串口查詢。")
+                        raise executor.ExecutionError("A hardware run is active. Use run status; additional serial queries are unavailable.")
                     result = self.server.hardware.read_snapshot(port, address, device, baudrate)
                 else:
                     if data.get("device", "pump") != "pump":
-                        raise ValueError("STOP 僅適用幫浦，手冊未提供閥的停止指令。")
+                        raise ValueError("STOP applies only to the pump. The valve manual does not provide a stop command.")
                     if running:
                         status = self.server.runner.stop()
                         result = {**status, "command_acknowledged": False,
                                   "physical_stop_confirmed": False,
-                                  "message": "已要求執行器中止；請從實機流程狀態查看 STOP 回覆。"}
+                                  "message": "Stop requested. Check hardware run status for the STOP acknowledgement."}
                     else:
                         result = self.server.hardware.stop_pump(port, address, baudrate)
             self._send(200, result)
@@ -201,27 +201,27 @@ class Handler(BaseHTTPRequestHandler):
                              "physical_stop_confirmed": False})
         except Exception:
             # Unexpected transport failures must never look like a successful stop.
-            self._send(500, {"error": "通訊服務失敗，設備狀態未確認；請查看設備。",
+            self._send(500, {"error": "The communication service failed. Device status is unknown; check the devices.",
                              "physical_stop_confirmed": False,
                              "command_may_have_executed": path in ("/api/stop", "/api/run", "/api/run-stop")})
 
     def do_OPTIONS(self):
-        self._send(403, {"error": "不接受跨來源串口控制。"})
+        self._send(403, {"error": "Cross-origin serial control is not permitted."})
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Microwell 流程編輯、模擬與本機 RS485 執行")
-    parser.add_argument("--port", type=int, default=8765, help="本機介面埠號；0 代表自動選擇")
+    parser = argparse.ArgumentParser(description="Microwell protocol editor, simulator, and local RS485 execution")
+    parser.add_argument("--port", type=int, default=8765, help="Local interface port; use 0 to select an available port")
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
-        parser.error("port 須介於 0–65535。")
+        parser.error("port must be between 0 and 65535.")
     try:
         server = LocalServer(args.port)
     except OSError as exc:
-        print(f"無法啟動本機介面：{exc}\n可改用 python app.py --port 0。", file=sys.stderr)
+        print(f"Could not start the local interface: {exc}\nTry python app.py --port 0.", file=sys.stderr)
         return 1
-    print(f"Microwell Controller {VERSION}\n開啟：{server.origin}\n低流率使用間歇平均；實機須先核對流路與校正。\n執行中請保持此視窗開啟；按 Ctrl+C 會要求中止。", flush=True)
+    print(f"Microwell Controller {VERSION}\nOpen: {server.origin}\nBelow 60 µL/min, delivery is pulsed and may be unstable. Verify tubing and calibration before hardware use.\nKeep this window open during a run. Press Ctrl+C to request a stop.", flush=True)
     if not args.no_browser:
         timer = threading.Timer(0.5, lambda: webbrowser.open(server.origin))
         timer.daemon = True

@@ -1,0 +1,41 @@
+Microwell Controller v0.1.2 — Windows portable package
+
+1. Extract the complete ZIP. Do not run directly from the ZIP preview.
+2. Double-click Start_Microwell.cmd. The English interface opens in your browser.
+3. Keep the console open while using the application. Ctrl+C closes the service.
+4. If the browser does not open, copy the localhost URL from the console.
+
+The default address is http://127.0.0.1:8765. Reusing the same browser and
+address preserves the existing local draft. Export JSON for portable backups.
+Existing custom names and port assignments are not translated or reset.
+
+Protocol: arrange steps, edit source / target volume / average flow, simulate,
+or choose Review & run for hardware preflight and explicit start.
+Setup: name the ports and configure USB–RS485 connections.
+Run: monitor phases and position-derived volume estimates; stop controls and
+unresolved status remain visible across workspaces.
+
+This package includes the matching Python runtime and pyserial. You do not
+need to install Python or pip. Your USB–RS485 adapter needs its own appropriate
+Windows driver, which is not included. Choose ARM64, x64 or x86 to match your
+system. The x86 package is tested under WOW64, not on a physical 32-bit OS.
+
+Below 60 µL/min, delivery is pulsed and may be unstable. The set rate is a
+time average. Volume is estimated from pump position; it is not a flow
+measurement. Hardware calibration and physical stop verification are pending.
+Refilling within an infusion step is not supported.
+
+Defaults: P1 chip; P2–P6 Reagent 1–5; P7 Wash buffer; P8 Waste.
+Target volume means new reagent at the chip inlet. Line displacement is extra.
+Wash to waste cleans the pump/common path; it does not replace chip inlet liquid.
+
+Microwell_Controller_v0.1.2.html is the offline editor/simulator.
+Use Start_Microwell.cmd for hardware access. The program does not automatically
+home, prime, change device addresses or resume interrupted hardware operations.
+
+BUILD_INFO.json identifies the version, CPU, source commit and runtime hashes.
+SHA256SUMS.txt covers package contents. Licences are retained in runtime/vendor.
+The separate .smoke.json report describes the Windows launch tests for this ZIP.
+
+Full instructions: app/README.md
+繁體中文說明：README_Windows_zh-TW.txt、app/README_zh-TW.md

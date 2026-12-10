@@ -27,7 +27,7 @@ test('COM aliases with equal addresses block serial diagnostics after cached sta
   app.change('valve-port', 'com4');
   await clickAsync(app, 'probe-pump');
   assert.deepEqual(app.requests.map(([path])=>path), ['/api/run-status']);
-  assert.match(app.$('notice').textContent, /回覆衝突/);
+  assert.match(app.$('notice').textContent, /conflicting replies/);
 });
 
 test('read-only probe includes the session token and preserves raw diagnostic values', async () => {
@@ -46,28 +46,36 @@ test('read-only probe includes the session token and preserves raw diagnostic va
 test('STOP identity failure says no stop write was sent', async () => {
   const app = await setup(() => response(503, { error: 'wrong device', command_may_have_executed: false, physical_stop_confirmed: false }));
   await clickAsync(app, 'stop-pump');
-  assert.match(app.$('notice').textContent, /未送出停止寫入/);
-  assert.doesNotMatch(app.$('notice').textContent, /可能已收到/);
+  assert.match(app.$('notice').textContent, /No STOP write was sent/);
+  assert.doesNotMatch(app.$('notice').textContent, /may have received/);
   assert.equal(app.requests.filter(item => item[0] === '/api/stop').length, 1);
 });
 
 test('lost STOP reply remains uncertain and is not retried', async () => {
   const app = await setup(() => response(503, { error: 'ACK lost', command_may_have_executed: true, physical_stop_confirmed: false }));
   await clickAsync(app, 'stop-pump');
-  assert.match(app.$('notice').textContent, /可能已收到/);
-  assert.match(app.$('notice').textContent, /未自動重送/);
+  assert.match(app.$('notice').textContent, /may have received/);
+  assert.match(app.$('notice').textContent, /was not retried/);
   assert.match(app.$('diagnostic-output').textContent, /command_may_have_executed/);
+  assert.equal(app.requests.filter(item => item[0] === '/api/stop').length, 1);
+  for (const tab of ['protocol', 'setup', 'run']) {
+    app.document.querySelector('[data-tab="' + tab + '"]').click();
+    assert.equal(app.$('global-run-alert').hidden, false);
+    assert.match(app.$('global-run-alert').textContent, /was not retried/);
+  }
+  app.click('view-active-run');
+  assert.equal(app.$('hardware-monitor').hidden, false);
   assert.equal(app.requests.filter(item => item[0] === '/api/stop').length, 1);
 });
 
 test('server rejection and successful ACK are distinguished from a physical stop', async () => {
   const rejected = await setup(() => response(403, { error: 'session expired' }));
   await clickAsync(rejected, 'stop-pump');
-  assert.match(rejected.$('notice').textContent, /請求未被服務接受/);
+  assert.match(rejected.$('notice').textContent, /service did not accept/);
   const acknowledged = await setup(() => response(200, { command_acknowledged: true, physical_stop_confirmed: false }));
   await clickAsync(acknowledged, 'stop-pump');
-  assert.match(acknowledged.$('notice').textContent, /機械停止仍未確認/);
-  assert.doesNotMatch(acknowledged.$('notice').textContent, /已取得停止確認/);
+  assert.match(acknowledged.$('notice').textContent, /Physical stop is unconfirmed/);
+  assert.doesNotMatch(acknowledged.$('notice').textContent, /reports physical stop confirmation/);
 });
 
 test('in-flight diagnostics lock settings and block timeline start', async () => {

@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parent
-OUTPUT = ROOT / "Microwell_Controller_v0.1.1.html"
+OUTPUT = ROOT / "Microwell_Controller_v0.1.2.html"
 
 
 class MarkupCheck(HTMLParser):

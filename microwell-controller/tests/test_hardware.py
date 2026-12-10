@@ -103,7 +103,7 @@ class ModbusTests(unittest.TestCase):
 
     def test_wrong_function_and_exception_crc_are_rejected(self):
         request = read_request(128, 1)
-        with self.assertRaisesRegex(ProtocolError, "功能碼"):
+        with self.assertRaisesRegex(ProtocolError, "function code"):
             decode_response(request, frame(bytes((128, 4, 2, 0, 1))))
         bad = bytearray(frame(bytes((128, 0x83, 2))))
         bad[-1] ^= 1
@@ -129,13 +129,13 @@ class ModbusTests(unittest.TestCase):
     def test_extra_bytes_rejected_as_possible_bus_collision(self):
         serial = FakeSerial([read_reply(128, [1])+b"\x80"])
         with RTUClient("COM5", 128, serial_factory=lambda **_: serial) as client:
-            with self.assertRaisesRegex(ProtocolError, "額外資料"):
+            with self.assertRaisesRegex(ProtocolError, "Extra data"):
                 client.read_registers(1)
 
     def test_wrong_address_rejected_before_accepting_reply(self):
         serial = FakeSerial([read_reply(129, [1])])
         with RTUClient("COM5", 128, serial_factory=lambda **_: serial) as client:
-            with self.assertRaisesRegex(ProtocolError, "其他設備"):
+            with self.assertRaisesRegex(ProtocolError, "another device"):
                 client.read_registers(1)
 
     def test_same_port_sessions_are_serialized(self):
@@ -176,7 +176,7 @@ class ModbusTests(unittest.TestCase):
             with RTUClient("COM5", 128, serial_factory=lambda **_: serial) as client:
                 client.write_register(8, 0)
         self.assertTrue(caught.exception.command_may_have_executed)
-        self.assertIn("逾時", str(caught.exception))
+        self.assertIn("timed out", str(caught.exception))
         # The same bus remains available for a later user-requested operation.
         with RTUClient("COM5", 128, serial_factory=lambda **_: FakeSerial()):
             pass
@@ -194,7 +194,7 @@ class HardwareTests(unittest.TestCase):
             raise OSError("device list unavailable")
         tools_module.list_ports = types.SimpleNamespace(comports=fail)
         with patch.dict(sys.modules, {"serial.tools": tools_module}):
-            with self.assertRaisesRegex(hardware.HardwareError, "無法列出串列埠"):
+            with self.assertRaisesRegex(hardware.HardwareError, "Could not enumerate serial ports"):
                 hardware.enumerate_ports()
 
     def test_valve_snapshot_is_read_only_and_not_execution_ready(self):
@@ -217,7 +217,7 @@ class HardwareTests(unittest.TestCase):
         self.assertEqual(result["values"]["motion_state_raw"], 0xFFFF)
         self.assertEqual(result["values"]["error_raw"], 2)
         self.assertTrue(result["type_matches_expected"])
-        self.assertTrue(any("非零" in item for item in result["warnings"]))
+        self.assertTrue(any("nonzero" in item for item in result["warnings"]))
         self.assertFalse(result["physical_state_confirmed"])
 
     def test_stop_only_acknowledges_never_homes_or_resumes(self):
@@ -240,7 +240,7 @@ class HardwareTests(unittest.TestCase):
     def test_stop_wrong_device_type_is_not_written(self):
         serial = FakeSerial([read_reply(128, [128, 4, 8])])
         with patch("hardware.RTUClient", self.client_factory(serial)):
-            with self.assertRaisesRegex(hardware.HardwareError, "類型不符合") as caught:
+            with self.assertRaisesRegex(hardware.HardwareError, "type does not match") as caught:
                 hardware.stop_pump("COM5", 128)
         self.assertFalse(caught.exception.command_may_have_executed)
         self.assertEqual(serial.writes, [read_request(128, 0x1B, 3)])
@@ -256,7 +256,7 @@ class HardwareTests(unittest.TestCase):
     def test_stop_address_mismatch_never_writes(self):
         serial = FakeSerial([read_reply(129, [128, 4, 0x0200])])
         with patch("hardware.RTUClient", self.client_factory(serial)):
-            with self.assertRaisesRegex(hardware.HardwareError, "位址不符"):
+            with self.assertRaisesRegex(hardware.HardwareError, "address does not match"):
                 hardware.stop_pump("COM6", 129)
         self.assertEqual(serial.writes, [read_request(129, 0x1B, 3)])
 

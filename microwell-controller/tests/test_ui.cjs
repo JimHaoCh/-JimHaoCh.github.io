@@ -12,8 +12,8 @@ test('rename propagates to real timeline/select DOM, retains physical IDs, and i
   const app = createApp();
   const before = app.getProject();
   app.change('port-name-2', '檢體甲 <img src=x>');
-  assert.match(app.$('clips').textContent, /孔 2｜檢體甲 <img src=x>/);
-  assert.match(app.$('field-sourcePort').textContent, /孔 2｜檢體甲 <img src=x>/);
+  assert.match(app.$('clips').textContent, /P2 · 檢體甲 <img src=x>/);
+  assert.match(app.$('field-sourcePort').textContent, /P2 · 檢體甲 <img src=x>/);
   assert.equal(app.$('field-sourcePort').value, '2');
   assert.equal(app.getProject().steps[0].sourcePort, before.steps[0].sourcePort);
   assert.deepEqual(app.getProject().ports.map(port => port.id), before.ports.map(port => port.id));
@@ -23,11 +23,11 @@ test('rename propagates to real timeline/select DOM, retains physical IDs, and i
 
 test('duplicate used names block run without starting a simulation record', () => {
   const app = createApp();
-  app.change('port-name-3', '試劑 1');
+  app.change('port-name-3', 'Reagent 1');
   app.click('run-simulation');
   assert.equal(app.getState().running, false);
   assert.equal(app.getRecord(), null);
-  assert.match(app.$('validation-list').textContent, /名稱重複/);
+  assert.match(app.$('validation-list').textContent, /Duplicate active port names/);
   assert.equal(app.$('validation-box').hidden, false);
 });
 
@@ -39,7 +39,7 @@ test('invalid/empty draft does not overwrite last valid data and requests leave 
   assert.equal(app.leave().defaultPrevented, false);
   app.change('port-name-1', '');
   assert.equal(app.storage.get(KEY), valid);
-  assert.match(app.$('save-status').textContent, /尚未更新/);
+  assert.match(app.$('save-status').textContent, /was not saved/);
   assert.equal(app.leave().defaultPrevented, true);
   app.click('undo');
   assert.equal(app.leave().defaultPrevented, false);
@@ -53,14 +53,14 @@ test('local storage write failure is visible and cannot masquerade as saved', ()
   const app = createApp({ failSet: true });
   app.change('project-name', '尚未保存');
   assert.equal(app.storage.size, 0);
-  assert.match(app.$('save-status').textContent, /無法儲存/);
+  assert.match(app.$('save-status').textContent, /could not save/);
   assert.equal(app.leave().defaultPrevented, true);
 });
 
 test('invalid persisted data is rejected without automatically overwriting its bytes', () => {
   const bad = '{"format":"microwell-workflow","version":1,"steps":[]}';
   const app = createApp({ storage: { [KEY]: bad } });
-  assert.match(app.$('save-status').textContent, /未還原/);
+  assert.match(app.$('save-status').textContent, /was not restored/);
   assert.equal(app.storage.get(KEY), bad);
   assert.equal(app.getProject().steps.length, 3);
   assert.equal(app.getState().running, false);
@@ -81,7 +81,7 @@ test('a pending file read cannot replace a workflow after simulation has started
   assert.equal(app.getState().running, true);
   assert.deepEqual(app.getProject(), original);
   assert.equal(app.getRecord().status, 'running');
-  assert.match(app.$('notice').textContent, /本次匯入未套用/);
+  assert.match(app.$('notice').textContent, /import was not applied/);
 });
 
 test('full actual UI simulation totals 200 formal / 40 transition µL, excluding wash', () => {
@@ -143,8 +143,8 @@ test('active run locks rename, and runtime guard rejects even a synthetic change
   start(app);
   assert.equal(app.$('port-name-2').disabled, true);
   app.change('port-name-2', '執行中改名');
-  assert.equal(app.getProject().ports[1].name, '試劑 1');
-  assert.equal(app.getRecord().projectSnapshot.ports[1].name, '試劑 1');
+  assert.equal(app.getProject().ports[1].name, 'Reagent 1');
+  assert.equal(app.getRecord().projectSnapshot.ports[1].name, 'Reagent 1');
   assert.equal(app.getState().running, true);
 });
 
@@ -154,13 +154,13 @@ test('editing and undo clear old completion marks while retaining an exportable 
   const original = app.getRecord();
   app.change('port-name-2', '下一次樣品');
   assert.equal(app.getProject().ports[1].name, '下一次樣品');
-  assert.equal(app.getRecord().projectSnapshot.ports[1].name, '試劑 1');
+  assert.equal(app.getRecord().projectSnapshot.ports[1].name, 'Reagent 1');
   assert.equal(app.getRecord().id, original.id);
   assert.equal(app.document.querySelectorAll('.clip.completed').length, 0);
   assert.equal(app.$('run-dose').textContent, '0 µL');
   assert.equal(app.$('playhead').style.left, '0%');
   app.click('undo');
-  assert.equal(app.getProject().ports[1].name, '試劑 1');
+  assert.equal(app.getProject().ports[1].name, 'Reagent 1');
   assert.equal(app.document.querySelectorAll('.clip.completed').length, 0);
   assert.equal(app.$('export-log').disabled, false);
   app.click('export-log');
@@ -182,10 +182,10 @@ test('all supported baudrates are represented after valid project restoration', 
 test('local HTTP editing and simulation only read cached run status and never issue serial commands', async () => {
   const app = createApp({ protocol: 'http:' });
   await app.ready;
-  app.document.querySelector('[data-tab="devices"]').click();
-  app.document.querySelector('[data-tab="ports"]').click();
+  app.document.querySelector('[data-tab="setup"]').click();
+  app.document.querySelector('[data-tab="setup"]').click();
   app.change('port-name-1', '對照組');
-  app.document.querySelector('[data-tab="workflow"]').click();
+  app.document.querySelector('[data-tab="protocol"]').click();
   app.click('validate-plan');
   app.$('simulation-speed').value='1';
   const event=app.fire(app.$('run-simulation'),'click');await Promise.all(event.pending);
@@ -197,21 +197,21 @@ test('default physical ports, editable pulse volume and low-flow warnings appear
   const app = createApp();
   const ports = app.getProject().ports;
   assert.equal(ports[0].role, 'chip');
-  assert.deepEqual(ports.slice(1,6).map(port => port.name), ['試劑 1','試劑 2','試劑 3','試劑 4','試劑 5']);
+  assert.deepEqual(ports.slice(1,6).map(port => port.name), ['Reagent 1','Reagent 2','Reagent 3','Reagent 4','Reagent 5']);
   assert.equal(ports[6].name, 'Wash buffer');
   assert.equal(ports[7].role, 'waste');
   assert.equal(app.$('field-pulseVolumeUl').value, '1');
-  assert.match(app.$('clips').textContent, /脈衝平均流率/);
-  assert.match(app.$('clips').textContent, /流量可能不穩定/);
-  assert.match(app.$('delivery-preview').textContent, /1／5 秒/);
+  assert.match(app.$('clips').textContent, /Pulsed/);
+  assert.match(app.$('step-low-flow-warning').textContent, /may be unstable/);
+  assert.match(app.$('delivery-preview').textContent, /1 \/ 5 s/);
   app.change('field-pulseVolumeUl', '2');
   assert.equal(app.getProject().steps[0].pulseVolumeUl, 2);
-  assert.match(app.$('delivery-preview').textContent, /2／10 秒/);
+  assert.match(app.$('delivery-preview').textContent, /2 \/ 10 s/);
   app.click('validate-plan');
-  assert.match(app.$('validation-list').textContent, /反覆啟停取得平均流量/);
+  assert.match(app.$('validation-list').textContent, /delivery is pulsed/);
   app.change('field-flowUlMin', '60');
   assert.equal(app.document.getElementById('field-pulseVolumeUl'), null);
-  assert.match(app.$('delivery-preview').textContent, /連續排液/);
+  assert.match(app.$('delivery-preview').textContent, /Continuous delivery/);
 });
 
 test('actual pulsed UI holds piston and formal dose steady during off periods', () => {
@@ -221,19 +221,95 @@ test('actual pulsed UI holds piston and formal dose steady during off periods', 
   assert.equal(app.$('run-dose').textContent, '0.5 µL');
   assert.equal(app.$('run-piston').textContent, '99.5 µL');
   assert.equal(app.$('run-instant-flow').textContent, '60 µL/min');
-  assert.match(app.$('run-state').textContent, /脈衝排液/);
+  assert.match(app.$('run-state').textContent, /Delivering pulse/);
   app.frame(0.5);
   assert.equal(app.$('run-dose').textContent, '1 µL');
   assert.equal(app.$('run-piston').textContent, '99 µL');
   assert.equal(app.$('run-instant-flow').textContent, '0 µL/min');
-  assert.match(app.$('run-state').textContent, /間歇等待/);
+  assert.match(app.$('run-state').textContent, /Between pulses/);
   app.frame(4.5);
   assert.equal(app.$('run-dose').textContent, '1 µL');
   assert.equal(app.$('run-piston').textContent, '99 µL');
   const record = app.getRecord();
-  assert.equal(record.softwareVersion, '0.1.1');
+  assert.equal(record.softwareVersion, '0.1.2');
   assert.equal(record.deliveryPlans[0].deliveryMode, 'pulsed');
   assert.equal(record.deliveryPlans[0].pulse.includesFinalOff, true);
-  assert.ok(record.events.some(event => event.kind === 'warning' && /不穩定/.test(event.message)));
+  assert.ok(record.events.some(event => event.kind === 'warning' && /may be unstable/.test(event.message)));
   assert.equal(app.requests.length, 0);
+});
+
+test('English editor exposes three primary infusion fields and retains displacement outside details', () => {
+  const app=createApp();
+  assert.equal(app.document.querySelector('html').getAttribute('lang'),'en');
+  assert.equal(app.$('infuse-primary-fields').querySelectorAll('.field').length,3);
+  assert.deepEqual(app.$('infuse-primary-fields').querySelectorAll('input,select').map(node=>node.id),['field-sourcePort','field-volumeUl','field-flowUlMin']);
+  assert.match(app.$('capacity-summary').textContent,/100 µL target \+ 20 µL displacement/);
+  assert.match(app.$('capacity-summary').textContent,/120 \/ 250 µL/);
+  assert.equal(app.$('delivery-details').open,false);
+  assert.equal(app.$('run-panel').hidden,true);
+  assert.equal(app.$('active-run-strip').hidden,true);
+  assert.doesNotMatch(app.document.body.textContent,/[\u3400-\u9fff]/);
+  assert.equal(app.$('pump-probe-state').textContent,'Not checked');
+});
+
+test('multiple valid chip ports preserve an imported destination and expose its selector', () => {
+  const project=Core.defaultProject();
+  project.ports[3].role='chip';project.ports[3].name='Second chip';project.steps[0].chipPort=4;
+  const app=createApp({storage:{[KEY]:Core.serialize(project)}});
+  assert.equal(app.$('field-chipPort').value,'4');
+  assert.equal(app.getProject().steps[0].chipPort,4);
+  assert.match(app.$('inspector-fields').textContent,/To P4 · Second chip/);
+  app.change('field-chipPort','1');assert.equal(app.getProject().steps[0].chipPort,1);
+});
+
+test('legacy schema-one data and arbitrary-language names survive editing and JSON export', async () => {
+  const legacy=Core.defaultProject();legacy.name='既有 microwell 流程';legacy.ports[0].name='晶片入口';
+  legacy.ports[1].name='檢體甲';legacy.ports[2].name='Buffer B';legacy.steps[0].pulseVolumeUl=2;
+  const app=createApp({storage:{[KEY]:Core.serialize(legacy)}});
+  assert.deepEqual(app.getProject(),legacy);
+  app.change('field-volumeUl','110');
+  app.click('save-project');
+  const entry=app.document.downloads.at(-1),saved=JSON.parse(await app.blobs.get(entry.href).text());
+  assert.equal(saved.version,1);assert.deepEqual(saved.ports,legacy.ports);
+  assert.deepEqual(saved.steps.map(step=>step.id),legacy.steps.map(step=>step.id));
+  assert.equal(saved.steps[0].sourcePort,2);assert.equal(saved.steps[0].chipPort,1);
+  assert.equal(saved.steps[0].pulseVolumeUl,2);assert.equal(saved.steps[0].volumeUl,110);
+});
+
+test('review is local, resets acknowledgements, and shows only relevant low-flow warnings', () => {
+  const app=createApp();for(const name of ['routing','primed','pulsed'])app.$('ack-'+name).checked=true;
+  app.click('review-run');
+  assert.equal(app.getState().activeTab,'review');assert.equal(app.$('review-warning').hidden,false);
+  for(const name of ['routing','primed','pulsed'])assert.equal(app.$('ack-'+name).checked,false);
+  assert.equal(app.$('run-hardware').disabled,true);
+  assert.match(app.$('review-connection').textContent,/Offline file/);
+  assert.deepEqual(app.requests,[]);
+  app.click('review-setup');assert.equal(app.getState().activeTab,'setup');
+  app.document.querySelector('[data-tab="protocol"]').click();
+  app.change('field-flowUlMin','60');
+  app.document.querySelectorAll('.clip-select')[2].click();app.change('field-flowUlMin','60');
+  app.click('review-run');assert.equal(app.$('review-warning').hidden,true);
+  app.click('review-back');assert.equal(app.getState().activeTab,'protocol');
+});
+
+test('simulation stop remains available across all workspaces and navigating never resumes it', () => {
+  const app=createApp();start(app);
+  assert.equal(app.getState().activeTab,'run');assert.equal(app.$('active-run-strip').hidden,false);
+  for(const tab of ['setup','protocol','run']){
+    app.document.querySelector('[data-tab="'+tab+'"]').click();
+    assert.equal(app.$('stop-simulation').hidden,false);assert.equal(app.$('stop-simulation').disabled,false);
+    assert.equal(app.$('global-mode').textContent,'Simulation');
+  }
+  app.click('stop-simulation');
+  for(const tab of ['setup','protocol','run'])app.document.querySelector('[data-tab="'+tab+'"]').click();
+  assert.equal(app.getState().running,false);assert.equal(app.getRecord().status,'interrupted');
+  assert.deepEqual(app.requests,[]);
+});
+
+test('capacity failure stays visible and stops simulation without automatic step splitting', () => {
+  const app=createApp();app.change('field-volumeUl','240');
+  assert.match(app.$('capacity-summary').textContent,/260 \/ 250 µL/);
+  assert.match(app.$('capacity-summary').textContent,/Capacity exceeded/);
+  app.click('run-simulation');assert.equal(app.getRecord(),null);
+  assert.equal(app.getProject().steps.length,3);
 });

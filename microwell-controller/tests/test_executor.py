@@ -151,7 +151,7 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual([move["from"] - move["target"] for move in pulses], [2, 2, 1])
         self.assertAlmostEqual(pulses[1]["start"] - pulses[0]["start"], 12)
         self.assertAlmostEqual(pulses[2]["start"] - pulses[1]["start"], 12)
-        periods = [event for event in result["events"] if event["message"] == "脈衝週期結束"]
+        periods = [event for event in result["events"] if event["message"] == "Pulse cycle completed"]
         self.assertEqual([event["commandedVolumeUl"] for event in periods], [2, 2, 1])
         for event, expected in zip(periods, [12, 12, 6]):
             self.assertAlmostEqual(event["elapsedCycleSeconds"], expected)
@@ -224,7 +224,7 @@ class ExecutorTests(unittest.TestCase):
         entered, release = threading.Event(), threading.Event()
         original_event = runner.event
         def hold_final_event(message, **values):
-            if message.startswith("實機程序結束"):
+            if message.startswith("Hardware run completed"):
                 entered.set()
                 if not release.wait(1):
                     raise AssertionError("test did not release final event")
@@ -353,7 +353,7 @@ class ExecutorTests(unittest.TestCase):
                 self.assertEqual(driver.stop_calls, 1)
                 self.assertFalse(result["stopAcknowledged"])
                 self.assertFalse(result["physicalStopConfirmed"])
-                self.assertFalse(any("並收到回覆" in event["message"] for event in result["events"]))
+                self.assertFalse(any("was acknowledged" in event["message"] for event in result["events"]))
                 self.assertEqual(driver.commands[-1], ("stop",))
 
     def test_shutdown_sets_cancel_joins_worker_and_does_not_resume(self):
@@ -406,7 +406,7 @@ class ValidationTests(unittest.TestCase):
             result = executor.validate_project(candidate, ACK)
             self.assertEqual(result["steps"][0]["flowUlMin"], rate)
         candidate["steps"][0]["volumeUl"] = 250
-        with self.assertRaisesRegex(ValueError, "不會拆段補液"):
+        with self.assertRaisesRegex(ValueError, "Refilling within a step is not supported"):
             executor.validate_project(candidate, ACK)
         opened = []
         runner = executor.Runner(lambda _: opened.append(True))
@@ -422,7 +422,7 @@ class ValidationTests(unittest.TestCase):
             executor.validate_project(candidate, ACK)
         candidate = project()
         candidate["hardware"]["valve"]["port"] = "com5"
-        with self.assertRaisesRegex(ValueError, "不同地址"):
+        with self.assertRaisesRegex(ValueError, "different addresses"):
             executor.validate_project(candidate, ACK)
         candidate["hardware"]["valve"]["address"] = 129
         self.assertEqual(executor.validate_project(candidate, ACK)["hardware"]["valve"]["address"], 129)
@@ -496,7 +496,7 @@ class SerialDriverTests(unittest.TestCase):
         driver = executor.SerialDriver(project()["hardware"])
         writes = []
         with patch.object(driver, "client", return_value=RecordingBus(writes, identity=[128, 4, 8, 0x0600, 0])):
-            with self.assertRaisesRegex(executor.ExecutionError, "類型"):
+            with self.assertRaisesRegex(executor.ExecutionError, "type"):
                 driver.identify()
         self.assertEqual(writes, [])
 

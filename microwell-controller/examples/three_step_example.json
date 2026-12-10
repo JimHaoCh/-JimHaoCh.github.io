@@ -1,7 +1,7 @@
 {
   "format": "microwell-workflow",
   "version": 1,
-  "name": "Microwell 多試劑流程",
+  "name": "Microwell assay",
   "hardware": {
     "pumpModel": "HC-ZS-2-250-A-P2-1-4-R",
     "valveModel": "HC-JYF-X1-1.6-8-4-R",
@@ -21,32 +21,32 @@
   "ports": [
     {
       "id": 1,
-      "name": "Microwell 晶片",
+      "name": "Microwell chip",
       "role": "chip"
     },
     {
       "id": 2,
-      "name": "試劑 1",
+      "name": "Reagent 1",
       "role": "reagent"
     },
     {
       "id": 3,
-      "name": "試劑 2",
+      "name": "Reagent 2",
       "role": "reagent"
     },
     {
       "id": 4,
-      "name": "試劑 3",
+      "name": "Reagent 3",
       "role": "reagent"
     },
     {
       "id": 5,
-      "name": "試劑 4",
+      "name": "Reagent 4",
       "role": "reagent"
     },
     {
       "id": 6,
-      "name": "試劑 5",
+      "name": "Reagent 5",
       "role": "reagent"
     },
     {
@@ -56,7 +56,7 @@
     },
     {
       "id": 8,
-      "name": "廢液",
+      "name": "Waste",
       "role": "waste"
     }
   ],

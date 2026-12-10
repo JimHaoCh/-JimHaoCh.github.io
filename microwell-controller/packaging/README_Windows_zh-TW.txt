@@ -1,8 +1,8 @@
-Microwell Controller v0.1.1 — Windows 可攜版
+Microwell Controller v0.1.2 — Windows 可攜版
 
 啟動
 1. 先將整個 ZIP 解壓縮。不要在 ZIP 預覽視窗中直接執行。
-2. 雙擊 Start_Microwell.cmd，介面會在預設瀏覽器開啟。
+2. 雙擊 Start_Microwell.cmd，英文介面會在預設瀏覽器開啟。
 3. 使用期間保留啟動視窗。按 Ctrl+C 關閉本機服務。
 4. 若瀏覽器未自動開啟，複製啟動視窗中 http://127.0.0.1:埠號 網址。
 
@@ -16,6 +16,9 @@ x86 為 32 位元程式；CI 於 64 位元 Windows 的 WOW64 環境執行，
 未代表已測過所有舊式 32 位元 Windows。CPython 的 Windows 支援範圍
 請見 app/docs/WINDOWS_PACKAGING.md。此包沒有內建 USB–RS485 轉接器驅動。
 
+介面分為 Protocol（編輯）、Setup（設定）與 Run（監看）；孔名可保留中文。
+新介面沿用既有草稿、JSON 格式、孔位及參數；未確認的停止狀態跨頁保留。
+
 目前提供流程編輯、容量與流率檢查、平均低流率脈衝模擬、腳本匯入匯出，
 以及使用者明確啟動後的實機流程執行、串口診斷與幫浦停止。
 執行器可用，設備實測與流量校正尚未完成。
@@ -28,7 +31,7 @@ x86 為 32 位元程式；CI 於 64 位元 Windows 的 WOW64 環境執行，
 孔位名稱可在介面中自訂。Wash 至廢液只清洗幫浦與閥路徑，
 不會清洗通往晶片的管線；晶片入口置換需另行計算。
 
-Microwell_Controller_v0.1.1.html 為離線編輯／模擬版。
+Microwell_Controller_v0.1.2.html 為離線編輯／模擬版。
 需要串口診斷時請使用 Start_Microwell.cmd 啟動本機介面。
 
 BUILD_INFO.json 記錄版本、架構、來源 commit 及上游 runtime 雜湊。

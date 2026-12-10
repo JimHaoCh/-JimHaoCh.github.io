@@ -130,6 +130,13 @@ def smoke(package_zip, arch, report):
                             if response.status != 200 or not body:
                                 raise RuntimeError("Missing HTTP resource: " + path)
                             http_checks[path] = {"status": response.status, "bytes": len(body), "content_type": response.headers.get("Content-Type")}
+                            if path == "/":
+                                markup = body.decode("utf-8")
+                                if '<html lang="en">' not in markup or any(
+                                    f'id="{panel}-panel"' not in markup for panel in ("protocol", "run", "setup")
+                                ):
+                                    raise ValueError("Packaged UI is missing the English Protocol / Run / Setup workspaces")
+                                http_checks[path]["english_workspaces"] = True
                             if path == "/api/info":
                                 api_info = json.loads(body)
                                 if api_info["version"] != info["version"] or api_info["hardware_execution_ready"] is not True or api_info["hardware_validated"] is not False:
