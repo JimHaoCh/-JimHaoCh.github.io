@@ -1,0 +1,59 @@
+"""Reproducibly bundle the local editor into one offline HTML document."""
+from html.parser import HTMLParser
+from pathlib import Path
+import re
+
+ROOT = Path(__file__).resolve().parent
+OUTPUT = ROOT / "Microwell_Controller_v0.1.1.html"
+
+
+class MarkupCheck(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ids = set()
+        self.scripts = 0
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if "id" in values:
+            if values["id"] in self.ids:
+                raise ValueError("Duplicate HTML ID: " + values["id"])
+            self.ids.add(values["id"])
+        if tag == "script":
+            self.scripts += 1
+            if values.get("src"):
+                raise ValueError("Portable HTML still has external scripts")
+        if tag == "link" and values.get("rel") == "stylesheet":
+            raise ValueError("Portable HTML still has external styles")
+
+
+def build():
+    html = (ROOT / "web/index.html").read_text(encoding="utf-8")
+    css = (ROOT / "web/style.css").read_text(encoding="utf-8")
+    html, count = re.subn(r'<link\s+rel="stylesheet"\s+href="style\.css">', lambda _: "<style>\n" + css + "\n</style>", html)
+    if count != 1:
+        raise ValueError("Expected one stylesheet")
+    scripts = []
+    for name in ("core.js", "app.js"):
+        pattern = r'<script\s+src="' + re.escape(name) + r'"\s+defer></script>'
+        html, count = re.subn(pattern, "", html)
+        if count != 1:
+            raise ValueError("Expected one reference to " + name)
+        source = (ROOT / "web" / name).read_text(encoding="utf-8")
+        scripts.append("<script>\n" + source.replace("</script", "<\\/script") + "\n</script>")
+    # Inline defer has no effect. Place scripts after the real body DOM.
+    if html.count("</body>") != 1:
+        raise ValueError("Invalid document body")
+    html = html.replace("</body>", "\n".join(scripts) + "\n</body>")
+    check = MarkupCheck()
+    check.feed(html)
+    check.close()
+    if check.scripts != 2:
+        raise ValueError("Expected two inline scripts")
+    OUTPUT.write_text(html, encoding="utf-8")
+    print(str(OUTPUT))
+    return OUTPUT
+
+
+if __name__ == "__main__":
+    build()

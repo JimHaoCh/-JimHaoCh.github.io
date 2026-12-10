@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "python_version": "3.14.11",
+  "python_manifest": "https://www.python.org/ftp/python/3.14.11/windows-3.14.11.json",
+  "checked_on": "2026-12-10",
+  "architectures": {
+    "arm64": {
+      "url": "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embeddable-arm64.zip",
+      "sha256": "1ee103a939207ca6a08889709bdb9b671cad97e15b41a67100794fcdac8cf915",
+      "pe_machine": 43620,
+      "bits": 64,
+      "upstream_auxiliary_files": {
+        "vcruntime140_1.dll": {
+          "pe_machine": 34404,
+          "sha256": "60c70e34e2e156f8bd214b92c2125c252e17d86ac8a25799ea1a4ecabde1d97c",
+          "note": "This unchanged auxiliary x64 DLL is present in the SHA-256-pinned official ARM64 archive. Python executables, Python DLLs and all extension modules must still be ARM64; the native runner verifies execution."
+        }
+      }
+    },
+    "x64": {
+      "url": "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embeddable-amd64.zip",
+      "sha256": "516a66eb4ac3e0ae7d3ec16ae637f7857b4e7e50bfd7655a66a3c483cfbc8c47",
+      "pe_machine": 34404,
+      "bits": 64
+    },
+    "x86": {
+      "url": "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embeddable-win32.zip",
+      "sha256": "fa50a4d491fc65d1b5381f5a03c63a89363bf43c4b5792332329880e2f2d1972",
+      "pe_machine": 332,
+      "bits": 32
+    }
+  },
+  "pyserial": {
+    "version": "3.5",
+    "metadata": "https://pypi.org/pypi/pyserial/3.5/json",
+    "url": "https://files.pythonhosted.org/packages/07/bc/587a445451b253b285629263eb51c2d8e9bcea4fc97826266d186f96f558/pyserial-3.5-py2.py3-none-any.whl",
+    "sha256": "c4451db6ba391ca6ca299fb3ec7bae67a5c55dde170964c7a14ceefec02f2cf0"
+  }
+}

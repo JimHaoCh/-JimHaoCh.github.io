@@ -1,0 +1,156 @@
+name: Microwell v0.1.1 Windows packages
+
+on:
+  push:
+    branches: [microwell-v0.1.1]
+    paths:
+      - 'microwell-controller/**'
+      - '.github/workflows/microwell-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: microwell-packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Python and JavaScript regression checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: microwell-controller
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Run backend and packaging integrity tests
+        run: python -m unittest discover -s tests -p 'test_*.py'
+      - name: Run workflow and UI regression tests
+        run: node --test tests/test_*.cjs
+      - name: Build self-contained offline editor
+        run: python build_portable.py
+      - name: Check release version
+        run: python -c "from scripts.build_windows import application_version; assert application_version() == '0.1.1'"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Microwell-v0.1.1-Offline
+          path: microwell-controller/Microwell_Controller_v0.1.1.html
+          if-no-files-found: error
+          retention-days: 90
+
+  windows:
+    name: Windows ${{ matrix.arch }} package and launch test
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: windows-11-arm
+            bootstrap: arm64
+          - arch: x64
+            runner: windows-2022
+            bootstrap: x64
+          - arch: x86
+            runner: windows-2022
+            bootstrap: x64
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: microwell-controller
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.bootstrap }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: JavaScript regression tests on Windows
+        run: |
+          $testFiles = @(Get-ChildItem tests/test_*.cjs | ForEach-Object { $_.FullName })
+          & node --test @testFiles
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build pinned native portable package
+        run: python scripts/build_windows.py --arch ${{ matrix.arch }}
+      - name: Test packaged runtime, backend and actual launcher
+        run: >-
+          python scripts/smoke_windows.py
+          --arch ${{ matrix.arch }}
+          --package dist/Microwell_Controller_v0.1.1_Windows_${{ matrix.arch }}.zip
+          --report dist/Microwell_Controller_v0.1.1_Windows_${{ matrix.arch }}.smoke.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: Microwell-v0.1.1-Windows-${{ matrix.arch }}
+          path: microwell-controller/dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+
+  release:
+    name: Publish tested v0.1.1 preview assets
+    needs: [validate, windows]
+    if: github.ref == 'refs/heads/microwell-v0.1.1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: Microwell-v0.1.1-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify all three passing reports match the uploaded ZIPs
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          directory = Path('release-assets')
+          for arch in ('arm64', 'x64', 'x86'):
+              base = directory / f'Microwell_Controller_v0.1.1_Windows_{arch}'
+              report = json.loads(Path(str(base) + '.smoke.json').read_text(encoding='utf-8'))
+              package = Path(str(base) + '.zip')
+              assert report['status'] == 'passed', report
+              assert report['source_commit'] == os.environ['GITHUB_SHA'], report
+              assert report['package_sha256'] == hashlib.sha256(package.read_bytes()).hexdigest(), package
+          PY
+      - name: Create or update preview release for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MICROWELL_TAG: microwell-v0.1.1
+        run: |
+          set -euo pipefail
+          if gh release view "$MICROWELL_TAG" >/dev/null 2>&1; then
+            tag_commit=$(gh api "repos/$GH_REPO/git/ref/tags/$MICROWELL_TAG" --jq '.object.sha')
+            if [ "$tag_commit" != "$GITHUB_SHA" ]; then
+              echo 'Existing v0.1.1 tag references another commit; refusing to overwrite published assets.' >&2
+              exit 1
+            fi
+            gh release upload "$MICROWELL_TAG" release-assets/* --clobber
+          else
+            gh release create "$MICROWELL_TAG" release-assets/* \
+              --target "$GITHUB_SHA" \
+              --title 'Microwell Controller v0.1.1 — Windows ARM64 / x64 / x86' \
+              --notes-file microwell-controller/docs/RELEASE_v0.1.1.md \
+              --prerelease
+          fi

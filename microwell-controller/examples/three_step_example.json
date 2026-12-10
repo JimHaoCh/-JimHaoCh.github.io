@@ -1,0 +1,103 @@
+{
+  "format": "microwell-workflow",
+  "version": 1,
+  "name": "Microwell 多試劑流程",
+  "hardware": {
+    "pumpModel": "HC-ZS-2-250-A-P2-1-4-R",
+    "valveModel": "HC-JYF-X1-1.6-8-4-R",
+    "capacityUl": 250,
+    "usableCapacityUl": 250,
+    "pump": {
+      "port": "",
+      "address": 128,
+      "baudrate": 9600
+    },
+    "valve": {
+      "port": "",
+      "address": 128,
+      "baudrate": 9600
+    }
+  },
+  "ports": [
+    {
+      "id": 1,
+      "name": "Microwell 晶片",
+      "role": "chip"
+    },
+    {
+      "id": 2,
+      "name": "試劑 1",
+      "role": "reagent"
+    },
+    {
+      "id": 3,
+      "name": "試劑 2",
+      "role": "reagent"
+    },
+    {
+      "id": 4,
+      "name": "試劑 3",
+      "role": "reagent"
+    },
+    {
+      "id": 5,
+      "name": "試劑 4",
+      "role": "reagent"
+    },
+    {
+      "id": 6,
+      "name": "試劑 5",
+      "role": "reagent"
+    },
+    {
+      "id": 7,
+      "name": "Wash buffer",
+      "role": "wash"
+    },
+    {
+      "id": 8,
+      "name": "廢液",
+      "role": "waste"
+    }
+  ],
+  "steps": [
+    {
+      "id": "example-step-1",
+      "type": "infuse",
+      "sourcePort": 2,
+      "chipPort": 1,
+      "volumeUl": 100,
+      "transitionUl": 20,
+      "flowUlMin": 10,
+      "pulseVolumeUl": 1,
+      "aspirateFlowUlMin": 120,
+      "conditioningUl": 0,
+      "conditioningCycles": 0,
+      "wastePort": 8
+    },
+    {
+      "id": "example-step-2",
+      "type": "wash",
+      "washPort": 7,
+      "wastePort": 8,
+      "volumeUl": 100,
+      "cycles": 1,
+      "flowUlMin": 120,
+      "aspirateFlowUlMin": 120
+    },
+    {
+      "id": "example-step-3",
+      "type": "infuse",
+      "sourcePort": 3,
+      "chipPort": 1,
+      "volumeUl": 100,
+      "transitionUl": 20,
+      "flowUlMin": 10,
+      "pulseVolumeUl": 1,
+      "aspirateFlowUlMin": 120,
+      "conditioningUl": 0,
+      "conditioningCycles": 0,
+      "wastePort": 8
+    }
+  ]
+}

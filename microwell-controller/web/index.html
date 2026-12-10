@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Microwell Flow · 程序控制</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="core.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">μ</span><div><h1>Microwell Flow</h1><p>單閥多試劑工作流</p></div></div>
+      <div class="header-right"><span class="mode-label">離線模擬／實機操作</span><span class="version">v0.1.1</span></div>
+    </header>
+    <nav class="app-tabs" aria-label="工作區">
+      <button class="tab active" type="button" data-tab="workflow" aria-current="page">流程編輯</button>
+      <button class="tab" type="button" data-tab="ports">孔位設定</button>
+      <button class="tab" type="button" data-tab="devices">設備與實機操作</button>
+    </nav>
+    <div class="project-toolbar">
+      <label class="project-name"><span class="sr-only">流程名稱</span><input id="project-name" value="Microwell 實驗" maxlength="120" data-edit autocomplete="off"></label>
+      <div class="file-actions"><button type="button" id="new-project" data-edit>新流程</button><button type="button" id="open-project" data-edit>匯入</button><button type="button" id="save-project">匯出流程</button><input type="file" id="file-input" accept=".json,application/json" hidden></div>
+    </div>
+    <p class="save-status" id="save-status" role="status">本機草稿</p>
+    <div id="notice" class="notice" role="status" hidden></div>
+
+    <main>
+      <section id="workflow-panel" class="panel" aria-label="流程編輯">
+        <div class="hardware-strip"><span>250 µL 柱塞幫浦</span><span>8 孔切換閥</span><span>USB–RS485</span><span class="pending">平均流量模式待校正</span></div>
+        <p class="pulse-warning">低於 60 µL/min 時採反覆啟停取得平均流量，瞬時流量不連續且可能不穩定。</p>
+        <div class="transport">
+          <div class="transport-actions"><button type="button" id="validate-plan">檢查流程</button><button type="button" id="run-simulation" class="primary">▶ 開始模擬</button><button type="button" id="pause-simulation" disabled>步間暫停</button><button type="button" id="stop-simulation" class="danger" disabled>■ 中止模擬</button></div>
+          <label class="speed-label">模擬速度 <select id="simulation-speed"><option value="1">1×</option><option value="10">10×</option><option value="60" selected>60×</option><option value="600">600×</option></select></label>
+        </div>
+        <div class="execution-state" aria-live="polite">
+          <strong id="run-state">尚未開始模擬</strong><span id="run-current">先設定孔位與步驟，再檢查流程。</span>
+          <div class="run-values"><span>模擬時間 <b id="run-clock">00:00</b></span><span>模擬閥位 <b id="run-valve">未選通</b></span><span>模擬泵內量 <b id="run-piston">0 µL</b></span><span>已計入正式量 <b id="run-dose">0 µL</b></span><span>模型瞬時流率 <b id="run-instant-flow">0 µL/min</b></span></div>
+        </div>
+        <div class="workspace">
+          <div class="timeline-workspace">
+            <div class="section-heading"><div><h2>實驗時間軸</h2><p>脈衝時間含間歇；理論計時不包含通訊、切閥與到位等待。</p></div><div class="history-actions"><button type="button" id="undo" data-edit aria-label="復原上一步">↶ 復原</button><button type="button" id="redo" data-edit aria-label="重做上一步">↷ 重做</button></div></div>
+            <div class="timeline-overview" aria-label="完整流程的理論時間比例">
+              <div class="timeline-ruler" id="timeline-ruler"></div>
+              <div class="overview-track" id="overview-track"><div id="overview-segments"></div><span id="playhead" aria-hidden="true"></span></div>
+              <div class="timeline-legend"><span><i class="key preparation"></i>備液</span><span><i class="key transition"></i>前段置換</span><span><i class="key delivery"></i>正式注入</span><span><i class="key delivery pulsed"></i>脈衝排液（含置換）</span><span><i class="key wash"></i>清洗／調理</span><span><i class="key wait"></i>等待</span></div>
+            </div>
+            <div class="clip-toolbar"><div class="add-actions"><button type="button" id="add-infuse" data-edit>＋ 注入</button><button type="button" id="add-wash" data-edit>＋ Wash</button><button type="button" id="add-wait" data-edit>＋ 等待</button></div><span class="secondary small">下方卡片等寬，可拖曳排序</span></div>
+            <div class="clips" id="clips" role="list" aria-label="流程步驟"></div>
+            <div class="selection-actions"><button type="button" id="move-before" data-edit>← 前移</button><button type="button" id="move-after" data-edit>後移 →</button><button type="button" id="duplicate-step" data-edit>複製片段</button><button type="button" id="delete-step" data-edit>刪除片段</button></div>
+            <div class="plan-summary" id="plan-summary"></div>
+            <div class="validation-box" id="validation-box" hidden><h3 id="validation-title">流程檢查</h3><ul id="validation-list"></ul></div>
+          </div>
+          <aside class="inspector" aria-label="片段參數">
+            <div class="section-heading"><div><p class="eyebrow">片段設定</p><h2 id="inspector-title">選取一個片段</h2></div><span id="step-type-badge" class="type-badge"></span></div>
+            <div id="inspector-fields"></div>
+            <div id="inspector-readout" class="inspector-readout"></div>
+          </aside>
+        </div>
+        <section class="run-log"><div class="section-heading"><div><h2>模擬紀錄</h2><p>記錄採用啟動當下的孔位名稱快照。</p></div><button type="button" id="export-log" disabled>匯出紀錄</button></div><ol id="log-list"><li class="secondary">尚無執行紀錄。</li></ol></section>
+      </section>
+
+      <section id="ports-panel" class="panel" aria-label="孔位設定" hidden>
+        <div class="page-intro"><h2>固定孔號，自訂名稱</h2><p>預設孔 1 接晶片，孔 2–6 為試劑 1–5，孔 7 為 Wash buffer，孔 8 為廢液。改名會同步更新所有選單與時間軸，步驟仍綁定原孔號；匯入既有流程會保留原設定。</p></div>
+        <div class="port-grid" id="port-grid"></div>
+        <div class="capacity-settings"><label for="usable-capacity">本次可用行程容量（µL）</label><input id="usable-capacity" type="number" min="0.001" max="250" step="any" data-edit><p>不得高於額定 250 µL；每個注入片段須同時容納前段置換與正式劑量，脈衝間歇不補液。此值仍需以實機有效行程核對。</p></div>
+      </section>
+
+      <section id="devices-panel" class="panel" aria-label="設備診斷" hidden>
+        <div class="page-intro"><h2>USB–RS485 設備與實機操作</h2><p>唯讀查詢不會歸零、轉閥或開始泵送。實機執行會使用目前流程與下方連線設定；每次啟動前須重新核對液路與初始狀態。</p></div>
+        <div class="device-facts"><div><span>柱塞幫浦</span><strong>HC-ZS-2-250-A-P2-1-4-R</strong><small>250 µL · 單液口 · RS485</small></div><div><span>八孔切換閥</span><strong>HC-JYF-X1-1.6-8-4-R</strong><small>銘牌地址 128 · PCB V2.0 · 版本 V6.0</small></div></div>
+        <div class="diagnostic-top"><p id="api-status" class="secondary" role="status">離線規劃可直接使用；診斷需由本機啟動程式開啟。</p><button type="button" id="refresh-ports">重新列出串口</button></div>
+        <datalist id="available-ports"></datalist>
+        <div class="device-forms">
+          <section class="device-form"><h3>柱塞幫浦</h3><label for="pump-port">USB 串口</label><input id="pump-port" list="available-ports" placeholder="例如 COM3" autocomplete="off" data-edit><label for="pump-address">設備地址（十進位）</label><input id="pump-address" type="number" min="1" max="247" data-edit><small>128 為初始填值，須單台回讀確認。</small><label for="pump-baud">鮑率</label><select id="pump-baud" data-edit><option value="9600">9600</option><option value="19200">19200</option><option value="38400">38400</option><option value="115200">115200</option></select><button type="button" id="probe-pump">唯讀查詢幫浦</button><button type="button" id="stop-pump" class="danger">傳送一次幫浦 STOP</button></section>
+          <section class="device-form"><h3>切換閥</h3><label for="valve-port">USB 串口</label><input id="valve-port" list="available-ports" placeholder="例如 COM4" autocomplete="off" data-edit><label for="valve-address">設備地址（十進位）</label><input id="valve-address" type="number" min="1" max="247" data-edit><small>銘牌預設為 128；不可將 127 當作一般站號。</small><label for="valve-baud">鮑率</label><select id="valve-baud" data-edit><option value="9600">9600</option><option value="19200">19200</option><option value="38400">38400</option><option value="115200">115200</option></select><button type="button" id="probe-valve">唯讀查詢切換閥</button></section>
+        </div>
+        <fieldset class="bus-selection"><legend>目前 RS485 接線方式</legend><label><input type="radio" name="bus-mode" value="isolated"> 目前只接一台設備，或兩台分別使用不同 USB 轉接器</label><label><input type="radio" name="bus-mode" value="shared"> 兩台共用一個轉接器，且已確認不同設備地址</label><p id="bus-warning" class="secondary">回讀前選擇實際接法。軟體不會自動改寫地址。</p></fieldset>
+        <div class="hardware-limits"><h3>實機操作待水路校正</h3><p>低於 60 µL/min 時，以 60 µL/min 的有限量排液配合間歇取得平均流量；脈衝啟停、通訊與到位時間會影響實際平均流量，需自行量測校正。每個片段內不補液。</p><p>STOP 回覆只代表指令應答；未取得足夠狀態證據時，畫面會保留「機械停止未確認」。模型瞬時流率與位置推算量均不是流量感測值。</p></div>
+        <section class="hardware-run" aria-label="實機流程操作">
+          <div class="section-heading"><div><h3>實機流程操作</h3><p>僅在本機服務中提供；請先用水驗證定量與停止行為。</p></div><span class="pending-badge">待水路校正</span></div>
+          <fieldset class="run-checks"><legend>每次啟動前核對</legend>
+            <label><input id="ack-routing" type="checkbox"> 我已核對實體孔號、樣品名稱、晶片入口與廢液出口。</label>
+            <label><input id="ack-primed" type="checkbox"> 幫浦已歸零，液路已灌滿並排除氣泡。</label>
+            <label><input id="ack-pulsed" type="checkbox"> 我接受脈衝流量可能不穩定，並已自行核對前段置換量。</label>
+          </fieldset>
+          <div class="hardware-run-actions"><button id="run-hardware" class="primary" type="button">啟動實機流程</button><button id="stop-hardware" class="danger" type="button" disabled>中止實機流程</button><button id="refresh-hardware" type="button">讀取流程狀態</button><button id="export-hardware-log" type="button" disabled>匯出實機紀錄</button></div>
+          <p id="hardware-run-state" role="status">尚未啟動實機流程。</p>
+          <pre id="hardware-run-output" aria-live="polite">實機進度只使用服務回讀，不由模擬時計推算。</pre>
+        </section>
+        <div class="diagnostic-result"><h3>設備回讀結果</h3><pre id="diagnostic-output" aria-live="polite">尚未查詢。</pre></div>
+      </section>
+    </main>
+    <footer class="app-footer"><span>流程資料保留於此瀏覽器；請匯出 JSON 備份。</span><span>模擬量與位置推算量均不等於實測流量。</span></footer>
+  </div>
+</body>
+</html>

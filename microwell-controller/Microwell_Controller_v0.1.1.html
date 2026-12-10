@@ -1,0 +1,874 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Microwell Flow · 程序控制</title>
+  <style>
+:root{color-scheme:light dark;--bg:light-dark(#f3f6fa,#111820);--surface:light-dark(#fff,#1a2531);--panel:light-dark(#f8fafc,#17212b);--ink:light-dark(#243347,#e6edf6);--muted:light-dark(#5c6c80,#b3c1d0);--line:light-dark(#d8e1eb,#3c4a5b);--blue:light-dark(#155eb7,#85bbff);--blue-soft:light-dark(#e8f1ff,#203b5c);--teal:light-dark(#16796e,#89d8cb);--teal-soft:light-dark(#e3f4ef,#264b44);--amber:light-dark(#815b16,#edc982);--amber-soft:light-dark(#fff5de,#493d28);--red:light-dark(#a72d3c,#ffb0bb);--red-soft:light-dark(#fff0f2,#502b35);--gray:light-dark(#dfe6ef,#566479);--wait:light-dark(#cbbcdf,#6b597e);font-family:"Segoe UI","Microsoft JhengHei","Noto Sans TC",sans-serif;font-size:14px;line-height:1.55;color:var(--ink);background:var(--bg)}*{box-sizing:border-box}body{margin:0}button,input,select{font:inherit;color:inherit}button{border:1px solid var(--line);background:var(--surface);border-radius:7px;padding:7px 12px;min-height:36px;cursor:pointer;white-space:normal}button:hover:not(:disabled){background:var(--blue-soft);border-color:var(--blue)}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--blue);outline-offset:2px}button:disabled{opacity:.44;cursor:not-allowed}button.primary{background:var(--blue);color:light-dark(#fff,#10243c);border-color:var(--blue);font-weight:600}button.primary:hover:not(:disabled){filter:brightness(.93)}button.danger{color:var(--red)}input,select{padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--surface);min-width:0;min-height:38px;max-width:100%}input[type=checkbox],input[type=radio]{min-height:0;accent-color:var(--blue);width:17px;height:17px}input:disabled,select:disabled{opacity:.6}h1,h2,h3,p{margin:0}h1{font-size:20px;font-weight:650;letter-spacing:-.4px}h2{font-size:17px;font-weight:600}h3{font-size:15px;font-weight:600}p{overflow-wrap:anywhere}.small,small{font-size:12px}.secondary{color:var(--muted)}[hidden]{display:none!important}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.app-shell{max-width:1500px;margin:0 auto;min-height:100vh;background:var(--surface)}.app-header{padding:19px 26px;display:flex;align-items:center;justify-content:space-between;gap:20px;border-bottom:1px solid var(--line)}.brand{display:flex;gap:12px;align-items:center}.brand-mark{display:grid;place-items:center;background:var(--blue);color:light-dark(#fff,#142b48);border-radius:10px;width:44px;height:44px;font-size:30px;font-family:Georgia,serif}.brand p{font-size:12px;color:var(--muted)}.header-right{display:flex;gap:16px;align-items:center;font-size:12px}.mode-label{padding:5px 9px;background:var(--teal-soft);border-radius:5px;color:var(--teal)}.version{color:var(--muted)}.app-tabs{display:flex;gap:6px;padding:0 26px;background:var(--panel);border-bottom:1px solid var(--line)}.app-tabs .tab{padding:13px 17px;border:0;border-bottom:3px solid transparent;border-radius:0;background:transparent;color:var(--muted)}.app-tabs .tab.active{border-bottom-color:var(--blue);color:var(--blue);font-weight:600}.project-toolbar{padding:18px 26px 7px;display:flex;justify-content:space-between;gap:20px;align-items:center}.project-name{flex:1;min-width:150px;max-width:500px}.project-name input{width:100%;font-size:17px;font-weight:600;border-color:transparent;padding-left:0;background:transparent}.project-name input:hover{border-color:var(--line);background:var(--panel)}.file-actions{display:flex;gap:7px;flex-wrap:wrap}.save-status{color:var(--muted);font-size:12px;padding:0 26px 12px}.save-status.error{color:var(--red)}.notice{margin:0 26px 12px;padding:10px 14px;border-left:3px solid var(--blue);background:var(--blue-soft)}.notice.error{border-left-color:var(--red);background:var(--red-soft);color:var(--red)}main{padding:0 26px}.hardware-strip{display:flex;gap:10px 22px;flex-wrap:wrap;padding:10px 0;color:var(--muted);font-size:12px;border-top:1px solid var(--line)}.hardware-strip .pending{color:var(--amber)}.transport{padding:12px 0 17px;display:flex;gap:14px;justify-content:space-between;align-items:center;flex-wrap:wrap}.transport-actions{display:flex;flex-wrap:wrap;gap:7px}.speed-label{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}.speed-label select{min-height:36px;padding:6px 8px}.execution-state{padding:14px 17px;background:var(--panel);border:1px solid var(--line);border-radius:9px;display:flex;gap:4px 16px;align-items:baseline;flex-wrap:wrap}.execution-state>span{color:var(--muted);font-size:13px}.run-values{flex-basis:100%;display:flex;gap:10px 23px;flex-wrap:wrap;font-size:12px;margin-top:8px;color:var(--muted)}.run-values b{margin-left:6px;color:var(--ink);font-weight:500;font-variant-numeric:tabular-nums}.workspace{display:grid;grid-template-columns:minmax(0,1fr) 295px;margin:20px 0 24px;border:1px solid var(--line);border-radius:9px;overflow:hidden}.timeline-workspace{min-width:0;padding:19px}.section-heading{display:flex;justify-content:space-between;gap:12px;align-items:center}.section-heading p{color:var(--muted);font-size:12px;margin-top:4px}.history-actions{display:flex;gap:5px}.history-actions button{font-size:12px;padding:6px 8px}.timeline-overview{margin:22px 0 20px}.timeline-ruler{display:flex;justify-content:space-between;font-size:11px;font-variant-numeric:tabular-nums;color:var(--muted);margin-bottom:6px}.overview-track{height:30px;position:relative;border-radius:5px;background:var(--gray)}#overview-segments{height:100%;display:flex;border-radius:5px;overflow:hidden}#overview-segments button{border:0;border-radius:0;padding:0;min-height:0;min-width:0;position:relative;flex-shrink:0}#overview-segments button.selected{box-shadow:inset 0 -3px 0 var(--ink)}#overview-segments button:hover{filter:brightness(1.1)}#playhead{position:absolute;height:45px;width:2px;background:var(--red);left:0;top:-7px;pointer-events:none;z-index:2}#playhead:before{content:"";position:absolute;left:-3px;top:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid var(--red)}.timeline-legend{display:flex;gap:6px 13px;flex-wrap:wrap;margin-top:9px;font-size:11px;color:var(--muted)}.timeline-legend>span{display:flex;gap:5px;align-items:center}.key{width:10px;height:10px;display:inline-block;border-radius:2px}.preparation{background:var(--amber-soft)!important}.transition{background:var(--gray)!important}.delivery{background:var(--blue)!important}.wash{background:var(--teal)!important}.wait{background:var(--wait)!important}.clip-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:10px 0 13px}.add-actions{display:flex;gap:5px;flex-wrap:wrap}.add-actions button{font-size:12px}.clips{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;align-items:stretch}.clip{background:var(--surface);border:1px solid var(--line);border-radius:7px;min-width:0;display:flex;flex-direction:column;overflow:hidden;position:relative}.clip.selected{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}.clip.drop-target{outline:3px dashed var(--teal);outline-offset:3px}.clip.dragging{opacity:.5}.clip.current{box-shadow:0 0 0 2px var(--teal)}.clip.completed{opacity:.7}.clip-select{width:100%;text-align:left;border:0;border-radius:0;min-height:125px;padding:12px;display:flex;flex-direction:column;gap:6px;background:transparent}.clip-select:hover:not(:disabled){border-color:transparent;background:var(--panel)}.clip-order{font-size:11px;color:var(--muted);display:flex;justify-content:space-between;gap:8px;align-items:center}.clip h3{font-size:14px;overflow-wrap:anywhere}.clip-route{font-size:12px;color:var(--muted);overflow-wrap:anywhere}.clip-volume{font-size:12px;color:var(--muted);display:flex;gap:5px;flex-wrap:wrap;justify-content:space-between}.clip-bar{height:22px;border-radius:3px;overflow:hidden;display:flex;width:100%;background:var(--gray)}.clip-bar>span{height:100%}.clip-time{font-size:11px;color:var(--muted)}.clip-state{font-size:11px;background:var(--panel);border-top:1px solid var(--line);padding:6px 12px;color:var(--muted)}.selection-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:13px}.selection-actions button{font-size:12px}.plan-summary{margin-top:20px;padding-top:13px;border-top:1px solid var(--line);display:flex;gap:10px 20px;flex-wrap:wrap;font-size:12px;color:var(--muted)}.plan-summary strong{font-weight:600;color:var(--ink);margin-left:7px}.validation-box{margin-top:15px;padding:12px;background:var(--panel);border-radius:6px}.validation-box.has-errors{background:var(--red-soft)}.validation-box ul{padding-left:19px;margin:7px 0 0}.validation-box li{font-size:12px;padding:3px 0;overflow-wrap:anywhere}.validation-box li.error{color:var(--red)}.validation-box button{border:0;padding:0;background:transparent;text-align:left;min-height:24px;font:inherit;color:inherit;text-decoration:underline;text-underline-offset:3px}.inspector{padding:18px;background:var(--panel);border-left:1px solid var(--line);min-width:0}.inspector .eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--muted)}.inspector h2{font-size:16px;overflow-wrap:anywhere}.type-badge{font-size:11px;padding:3px 7px;background:var(--blue-soft);border-radius:4px;color:var(--blue)}#inspector-fields{display:flex;flex-direction:column;gap:13px;margin-top:19px}.field{display:flex;flex-direction:column;gap:5px;min-width:0}.field label{font-size:12px;color:var(--muted)}.field input,.field select{width:100%}.field small{font-size:11px;color:var(--muted)}.inspector details{border-top:1px solid var(--line);padding-top:12px}.inspector summary{cursor:pointer;color:var(--muted);font-size:12px}.inspector .detail-fields{display:flex;flex-direction:column;gap:13px;padding-top:12px}.inspector-readout{margin-top:18px;border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:7px}.inspector-readout .readout{display:flex;justify-content:space-between;gap:12px;font-size:12px}.inspector-readout strong{font-size:14px;font-variant-numeric:tabular-nums}.inspector-readout p{font-size:11px;color:var(--muted)}.capacity-track{height:5px;border-radius:3px;background:var(--gray);overflow:hidden}.capacity-track>div{height:100%;background:var(--blue)}.capacity-track>div.over{background:var(--red)}.run-log{border-top:1px solid var(--line);padding-top:18px;margin-bottom:24px}.run-log ol{list-style:none;padding:0;margin:12px 0 0;max-height:250px;overflow:auto;background:var(--panel);border-radius:6px}.run-log li{font-size:12px;padding:7px 12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.run-log time{font-variant-numeric:tabular-nums;color:var(--muted);margin-right:12px}.page-intro{padding:20px 0}.page-intro p{color:var(--muted);margin-top:5px;max-width:850px}.port-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px}.port-card{padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--panel);display:flex;flex-direction:column;gap:9px}.port-heading{display:flex;gap:9px;align-items:center}.port-number{width:31px;height:31px;display:grid;place-items:center;border-radius:50%;background:var(--blue-soft);color:var(--blue);font-weight:600}.port-card label{font-size:12px;color:var(--muted)}.port-card input,.port-card select{width:100%}.port-card .used-by{font-size:11px;color:var(--muted)}.capacity-settings{padding:22px 0;display:grid;grid-template-columns:250px 180px;gap:10px;align-items:center}.capacity-settings label{font-size:13px}.capacity-settings p{grid-column:1/-1;font-size:12px;color:var(--muted)}.device-facts{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:20px}.device-facts>div{padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:8px;display:flex;flex-direction:column;gap:6px;min-width:0}.device-facts span{font-size:12px;color:var(--muted)}.device-facts strong{font-size:15px;font-weight:500;overflow-wrap:anywhere}.device-facts small{font-size:12px;color:var(--muted)}.diagnostic-top{display:flex;justify-content:space-between;gap:15px;align-items:center;margin:20px 0}.diagnostic-top p{font-size:12px}.device-forms{display:grid;grid-template-columns:1fr 1fr;gap:20px}.device-form{display:flex;flex-direction:column;gap:8px;border:1px solid var(--line);border-radius:8px;padding:18px}.device-form h3{margin-bottom:8px}.device-form label{font-size:12px;color:var(--muted)}.device-form small{font-size:11px;color:var(--muted)}.device-form button{margin-top:5px;align-self:flex-start}.bus-selection{margin:20px 0;border:1px solid var(--line);border-radius:7px;padding:13px 16px}.bus-selection legend{padding:0 6px;font-size:13px}.bus-selection label{display:flex;gap:9px;align-items:center;padding:6px 0}.bus-selection p{font-size:12px;margin-top:7px}.hardware-limits{padding:14px 17px;background:var(--amber-soft);border-left:3px solid var(--amber)}.hardware-limits h3{font-size:14px}.hardware-limits p{font-size:12px;margin-top:7px;color:var(--muted)}.diagnostic-result{margin:20px 0}.diagnostic-result pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:15px;font-size:12px;max-height:450px;overflow:auto}.app-footer{padding:15px 26px;color:var(--muted);font-size:11px;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.empty-state{padding:35px 15px;text-align:center;color:var(--muted);background:var(--panel);border-radius:7px;font-size:13px}
+@media(max-width:1100px){.workspace{grid-template-columns:minmax(0,1fr) 270px}.port-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.timeline-workspace{padding:15px}.history-actions{flex-wrap:wrap}.section-heading{align-items:flex-start}.clips{grid-template-columns:repeat(auto-fit,minmax(175px,1fr))}}
+@media(max-width:800px){.workspace{grid-template-columns:1fr}.inspector{border-left:0;border-top:1px solid var(--line)}#inspector-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}#inspector-fields>details{grid-column:1/-1}.inspector .detail-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.inspector-readout{max-width:none;display:grid;grid-template-columns:1fr 1fr}.inspector-readout>p,.inspector-readout>.capacity-track{grid-column:1/-1}.app-header,.project-toolbar{padding-left:18px;padding-right:18px}.app-tabs{padding-left:10px;padding-right:10px}main{padding:0 18px}.save-status{padding-left:18px;padding-right:18px}.notice{margin-left:18px;margin-right:18px}.app-footer{padding-left:18px;padding-right:18px}.header-right{gap:8px}.version{display:none}.device-facts,.device-forms{gap:12px}.execution-state{padding:12px 14px}}
+@media(max-width:520px){.app-header{padding:14px;gap:10px;align-items:flex-start}.brand{gap:8px}.brand-mark{width:35px;height:35px;font-size:25px}h1{font-size:18px}.header-right{padding-top:3px}.mode-label{font-size:10px;padding:4px 6px}.app-tabs{gap:0;padding:0 7px}.app-tabs .tab{flex:1;padding:11px 8px;font-size:13px}.project-toolbar{padding:12px 14px 6px;gap:9px;align-items:stretch;flex-direction:column}.project-name{max-width:none}.project-name input{font-size:16px}.file-actions button{flex:1;font-size:12px}.save-status{padding-left:14px;padding-right:14px}.notice{margin-left:14px;margin-right:14px}main{padding:0 14px}.hardware-strip{gap:6px 12px}.transport{align-items:stretch;gap:9px}.transport-actions{display:grid;grid-template-columns:1fr 1fr;width:100%}.transport-actions button{font-size:12px}.speed-label{margin-left:auto}.run-values{display:grid;grid-template-columns:1fr;gap:4px}.execution-state{font-size:13px}.execution-state>span{font-size:12px}.workspace{margin-top:15px}.timeline-workspace,.inspector{padding:13px}.section-heading{gap:9px}.section-heading h2{font-size:15px}.section-heading p{font-size:11px}.history-actions{flex-direction:column}.history-actions button{font-size:11px;min-height:29px;padding:4px 6px}.timeline-ruler span:nth-child(2),.timeline-ruler span:nth-child(4){display:none}.timeline-legend{gap:5px 9px}.clips{grid-template-columns:1fr}.clip-select{min-height:120px}.clip-toolbar{gap:7px}.add-actions{width:100%}.add-actions button{flex:1;padding-left:6px;padding-right:6px}.selection-actions{display:grid;grid-template-columns:1fr 1fr}.selection-actions button{padding:7px 5px}#inspector-fields,.inspector .detail-fields{grid-template-columns:1fr}.inspector-readout{grid-template-columns:1fr}.port-grid{grid-template-columns:1fr 1fr;gap:10px}.port-card{padding:12px}.port-heading{gap:6px}.port-heading h3{font-size:13px}.port-number{width:27px;height:27px}.port-card label{font-size:11px}.port-card input,.port-card select{padding:7px 6px;font-size:13px}.capacity-settings{grid-template-columns:1fr}.capacity-settings input{width:100%}.device-facts,.device-forms{grid-template-columns:1fr}.diagnostic-top{align-items:flex-start;flex-direction:column}.bus-selection{padding:10px}.bus-selection label{font-size:12px;align-items:flex-start}.bus-selection input{flex-shrink:0;margin-top:3px}.app-footer{padding:13px 14px;display:block}.app-footer span{display:block;margin-top:4px}.run-log .section-heading{flex-wrap:wrap}.page-intro p{font-size:13px}}
+@media(pointer:coarse){button,input,select{min-height:44px}.history-actions button{min-height:40px}input,select{font-size:16px}.port-card input,.port-card select{font-size:16px}.timeline-ruler{font-size:12px}#overview-segments button{min-height:0}.overview-track{height:36px}}
+@media(prefers-reduced-motion:no-preference){button{transition:background .15s,border-color .15s}.clip{transition:border-color .15s}}
+.pulse-warning{padding:10px 13px;margin:3px 0 10px;border-left:3px solid var(--amber);background:var(--amber-soft);color:var(--amber);font-size:12px}.clip-warning{font-size:11px;color:var(--amber);display:block}.delivery.pulsed,#overview-segments .pulsed,.clip-bar.pulsed>span{background-image:repeating-linear-gradient(115deg,transparent 0,transparent 7px,light-dark(#ffffff88,#10243c99) 7px,light-dark(#ffffff88,#10243c99) 11px)!important}.delivery-preview{padding-top:10px;margin-top:5px;border-top:1px solid var(--line);grid-column:1/-1}.delivery-preview[open]>summary{margin-bottom:12px}.delivery-preview .readout{margin:5px 0}.delivery-preview ol{padding-left:20px;font-size:11px;color:var(--muted)}.delivery-preview li{margin:7px 0}.delivery-preview>p{margin:9px 0}.hardware-run{border:1px solid var(--line);border-radius:8px;margin:20px 0;padding:17px;background:var(--panel)}.pending-badge{padding:4px 8px;border-radius:4px;background:var(--amber-soft);color:var(--amber);font-size:11px;white-space:nowrap}.run-checks{border:0;margin:14px 0;padding:0}.run-checks legend{font-size:12px;color:var(--muted);margin-bottom:6px}.run-checks label{display:flex;gap:9px;align-items:flex-start;margin:10px 0;font-size:13px}.run-checks input{flex-shrink:0;margin-top:3px}.hardware-run-actions{display:flex;gap:8px;flex-wrap:wrap}.hardware-run>p{margin-top:15px;font-weight:600}.hardware-run pre{font-family:inherit;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.75;border-top:1px solid var(--line);padding-top:12px;max-height:450px;overflow:auto}.hardware-run .section-heading p{max-width:640px}#inspector-fields>.pulse-warning{grid-column:1/-1;margin:0}.inspector-readout .pulse-warning{color:var(--amber)}@media(max-width:520px){.hardware-run{padding:13px}.hardware-run-actions{display:grid;grid-template-columns:1fr 1fr}.hardware-run-actions button{font-size:12px}.run-checks label{font-size:12px}}
+
+</style>
+  
+  
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">μ</span><div><h1>Microwell Flow</h1><p>單閥多試劑工作流</p></div></div>
+      <div class="header-right"><span class="mode-label">離線模擬／實機操作</span><span class="version">v0.1.1</span></div>
+    </header>
+    <nav class="app-tabs" aria-label="工作區">
+      <button class="tab active" type="button" data-tab="workflow" aria-current="page">流程編輯</button>
+      <button class="tab" type="button" data-tab="ports">孔位設定</button>
+      <button class="tab" type="button" data-tab="devices">設備與實機操作</button>
+    </nav>
+    <div class="project-toolbar">
+      <label class="project-name"><span class="sr-only">流程名稱</span><input id="project-name" value="Microwell 實驗" maxlength="120" data-edit autocomplete="off"></label>
+      <div class="file-actions"><button type="button" id="new-project" data-edit>新流程</button><button type="button" id="open-project" data-edit>匯入</button><button type="button" id="save-project">匯出流程</button><input type="file" id="file-input" accept=".json,application/json" hidden></div>
+    </div>
+    <p class="save-status" id="save-status" role="status">本機草稿</p>
+    <div id="notice" class="notice" role="status" hidden></div>
+
+    <main>
+      <section id="workflow-panel" class="panel" aria-label="流程編輯">
+        <div class="hardware-strip"><span>250 µL 柱塞幫浦</span><span>8 孔切換閥</span><span>USB–RS485</span><span class="pending">平均流量模式待校正</span></div>
+        <p class="pulse-warning">低於 60 µL/min 時採反覆啟停取得平均流量，瞬時流量不連續且可能不穩定。</p>
+        <div class="transport">
+          <div class="transport-actions"><button type="button" id="validate-plan">檢查流程</button><button type="button" id="run-simulation" class="primary">▶ 開始模擬</button><button type="button" id="pause-simulation" disabled>步間暫停</button><button type="button" id="stop-simulation" class="danger" disabled>■ 中止模擬</button></div>
+          <label class="speed-label">模擬速度 <select id="simulation-speed"><option value="1">1×</option><option value="10">10×</option><option value="60" selected>60×</option><option value="600">600×</option></select></label>
+        </div>
+        <div class="execution-state" aria-live="polite">
+          <strong id="run-state">尚未開始模擬</strong><span id="run-current">先設定孔位與步驟，再檢查流程。</span>
+          <div class="run-values"><span>模擬時間 <b id="run-clock">00:00</b></span><span>模擬閥位 <b id="run-valve">未選通</b></span><span>模擬泵內量 <b id="run-piston">0 µL</b></span><span>已計入正式量 <b id="run-dose">0 µL</b></span><span>模型瞬時流率 <b id="run-instant-flow">0 µL/min</b></span></div>
+        </div>
+        <div class="workspace">
+          <div class="timeline-workspace">
+            <div class="section-heading"><div><h2>實驗時間軸</h2><p>脈衝時間含間歇；理論計時不包含通訊、切閥與到位等待。</p></div><div class="history-actions"><button type="button" id="undo" data-edit aria-label="復原上一步">↶ 復原</button><button type="button" id="redo" data-edit aria-label="重做上一步">↷ 重做</button></div></div>
+            <div class="timeline-overview" aria-label="完整流程的理論時間比例">
+              <div class="timeline-ruler" id="timeline-ruler"></div>
+              <div class="overview-track" id="overview-track"><div id="overview-segments"></div><span id="playhead" aria-hidden="true"></span></div>
+              <div class="timeline-legend"><span><i class="key preparation"></i>備液</span><span><i class="key transition"></i>前段置換</span><span><i class="key delivery"></i>正式注入</span><span><i class="key delivery pulsed"></i>脈衝排液（含置換）</span><span><i class="key wash"></i>清洗／調理</span><span><i class="key wait"></i>等待</span></div>
+            </div>
+            <div class="clip-toolbar"><div class="add-actions"><button type="button" id="add-infuse" data-edit>＋ 注入</button><button type="button" id="add-wash" data-edit>＋ Wash</button><button type="button" id="add-wait" data-edit>＋ 等待</button></div><span class="secondary small">下方卡片等寬，可拖曳排序</span></div>
+            <div class="clips" id="clips" role="list" aria-label="流程步驟"></div>
+            <div class="selection-actions"><button type="button" id="move-before" data-edit>← 前移</button><button type="button" id="move-after" data-edit>後移 →</button><button type="button" id="duplicate-step" data-edit>複製片段</button><button type="button" id="delete-step" data-edit>刪除片段</button></div>
+            <div class="plan-summary" id="plan-summary"></div>
+            <div class="validation-box" id="validation-box" hidden><h3 id="validation-title">流程檢查</h3><ul id="validation-list"></ul></div>
+          </div>
+          <aside class="inspector" aria-label="片段參數">
+            <div class="section-heading"><div><p class="eyebrow">片段設定</p><h2 id="inspector-title">選取一個片段</h2></div><span id="step-type-badge" class="type-badge"></span></div>
+            <div id="inspector-fields"></div>
+            <div id="inspector-readout" class="inspector-readout"></div>
+          </aside>
+        </div>
+        <section class="run-log"><div class="section-heading"><div><h2>模擬紀錄</h2><p>記錄採用啟動當下的孔位名稱快照。</p></div><button type="button" id="export-log" disabled>匯出紀錄</button></div><ol id="log-list"><li class="secondary">尚無執行紀錄。</li></ol></section>
+      </section>
+
+      <section id="ports-panel" class="panel" aria-label="孔位設定" hidden>
+        <div class="page-intro"><h2>固定孔號，自訂名稱</h2><p>預設孔 1 接晶片，孔 2–6 為試劑 1–5，孔 7 為 Wash buffer，孔 8 為廢液。改名會同步更新所有選單與時間軸，步驟仍綁定原孔號；匯入既有流程會保留原設定。</p></div>
+        <div class="port-grid" id="port-grid"></div>
+        <div class="capacity-settings"><label for="usable-capacity">本次可用行程容量（µL）</label><input id="usable-capacity" type="number" min="0.001" max="250" step="any" data-edit><p>不得高於額定 250 µL；每個注入片段須同時容納前段置換與正式劑量，脈衝間歇不補液。此值仍需以實機有效行程核對。</p></div>
+      </section>
+
+      <section id="devices-panel" class="panel" aria-label="設備診斷" hidden>
+        <div class="page-intro"><h2>USB–RS485 設備與實機操作</h2><p>唯讀查詢不會歸零、轉閥或開始泵送。實機執行會使用目前流程與下方連線設定；每次啟動前須重新核對液路與初始狀態。</p></div>
+        <div class="device-facts"><div><span>柱塞幫浦</span><strong>HC-ZS-2-250-A-P2-1-4-R</strong><small>250 µL · 單液口 · RS485</small></div><div><span>八孔切換閥</span><strong>HC-JYF-X1-1.6-8-4-R</strong><small>銘牌地址 128 · PCB V2.0 · 版本 V6.0</small></div></div>
+        <div class="diagnostic-top"><p id="api-status" class="secondary" role="status">離線規劃可直接使用；診斷需由本機啟動程式開啟。</p><button type="button" id="refresh-ports">重新列出串口</button></div>
+        <datalist id="available-ports"></datalist>
+        <div class="device-forms">
+          <section class="device-form"><h3>柱塞幫浦</h3><label for="pump-port">USB 串口</label><input id="pump-port" list="available-ports" placeholder="例如 COM3" autocomplete="off" data-edit><label for="pump-address">設備地址（十進位）</label><input id="pump-address" type="number" min="1" max="247" data-edit><small>128 為初始填值，須單台回讀確認。</small><label for="pump-baud">鮑率</label><select id="pump-baud" data-edit><option value="9600">9600</option><option value="19200">19200</option><option value="38400">38400</option><option value="115200">115200</option></select><button type="button" id="probe-pump">唯讀查詢幫浦</button><button type="button" id="stop-pump" class="danger">傳送一次幫浦 STOP</button></section>
+          <section class="device-form"><h3>切換閥</h3><label for="valve-port">USB 串口</label><input id="valve-port" list="available-ports" placeholder="例如 COM4" autocomplete="off" data-edit><label for="valve-address">設備地址（十進位）</label><input id="valve-address" type="number" min="1" max="247" data-edit><small>銘牌預設為 128；不可將 127 當作一般站號。</small><label for="valve-baud">鮑率</label><select id="valve-baud" data-edit><option value="9600">9600</option><option value="19200">19200</option><option value="38400">38400</option><option value="115200">115200</option></select><button type="button" id="probe-valve">唯讀查詢切換閥</button></section>
+        </div>
+        <fieldset class="bus-selection"><legend>目前 RS485 接線方式</legend><label><input type="radio" name="bus-mode" value="isolated"> 目前只接一台設備，或兩台分別使用不同 USB 轉接器</label><label><input type="radio" name="bus-mode" value="shared"> 兩台共用一個轉接器，且已確認不同設備地址</label><p id="bus-warning" class="secondary">回讀前選擇實際接法。軟體不會自動改寫地址。</p></fieldset>
+        <div class="hardware-limits"><h3>實機操作待水路校正</h3><p>低於 60 µL/min 時，以 60 µL/min 的有限量排液配合間歇取得平均流量；脈衝啟停、通訊與到位時間會影響實際平均流量，需自行量測校正。每個片段內不補液。</p><p>STOP 回覆只代表指令應答；未取得足夠狀態證據時，畫面會保留「機械停止未確認」。模型瞬時流率與位置推算量均不是流量感測值。</p></div>
+        <section class="hardware-run" aria-label="實機流程操作">
+          <div class="section-heading"><div><h3>實機流程操作</h3><p>僅在本機服務中提供；請先用水驗證定量與停止行為。</p></div><span class="pending-badge">待水路校正</span></div>
+          <fieldset class="run-checks"><legend>每次啟動前核對</legend>
+            <label><input id="ack-routing" type="checkbox"> 我已核對實體孔號、樣品名稱、晶片入口與廢液出口。</label>
+            <label><input id="ack-primed" type="checkbox"> 幫浦已歸零，液路已灌滿並排除氣泡。</label>
+            <label><input id="ack-pulsed" type="checkbox"> 我接受脈衝流量可能不穩定，並已自行核對前段置換量。</label>
+          </fieldset>
+          <div class="hardware-run-actions"><button id="run-hardware" class="primary" type="button">啟動實機流程</button><button id="stop-hardware" class="danger" type="button" disabled>中止實機流程</button><button id="refresh-hardware" type="button">讀取流程狀態</button><button id="export-hardware-log" type="button" disabled>匯出實機紀錄</button></div>
+          <p id="hardware-run-state" role="status">尚未啟動實機流程。</p>
+          <pre id="hardware-run-output" aria-live="polite">實機進度只使用服務回讀，不由模擬時計推算。</pre>
+        </section>
+        <div class="diagnostic-result"><h3>設備回讀結果</h3><pre id="diagnostic-output" aria-live="polite">尚未查詢。</pre></div>
+      </section>
+    </main>
+    <footer class="app-footer"><span>流程資料保留於此瀏覽器；請匯出 JSON 備份。</span><span>模擬量與位置推算量均不等於實測流量。</span></footer>
+  </div>
+<script>
+/* Microwell workflow model and planner. No device I/O is performed here. */
+(function (root, factory) {
+  'use strict';
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.MicrowellCore = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  const FORMAT = 'microwell-workflow';
+  const VERSION = 1;
+  const ROLES = Object.freeze(['unused', 'reagent', 'wash', 'chip', 'waste']);
+  const BAUDRATES = Object.freeze([1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200]);
+  const LIMITS = Object.freeze({ name: 64, title: 120, steps: 500, cycles: 100, actions: 10000, jsonBytes: 2 * 1024 * 1024 });
+  // The device's documented speed unit is integer µL/s. This is a planning
+  // setting, not a measurement of instantaneous flow or startup performance.
+  const PULSE_BASE_FLOW_UL_MIN = 60;
+  const LOW_FLOW_WARNING = '低於 60 µL/min 時採反覆啟停取得平均流量，瞬時流量不連續且可能不穩定。';
+  let idCounter = 0;
+  const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+  const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const finite = value => typeof value === 'number' && Number.isFinite(value);
+  const integer = value => typeof value === 'number' && Number.isInteger(value);
+  const copy = value => JSON.parse(JSON.stringify(value));
+  const normalizeName = value => value.trim().normalize('NFKC').toLocaleLowerCase('en-US');
+
+  function newId(prefix) {
+    idCounter += 1;
+    return String(prefix || 'step') + '-' + Date.now().toString(36) + '-' + idCounter.toString(36);
+  }
+
+  function defaultProject() {
+    return {
+      format: FORMAT,
+      version: VERSION,
+      name: 'Microwell 多試劑流程',
+      hardware: {
+        pumpModel: 'HC-ZS-2-250-A-P2-1-4-R',
+        valveModel: 'HC-JYF-X1-1.6-8-4-R',
+        capacityUl: 250,
+        usableCapacityUl: 250,
+        pump: { port: '', address: 128, baudrate: 9600 },
+        valve: { port: '', address: 128, baudrate: 9600 }
+      },
+      ports: [
+        { id: 1, name: 'Microwell 晶片', role: 'chip' },
+        { id: 2, name: '試劑 1', role: 'reagent' },
+        { id: 3, name: '試劑 2', role: 'reagent' },
+        { id: 4, name: '試劑 3', role: 'reagent' },
+        { id: 5, name: '試劑 4', role: 'reagent' },
+        { id: 6, name: '試劑 5', role: 'reagent' },
+        { id: 7, name: 'Wash buffer', role: 'wash' },
+        { id: 8, name: '廢液', role: 'waste' }
+      ],
+      steps: [
+        { id: newId('infuse'), type: 'infuse', sourcePort: 2, chipPort: 1,
+          volumeUl: 100, transitionUl: 20, flowUlMin: 10, pulseVolumeUl: 1, aspirateFlowUlMin: 120,
+          conditioningUl: 0, conditioningCycles: 0, wastePort: 8 },
+        { id: newId('wash'), type: 'wash', washPort: 7, wastePort: 8,
+          volumeUl: 100, cycles: 1, flowUlMin: 120, aspirateFlowUlMin: 120 },
+        { id: newId('infuse'), type: 'infuse', sourcePort: 3, chipPort: 1,
+          volumeUl: 100, transitionUl: 20, flowUlMin: 10, pulseVolumeUl: 1, aspirateFlowUlMin: 120,
+          conditioningUl: 0, conditioningCycles: 0, wastePort: 8 }
+      ]
+    };
+  }
+
+  function checkJsonTree(value) {
+    const ancestors = new Set();
+    let count = 0;
+    function visit(item, depth) {
+      count += 1;
+      if (count > 100000 || depth > 32) throw new Error('流程資料過大或巢狀層級過深。');
+      if (item === null || typeof item === 'string' || typeof item === 'boolean') return;
+      if (typeof item === 'number') {
+        if (!Number.isFinite(item)) throw new Error('流程資料不能含 NaN 或 Infinity。');
+        return;
+      }
+      if (typeof item !== 'object') throw new Error('流程資料只能包含 JSON 值。');
+      if (ancestors.has(item)) throw new Error('流程資料不能含循環參照。');
+      const proto = Object.getPrototypeOf(item);
+      if (!Array.isArray(item) && proto !== Object.prototype && proto !== null) throw new Error('流程資料必須是一般 JSON 物件。');
+      ancestors.add(item);
+      Object.keys(item).forEach(key => {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') throw new Error('流程資料含不允許的屬性名稱。');
+        visit(item[key], depth + 1);
+      });
+      ancestors.delete(item);
+    }
+    visit(value, 0);
+  }
+
+  function validate(project) {
+    const errors = [];
+    const warnings = [];
+    const problem = (code, message, context) => errors.push(Object.assign({ code, message }, context || {}));
+    const warning = (code, message, context) => warnings.push(Object.assign({ code, message }, context || {}));
+    try { checkJsonTree(project); }
+    catch (error) { problem('JSON_DATA', error.message); return { errors, warnings }; }
+    if (!object(project)) {
+      problem('PROJECT_OBJECT', '流程必須是 JSON 物件。');
+      return { errors, warnings };
+    }
+    if (project.format !== FORMAT) problem('FORMAT', '這不是 Microwell 工作流檔案。');
+    if (project.version !== VERSION) problem('VERSION', '不支援此工作流格式版本。');
+    if (typeof project.name !== 'string' || !project.name.trim() || project.name.length > LIMITS.title) {
+      problem('PROJECT_NAME', '流程名稱須為 1–120 個字元。');
+    }
+    const hardware = object(project.hardware) ? project.hardware : {};
+    if (!object(project.hardware)) problem('HARDWARE', '缺少硬體設定。');
+    for (const field of ['pumpModel', 'valveModel']) {
+      if (typeof hardware[field] !== 'string' || !hardware[field].trim() || hardware[field].length > LIMITS.title) {
+        problem('MODEL_NAME', '幫浦與閥的型號必須是有效文字。');
+      }
+    }
+    if (hardware.capacityUl !== 250) problem('NOMINAL_CAPACITY', '本設定僅適用額定 250 µL 的幫浦。');
+    if (!finite(hardware.usableCapacityUl) || hardware.usableCapacityUl <= 0 || hardware.usableCapacityUl > 250) {
+      problem('USABLE_CAPACITY', '可用容量須大於 0，且不可超過額定 250 µL。');
+    }
+    for (const device of ['pump', 'valve']) {
+      const config = hardware[device];
+      const deviceName = device === 'pump' ? '幫浦' : '切換閥';
+      if (!object(config)) { problem('SERIAL_CONFIG', deviceName + '缺少串列通訊設定。'); continue; }
+      if (typeof config.port !== 'string' || config.port.length > 256) problem('SERIAL_PORT', deviceName + '的串列埠格式不正確。');
+      if (!integer(config.address) || config.address < 1 || config.address > 247 || config.address === 127) {
+        problem('DEVICE_ADDRESS', deviceName + '位址須為 1–247 的整數，且不使用未確認語意的 127。');
+      }
+      if (!BAUDRATES.includes(config.baudrate)) problem('BAUDRATE', deviceName + '的鮑率不在支援的設定清單。');
+    }
+    if (object(hardware.pump) && object(hardware.valve) && typeof hardware.pump.port === 'string' &&
+        typeof hardware.valve.port === 'string' && hardware.pump.port.trim() &&
+        hardware.pump.port.trim().toLowerCase() === hardware.valve.port.trim().toLowerCase()) {
+      if (hardware.pump.address === hardware.valve.address) warning('SHARED_ADDRESS', '同一串列埠的泵與閥位址相同；實機共線前須分別確認並配置唯一位址。');
+      if (hardware.pump.baudrate !== hardware.valve.baudrate) warning('SHARED_BAUDRATE', '同一串列埠的泵與閥鮑率不同，實機共線設定尚未成立。');
+    }
+
+    const ports = new Map();
+    const names = new Map();
+    if (!Array.isArray(project.ports) || project.ports.length !== 8) problem('PORT_COUNT', '必須保留 1–8 共八個實體孔位。');
+    if (Array.isArray(project.ports)) project.ports.forEach(port => {
+      if (!object(port)) { problem('PORT_OBJECT', '孔位設定必須是物件。'); return; }
+      const context = integer(port.id) ? { portId: port.id } : {};
+      if (!integer(port.id) || port.id < 1 || port.id > 8 || ports.has(port.id)) {
+        problem('PORT_ID', '實體孔號須為 1–8，且不可重複。', context);
+      } else ports.set(port.id, port);
+      if (!ROLES.includes(port.role)) problem('PORT_ROLE', '孔位用途不在支援清單。', context);
+      if (typeof port.name !== 'string' || port.name.length > LIMITS.name) {
+        problem('PORT_NAME', '孔位名稱最多 64 個字元。', context);
+      } else if (port.role !== 'unused') {
+        const normalized = normalizeName(port.name);
+        if (!normalized) problem('PORT_NAME_EMPTY', '使用中的孔位必須命名。', context);
+        else if (names.has(normalized)) problem('PORT_NAME_DUPLICATE', '使用中的孔位名稱重複：孔 ' + names.get(normalized) + ' 與孔 ' + port.id + '。', context);
+        else names.set(normalized, port.id);
+      }
+    });
+    for (let id = 1; id <= 8; id++) if (!ports.has(id)) problem('PORT_MISSING', '缺少實體孔 ' + id + '。', { portId: id });
+
+    const steps = Array.isArray(project.steps) ? project.steps : [];
+    if (!Array.isArray(project.steps)) problem('STEPS', '缺少工作流步驟陣列。');
+    if (steps.length === 0) problem('STEPS_EMPTY', '請加入至少一個工作流片段。');
+    if (steps.length > LIMITS.steps) problem('STEP_LIMIT', '工作流最多包含 ' + LIMITS.steps + ' 個片段。');
+    const ids = new Set();
+    let actionsCount = 0;
+    let lastSource = null;
+    let afterWash = false;
+    function ref(step, field, role, context) {
+      const id = step[field];
+      if (!integer(id) || id < 1 || id > 8) {
+        problem('PORT_REFERENCE', field + ' 必須指定實體孔 1–8。', context); return;
+      }
+      const port = ports.get(id);
+      if (!port || port.role !== role) {
+        const roleName = { reagent: '試劑／樣品', wash: '洗液', chip: '晶片', waste: '廢液' }[role];
+        problem('PORT_ROLE_MISMATCH', '孔 ' + id + ' 必須設定為「' + roleName + '」用途。', Object.assign({}, context, { portId: id }));
+      }
+    }
+    function quantity(value, label, context, allowZero) {
+      if (!finite(value) || (allowZero ? value < 0 : value <= 0)) {
+        problem('VOLUME', label + (allowZero ? '須為 0 或有限正數。' : '須為有限正數。'), context); return false;
+      }
+      return true;
+    }
+    function prepRate(value, label, volume, context) {
+      if (!finite(value) || value <= 0) problem('PREPARATION_RATE', label + '須為有限正數，單位 µL/min。', context);
+      else {
+        if (finite(volume) && !Number.isFinite(volume * 60 / value)) problem('DURATION_OVERFLOW', label + '導致時間超出可計算範圍。', context);
+        if (finite(volume) && volume > 0 && volume * 60 / value === 0) problem('DURATION_UNDERFLOW', label + '導致時間小於可計算範圍。', context);
+        if (value < PULSE_BASE_FLOW_UL_MIN || !Number.isInteger(value / 60)) {
+          warning('HARDWARE_FLOW_RESOLUTION', label + '無法以目前文件的整數 µL/s 速度直接表示；此設定僅可模擬，實機須另行預檢。', context);
+        }
+      }
+    }
+    function capacity(volume, context, label) {
+      if (finite(volume) && finite(hardware.usableCapacityUl) && volume > hardware.usableCapacityUl + 1e-9) {
+        problem('CAPACITY', label + '超過可用容量 ' + hardware.usableCapacityUl + ' µL；不能自動拆段補液。', context);
+      }
+    }
+    steps.forEach((step, index) => {
+      if (!object(step)) { problem('STEP_OBJECT', '第 ' + (index + 1) + ' 個片段格式錯誤。'); return; }
+      const context = typeof step.id === 'string' ? { stepId: step.id } : {};
+      if (typeof step.id !== 'string' || !step.id.trim() || step.id.length > 128 || ids.has(step.id)) {
+        problem('STEP_ID', '片段識別碼不可空白或重複，且須小於 129 字元。', context);
+      } else ids.add(step.id);
+      if (step.type === 'infuse') {
+        ref(step, 'sourcePort', 'reagent', context);
+        ref(step, 'chipPort', 'chip', context);
+        quantity(step.volumeUl, '正式新試劑量', context, false);
+        quantity(step.transitionUl, '前段置換量', context, true);
+        const total = finite(step.volumeUl) && finite(step.transitionUl) ? step.volumeUl + step.transitionUl : NaN;
+        if (finite(step.volumeUl) && finite(step.transitionUl)) {
+          if (!Number.isFinite(total)) problem('TOTAL_VOLUME', '前段置換與正式新試劑的加總超出可計算範圍。', context);
+          else capacity(total, context, '前段置換與正式新試劑的單次排液量');
+        }
+        if (!finite(step.flowUlMin) || step.flowUlMin < 1) {
+          problem('INFUSION_RATE', '正式注入平均流率須為至少 1 µL/min 的有限數值。', context);
+        } else {
+          if (finite(total) && total > 0 && total * 60 / step.flowUlMin === 0) problem('DURATION_UNDERFLOW', '正式注入流率導致時間小於可計算範圍。', context);
+          if (step.flowUlMin < PULSE_BASE_FLOW_UL_MIN) warning('LOW_FLOW_PULSED', LOW_FLOW_WARNING, context);
+          else if (!Number.isInteger(step.flowUlMin / 60)) warning('HARDWARE_FLOW_RESOLUTION', '連續注入流率無法以目前文件的整數 µL/s 速度直接表示；此設定僅可模擬，實機須另行預檢。', context);
+        }
+        if (own(step, 'pulseVolumeUl') && (!integer(step.pulseVolumeUl) || step.pulseVolumeUl < 1 || step.pulseVolumeUl > 250)) {
+          problem('PULSE_VOLUME', '每次脈衝量須為 1–250 µL 的整數；未設定時使用 1 µL。', context);
+        }
+        if (finite(total) && total > 0 && !Number.isInteger(total)) {
+          warning('HARDWARE_VOLUME_RESOLUTION', '本段總排液量含小數；模擬保留完整劑量，末次短脈衝或目標位置無法以目前文件的整數 µL 位置直接表示，實機須另行預檢。', context);
+        }
+        prepRate(step.aspirateFlowUlMin, '備液吸入流率', total, context);
+        quantity(step.conditioningUl, '新試劑預洗量', context, true);
+        if (!integer(step.conditioningCycles) || step.conditioningCycles < 0 || step.conditioningCycles > LIMITS.cycles) {
+          problem('CONDITIONING_CYCLES', '新試劑預洗循環次數須為 0–100 的整數。', context);
+        }
+        const conditioningVolumePositive = finite(step.conditioningUl) && step.conditioningUl > 0;
+        const conditioningCyclesPositive = integer(step.conditioningCycles) && step.conditioningCycles > 0;
+        if (conditioningVolumePositive !== conditioningCyclesPositive) {
+          problem('CONDITIONING_PAIR', '新試劑預洗量與循環次數必須同時為 0，或同時大於 0。', context);
+        }
+        if (conditioningCyclesPositive) {
+          ref(step, 'wastePort', 'waste', context);
+          capacity(step.conditioningUl, context, '每次新試劑預洗量');
+          prepRate(step.aspirateFlowUlMin, '新試劑預洗流率', step.conditioningUl, context);
+          if (finite(step.conditioningUl) && !Number.isInteger(step.conditioningUl)) warning('HARDWARE_VOLUME_RESOLUTION', '新試劑預洗量無法以目前文件的整數 µL 位置直接表示；模擬保留原量，實機須另行預檢。', context);
+        } else if (afterWash || (lastSource !== null && lastSource !== step.sourcePort)) {
+          warning('CONDITIONING_SKIPPED', '本段未安排新試劑對泵與公共流路的預洗；需依殘液校正決定是否加入。', context);
+        }
+        actionsCount += 4 + (integer(step.conditioningCycles) && step.conditioningCycles > 0 ? step.conditioningCycles * 4 : 0);
+        lastSource = step.sourcePort;
+        afterWash = false;
+      } else if (step.type === 'wash') {
+        ref(step, 'washPort', 'wash', context);
+        ref(step, 'wastePort', 'waste', context);
+        quantity(step.volumeUl, '每次清洗量', context, false);
+        capacity(step.volumeUl, context, '每次清洗量');
+        if (finite(step.volumeUl) && step.volumeUl > 0 && !Number.isInteger(step.volumeUl)) warning('HARDWARE_VOLUME_RESOLUTION', '清洗量無法以目前文件的整數 µL 位置直接表示；模擬保留原量，實機須另行預檢。', context);
+        if (!integer(step.cycles) || step.cycles < 1 || step.cycles > LIMITS.cycles) problem('WASH_CYCLES', '清洗循環次數須為 1–100 的整數。', context);
+        prepRate(step.aspirateFlowUlMin, '洗液吸入流率', step.volumeUl, context);
+        prepRate(step.flowUlMin, '清洗排液流率', step.volumeUl, context);
+        actionsCount += integer(step.cycles) && step.cycles > 0 ? step.cycles * 4 : 0;
+        afterWash = true;
+      } else if (step.type === 'wait') {
+        if (!finite(step.durationSec) || step.durationSec < 0 || step.durationSec > 604800) problem('WAIT_DURATION', '等待時間須介於 0 秒與 7 天之間。', context);
+        if (typeof step.label !== 'string' || !step.label.trim() || step.label.length > LIMITS.title) problem('WAIT_LABEL', '等待片段名稱須為 1–120 個字元。', context);
+        actionsCount += 1;
+      } else problem('STEP_TYPE', '不支援的片段類型。', context);
+    });
+    if (actionsCount > LIMITS.actions) problem('ACTION_LIMIT', '展開後的動作超過 ' + LIMITS.actions + ' 項，請縮短流程或降低循環次數。');
+    warning('HARDWARE_UNVERIFIED', '實機操作仍待水路校正；脈衝啟停時序、閥位完成判準與定量需依實體設備驗證。');
+    warning('TIME_ESTIMATE', '時間是理論吸排液與等待時間；脈衝包含末次停流等待，不含閥切換、到位確認、加減速或通訊延遲。');
+    warning('INITIAL_STATE', '離線模擬以活塞可用液量 0 µL 開始；灌管、排泡與液體狀態須另行確認。');
+    if (steps.some(step => object(step) && step.type === 'infuse')) warning('TRANSITION_UNCALIBRATED', '前段置換量與晶片入口的新試劑判定需依實際管路校正；預設數字僅為示例。');
+    return { errors, warnings };
+  }
+
+  function assertValid(project) {
+    const report = validate(project);
+    if (report.errors.length) {
+      const error = new Error(report.errors.map(item => item.message).join('\n'));
+      error.name = 'WorkflowValidationError';
+      error.errors = report.errors;
+      throw error;
+    }
+    return report;
+  }
+
+  function deepFreeze(value) {
+    if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+      Object.values(value).forEach(deepFreeze);
+      Object.freeze(value);
+    }
+    return value;
+  }
+
+  function portLabel(project, id) {
+    const port = project && Array.isArray(project.ports) ? project.ports.find(item => item.id === id) : null;
+    return '孔 ' + id + (port && port.name ? '｜' + port.name : '');
+  }
+
+  function pulsePlan(volumeUl, averageFlowUlMin, pulseVolumeUl) {
+    const count = volumeUl <= pulseVolumeUl ? 1 : Math.ceil(volumeUl / pulseVolumeUl);
+    const lastVolumeUl = volumeUl - (count - 1) * pulseVolumeUl;
+    const cycleSeconds = pulseVolumeUl * 60 / averageFlowUlMin;
+    const onSeconds = pulseVolumeUl * 60 / PULSE_BASE_FLOW_UL_MIN;
+    const lastCycleSeconds = lastVolumeUl * 60 / averageFlowUlMin;
+    const lastOnSeconds = lastVolumeUl * 60 / PULSE_BASE_FLOW_UL_MIN;
+    return {
+      baseFlowUlMin: PULSE_BASE_FLOW_UL_MIN, averageFlowUlMin, pulseVolumeUl,
+      cycleSeconds, onSeconds, offSeconds: cycleSeconds - onSeconds,
+      count, lastVolumeUl, lastCycleSeconds, lastOnSeconds,
+      lastOffSeconds: lastCycleSeconds - lastOnSeconds,
+      // Including the proportional final hold makes V / total time equal the
+      // requested average. Actual liquid delivery finishes before that hold.
+      includesFinalOff: true,
+      dutyCycle: averageFlowUlMin / PULSE_BASE_FLOW_UL_MIN,
+      hardwareVolumeRepresentable: Number.isInteger(volumeUl)
+    };
+  }
+
+  /**
+   * Evaluate the theoretical fluid state at an action-local time. A pulse is
+   * on over [start, start + onSeconds), then off. Dose advances only while on.
+   * cycleIndex is zero-based; after the final hold it equals pulse.count.
+   * No device readback or pressure/flow measurement is implied by this model.
+   */
+  function deliveryAt(action, elapsedSec = 0) {
+    if (!object(action) || !finite(action.durationSec) || action.durationSec < 0) {
+      throw new TypeError('動作必須含有效的 durationSec。');
+    }
+    if (!finite(elapsedSec)) throw new TypeError('動作經過時間須為有限秒數。');
+    const elapsed = Math.min(action.durationSec, Math.max(0, elapsedSec));
+    const complete = elapsed >= action.durationSec;
+    const fluid = action.type === 'dispense' || action.type === 'aspirate';
+    let deliveredUl = 0;
+    let on = false;
+    let cycleIndex = null;
+    let instantFlowUlMin = 0;
+    if (fluid && finite(action.volumeUl) && action.volumeUl > 0) {
+      if (action.deliveryMode === 'pulsed') {
+        const pulse = action.pulse;
+        if (!object(pulse) || !finite(pulse.cycleSeconds) || pulse.cycleSeconds <= 0 ||
+            !integer(pulse.count) || pulse.count < 1 || !finite(pulse.pulseVolumeUl) ||
+            pulse.pulseVolumeUl <= 0 || !finite(pulse.baseFlowUlMin) || pulse.baseFlowUlMin <= 0 ||
+            !finite(pulse.lastVolumeUl) || pulse.lastVolumeUl <= 0) {
+          throw new TypeError('脈衝動作缺少有效的週期設定。');
+        }
+        if (complete) {
+          cycleIndex = pulse.count;
+          deliveredUl = action.volumeUl;
+        } else {
+          cycleIndex = Math.min(pulse.count - 1, Math.floor(elapsed / pulse.cycleSeconds));
+          const cycleElapsed = Math.max(0, elapsed - cycleIndex * pulse.cycleSeconds);
+          const cycleVolume = cycleIndex === pulse.count - 1 ? pulse.lastVolumeUl : pulse.pulseVolumeUl;
+          const onSeconds = cycleVolume * 60 / pulse.baseFlowUlMin;
+          deliveredUl = Math.min(action.volumeUl,
+            cycleIndex * pulse.pulseVolumeUl + Math.min(cycleVolume, cycleElapsed * pulse.baseFlowUlMin / 60));
+          on = cycleElapsed < onSeconds;
+          instantFlowUlMin = on ? pulse.baseFlowUlMin : 0;
+        }
+      } else {
+        deliveredUl = complete ? action.volumeUl : action.volumeUl * (elapsed / action.durationSec);
+        on = !complete;
+        instantFlowUlMin = on ? action.flowUlMin : 0;
+      }
+    }
+    const delivery = action.type === 'dispense' && finite(action.formalVolumeUl);
+    const transitionUl = delivery && finite(action.transitionUl) ? action.transitionUl : 0;
+    const transitionDeliveredUl = delivery ? Math.min(transitionUl, deliveredUl) : 0;
+    const formalDeliveredUl = delivery ? Math.min(action.formalVolumeUl, Math.max(0, deliveredUl - transitionUl)) : 0;
+    const phase = delivery ? (deliveredUl < transitionUl ? 'transition' : 'formal') : action.phase;
+    const pistonUl = !fluid ? null : action.type === 'aspirate' ?
+      Math.min(action.pistonToUl, action.pistonFromUl + deliveredUl) :
+      Math.max(action.pistonToUl, action.pistonFromUl - deliveredUl);
+    return { deliveredUl, pistonUl, formalDeliveredUl, transitionDeliveredUl,
+      phase, on, cycleIndex, instantFlowUlMin, complete };
+  }
+
+  function compile(project) {
+    const report = assertValid(project);
+    const projectSnapshot = deepFreeze(copy(project));
+    const actions = [];
+    const perPortConsumption = {};
+    for (let id = 1; id <= 8; id++) perPortConsumption[id] = 0;
+    let totalSeconds = 0;
+    let totalDoseUl = 0;
+    let totalTransitionUl = 0;
+    let totalWasteUl = 0;
+    function add(step, values) {
+      const action = Object.assign({ id: step.id + '/action-' + (actions.length + 1), stepId: step.id }, values);
+      totalSeconds += action.durationSec;
+      actions.push(action);
+      return action;
+    }
+    function select(step, portId, phase) {
+      add(step, { type: 'select', portId, phase, durationSec: 0, durationKnown: false,
+        label: '選通 ' + portLabel(projectSnapshot, portId) });
+    }
+    function aspirate(step, portId, volumeUl, flowUlMin, phase) {
+      perPortConsumption[portId] += volumeUl;
+      add(step, { type: 'aspirate', portId, volumeUl, flowUlMin, phase,
+        deliveryMode: 'continuous', durationSec: volumeUl * 60 / flowUlMin, durationKnown: true, pistonFromUl: 0, pistonToUl: volumeUl,
+        label: '從 ' + portLabel(projectSnapshot, portId) + ' 吸入 ' + volumeUl + ' µL' });
+    }
+    function dispense(step, portId, volumeUl, flowUlMin, phase, extra) {
+      add(step, Object.assign({ type: 'dispense', portId, volumeUl, flowUlMin, phase,
+        deliveryMode: 'continuous', durationSec: volumeUl * 60 / flowUlMin, durationKnown: true, pistonFromUl: volumeUl, pistonToUl: 0,
+        label: '排至 ' + portLabel(projectSnapshot, portId) + '：' + volumeUl + ' µL' }, extra || {}));
+    }
+    projectSnapshot.steps.forEach(step => {
+      if (step.type === 'infuse') {
+        for (let cycle = 0; cycle < step.conditioningCycles; cycle++) {
+          select(step, step.sourcePort, 'conditioning');
+          aspirate(step, step.sourcePort, step.conditioningUl, step.aspirateFlowUlMin, 'conditioning');
+          select(step, step.wastePort, 'conditioning');
+          dispense(step, step.wastePort, step.conditioningUl, step.aspirateFlowUlMin, 'conditioning');
+          totalWasteUl += step.conditioningUl;
+        }
+        const volume = step.volumeUl + step.transitionUl;
+        select(step, step.sourcePort, 'preparation');
+        aspirate(step, step.sourcePort, volume, step.aspirateFlowUlMin, 'preparation');
+        select(step, step.chipPort, 'delivery');
+        const pulsed = step.flowUlMin < PULSE_BASE_FLOW_UL_MIN;
+        const deliverySettings = pulsed ? {
+          deliveryMode: 'pulsed',
+          pulse: pulsePlan(volume, step.flowUlMin, own(step, 'pulseVolumeUl') ? step.pulseVolumeUl : 1)
+        } : { deliveryMode: 'continuous' };
+        dispense(step, step.chipPort, volume, step.flowUlMin, 'delivery', {
+          ...deliverySettings,
+          formalVolumeUl: step.volumeUl, transitionUl: step.transitionUl, sourcePort: step.sourcePort,
+          label: portLabel(projectSnapshot, step.sourcePort) + ' → ' + portLabel(projectSnapshot, step.chipPort) +
+            '；置換 ' + step.transitionUl + ' + 正式 ' + step.volumeUl + ' µL，' +
+            (pulsed ? '啟停平均 ' + step.flowUlMin + ' µL/min（含末次停流）' : '連續排液 ' + step.flowUlMin + ' µL/min')
+        });
+        totalDoseUl += step.volumeUl;
+        totalTransitionUl += step.transitionUl;
+      } else if (step.type === 'wash') {
+        for (let cycle = 0; cycle < step.cycles; cycle++) {
+          select(step, step.washPort, 'wash');
+          aspirate(step, step.washPort, step.volumeUl, step.aspirateFlowUlMin, 'wash');
+          select(step, step.wastePort, 'wash');
+          dispense(step, step.wastePort, step.volumeUl, step.flowUlMin, 'wash');
+          totalWasteUl += step.volumeUl;
+        }
+      } else {
+        add(step, { type: 'wait', portId: null, phase: 'wait', durationSec: step.durationSec,
+          durationKnown: true, label: step.label });
+      }
+    });
+    if (!Number.isFinite(totalSeconds)) throw new Error('理論總時間超出可計算範圍。');
+    return { actions, totalSeconds, totalDoseUl, totalTransitionUl, totalWasteUl,
+      perPortConsumption, projectSnapshot, warnings: report.warnings, excludesValveTime: true };
+  }
+
+  function serialize(project) {
+    assertValid(project);
+    return JSON.stringify(project, null, 2) + '\n';
+  }
+
+  function parse(json) {
+    if (typeof json !== 'string') throw new Error('請提供 JSON 文字。');
+    const size = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(json).length : json.length * 3;
+    if (size > LIMITS.jsonBytes) throw new Error('流程檔案不可超過 2 MiB。');
+    let project;
+    try { project = JSON.parse(json); }
+    catch (_) { throw new Error('JSON 格式無法解析。'); }
+    assertValid(project);
+    return project;
+  }
+
+  return Object.freeze({ FORMAT, VERSION, ROLES, BAUDRATES, LIMITS,
+    PULSE_BASE_FLOW_UL_MIN, LOW_FLOW_WARNING, newId, portLabel, deliveryAt,
+    defaultProject, validate, compile, serialize, parse });
+});
+
+</script>
+<script>
+/* Microwell Flow UI. Simulation never calls serial-control endpoints. */
+(function () {
+  'use strict';
+  const Core = window.MicrowellCore;
+  const $ = id => document.getElementById(id);
+  const STORAGE_KEY = 'microwell-flow-project-v1';
+  const LOW_FLOW_WARNING = '低於 60 µL/min 時採反覆啟停取得平均流量，瞬時流量不連續且可能不穩定。';
+  const ROLES = {reagent:'樣品／試劑',wash:'洗液',chip:'晶片入口',waste:'廢液',unused:'未使用'};
+  const clone = value => JSON.parse(JSON.stringify(value));
+  const uid = () => window.crypto && crypto.randomUUID ? crypto.randomUUID() : 'step-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+  const fmt = value => Number.isFinite(value) ? Number(value.toFixed(3)).toLocaleString('zh-TW',{maximumFractionDigits:3}) : '待填';
+  const clock = seconds => {if(!Number.isFinite(seconds)||seconds<0)return '待填';const n=Math.floor(seconds),h=Math.floor(n/3600),m=Math.floor(n%3600/60),s=n%60;return (h?String(h).padStart(2,'0')+':':'')+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');};
+  const el = (tag,text,className) => {const node=document.createElement(tag);if(text!==undefined&&text!==null)node.textContent=text;if(className)node.className=className;return node;};
+  let project, selectedId=null, undoStack=[], redoStack=[], inspected=false, run=null, lastRecord=null, animationId=null, draggedId=null;
+  let apiInfo=null, apiBusy=false, activeTab='workflow', unsaved=false;
+  let hardwareStatus=null,hardwareTimer=null,hardwareStarting=false,hardwareDiscovering=false,hardwareStopRequested=false,hardwareFollow=false,hardwareEpoch=0;
+  const HARDWARE_STATES=['idle','preflight','running','stopping','completed','stopped','fault'];
+  if(!Core){$('notice').hidden=false;$('notice').textContent='缺少 core.js。請保留完整程式資料夾，再開啟 index.html。';$('notice').classList.add('error');return;}
+  project=Core.defaultProject();
+  try{const saved=localStorage.getItem(STORAGE_KEY);if(saved){project=Core.parse(saved);$('save-status').textContent='已還原此瀏覽器的上次草稿。';}}catch(error){$('save-status').textContent='未還原草稿：'+error.message;$('save-status').classList.add('error');}
+  selectedId=project.steps.length?project.steps[0].id:null;
+
+  function hardwareActive(){return hardwareStarting||Boolean(hardwareStatus&&['preflight','running','stopping','unknown'].includes(hardwareStatus.state));}
+  function locked(){return Boolean(run&&(run.running||run.paused))||hardwareActive()||hardwareDiscovering;}
+  function portName(id,source=project){const p=source.ports.find(port=>port.id===Number(id));return '孔 '+id+'｜'+(p&&p.name?p.name:'未命名');}
+  function stepTitle(step,source=project){if(step.type==='infuse')return portName(step.sourcePort,source);if(step.type==='wash')return 'Wash · '+portName(step.washPort,source);return step.label||'等待';}
+  function showNotice(message,error=false){$('notice').textContent=message;$('notice').classList.toggle('error',error);$('notice').hidden=!message;}
+  function saveDraft(){
+    if(readValidation().errors.length){unsaved=true;$('save-status').textContent='目前有缺漏或衝突，尚未更新本機草稿；上次有效草稿仍保留。';$('save-status').classList.add('error');return;}
+    try{localStorage.setItem(STORAGE_KEY,JSON.stringify(project));unsaved=false;$('save-status').textContent='草稿已保留於此瀏覽器 · '+new Date().toLocaleTimeString('zh-TW');$('save-status').classList.remove('error');}catch(error){unsaved=true;$('save-status').textContent='瀏覽器無法儲存草稿，請使用「匯出流程」備份。';$('save-status').classList.add('error');}
+  }
+  function remember(){undoStack.push(JSON.stringify(project));if(undoStack.length>80)undoStack.shift();redoStack=[];}
+  function mutate(fn){if(locked()||apiBusy){showNotice('執行或診斷期間，流程與孔位保持鎖定。');return;}remember();fn();run=null;inspected=false;saveDraft();renderAll();renderRunState();}
+  function selectStep(id){selectedId=id;renderClips();renderInspector();renderOverview();renderLocks();}
+  function chooseTab(name){activeTab=name;for(const button of document.querySelectorAll('[data-tab]')){const active=button.dataset.tab===name;button.classList.toggle('active',active);if(active)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');}for(const tab of ['workflow','ports','devices'])$(tab+'-panel').hidden=tab!==name;}
+  function readValidation(){try{return Core.validate(project);}catch(error){return {errors:[{code:'INVALID',message:error.message}],warnings:[]};}}
+  function compiledOrNull(){try{return Core.compile(project);}catch(error){return null;}}
+  function isPulsed(step){return step.type==='infuse'&&Number(step.flowUlMin)>0&&Number(step.flowUlMin)<60;}
+  function deliveryFor(step){try{return Core.compile(Object.assign({},project,{steps:[step]})).actions.find(action=>action.type==='dispense'&&action.phase==='delivery')||null;}catch(error){return null;}}
+  function clear(node){node.replaceChildren();}
+  function addReadout(parent,label,value){const row=el('div',null,'readout');row.append(el('span',label),el('strong',value));parent.append(row);}
+
+  function renderAll(){
+    $('project-name').value=project.name;
+    $('usable-capacity').value=project.hardware.usableCapacityUl===null?'':project.hardware.usableCapacityUl;
+    renderPorts();renderClips();renderInspector();renderOverview();renderSummary();renderDevices();renderLocks();
+    if(inspected)renderValidation();else $('validation-box').hidden=true;
+  }
+  function renderLocks(){
+    const busy=locked(),editingLocked=busy||apiBusy;document.querySelectorAll('[data-edit]').forEach(node=>{node.disabled=editingLocked;});
+    $('undo').disabled=editingLocked||!undoStack.length;$('redo').disabled=editingLocked||!redoStack.length;
+    const index=project.steps.findIndex(s=>s.id===selectedId);
+    $('move-before').disabled=editingLocked||index<=0;$('move-after').disabled=editingLocked||index<0||index>=project.steps.length-1;
+    $('duplicate-step').disabled=editingLocked||index<0;$('delete-step').disabled=editingLocked||index<0;
+    $('open-project').disabled=editingLocked;$('file-input').disabled=editingLocked;
+    $('run-simulation').disabled=editingLocked;
+    $('pause-simulation').disabled=!run||(!run.running&&!run.paused);
+    $('pause-simulation').textContent=run&&run.paused?'繼續模擬':run&&run.pauseRequested?'已排定步間暫停':'步間暫停';
+    $('stop-simulation').disabled=!run||(!run.running&&!run.paused);
+    $('export-log').disabled=!lastRecord;
+    $('probe-pump').disabled=apiBusy||busy;$('probe-valve').disabled=apiBusy||busy;$('refresh-ports').disabled=apiBusy||hardwareActive();
+    $('stop-pump').disabled=apiBusy||hardwareActive();
+    $('run-hardware').disabled=editingLocked;
+    $('stop-hardware').disabled=apiBusy||!hardwareActive()||hardwareStopRequested;
+    $('refresh-hardware').disabled=apiBusy||hardwareDiscovering;
+    $('export-hardware-log').disabled=!hardwareStatus||hardwareStatus.state==='idle';
+    for(const id of ['routing','primed','pulsed'])$('ack-'+id).disabled=editingLocked;
+    for(const device of ['pump','valve'])for(const field of ['port','address','baud'])$(device+'-'+field).disabled=busy||apiBusy;
+    document.querySelectorAll('input[name="bus-mode"]').forEach(n=>n.disabled=editingLocked);
+    document.querySelectorAll('.clip').forEach(node=>{node.draggable=!editingLocked;});
+  }
+  function renderPorts(){
+    const grid=$('port-grid');clear(grid);
+    for(const port of project.ports){
+      const card=el('section',null,'port-card');
+      const head=el('div',null,'port-heading');head.append(el('span',String(port.id),'port-number'),el('h3','實體孔 '+port.id));card.append(head);
+      const nameId='port-name-'+port.id,label=el('label','樣品／用途名稱');label.htmlFor=nameId;
+      const input=el('input');input.id=nameId;input.value=port.name;input.maxLength=Core.LIMITS.name;input.autocomplete='off';input.dataset.edit='';input.addEventListener('change',()=>mutate(()=>{port.name=input.value.trim();}));
+      const roleId='port-role-'+port.id,roleLabel=el('label','流路用途');roleLabel.htmlFor=roleId;const select=el('select');select.id=roleId;select.dataset.edit='';for(const [value,text] of Object.entries(ROLES)){const option=el('option',text);option.value=value;select.append(option);}select.value=port.role;select.addEventListener('change',()=>mutate(()=>{port.role=select.value;}));
+      const count=project.steps.filter(s=>['sourcePort','chipPort','washPort','wastePort'].some(key=>s[key]===port.id)).length;
+      card.append(label,input,roleLabel,select,el('p',count?'被 '+count+' 個片段引用':'尚未被片段引用','used-by'));grid.append(card);
+    }
+  }
+  function approximateStepTime(step){if(step.type==='wait')return step.durationSec;let value=0;if(step.type==='infuse'){value=(step.volumeUl+step.transitionUl)/step.flowUlMin*60+(step.volumeUl+step.transitionUl)/step.aspirateFlowUlMin*60;value+=(step.conditioningUl||0)*(step.conditioningCycles||0)/step.aspirateFlowUlMin*120;}else value=step.cycles*step.volumeUl*(1/step.flowUlMin+1/step.aspirateFlowUlMin)*60;return value;}
+  function renderClips(){
+    const target=$('clips');clear(target);
+    if(!project.steps.length){target.append(el('p','按「＋ 注入」、「＋ Wash」或「＋ 等待」建立流程。','empty-state'));return;}
+    project.steps.forEach((step,index)=>{
+      const card=el('article',null,'clip');card.setAttribute('role','listitem');card.dataset.id=step.id;card.classList.toggle('selected',step.id===selectedId);card.draggable=!locked();
+      if(run){card.classList.toggle('current',run.compiled.actions[run.index]&&run.compiled.actions[run.index].stepId===step.id&&locked());card.classList.toggle('completed',run.completedSteps.includes(step.id));}
+      const button=el('button',null,'clip-select');button.type='button';button.setAttribute('aria-pressed',String(step.id===selectedId));button.addEventListener('click',()=>selectStep(step.id));
+      const order=el('span',null,'clip-order');order.append(el('span',String(index+1).padStart(2,'0')+' · '+(step.type==='infuse'?'注入':step.type==='wash'?'Wash':'等待')),el('span','⋮⋮'));button.append(order,el('h3',stepTitle(step)));
+      if(step.type==='infuse'){
+        button.append(el('span','→ '+portName(step.chipPort),'clip-route'));
+        const values=el('span',null,'clip-volume');values.append(el('span','置換 '+fmt(step.transitionUl)+' µL'),el('span','正式 '+fmt(step.volumeUl)+' µL'));button.append(values);
+        const pulsed=isPulsed(step),bar=el('span',null,'clip-bar');bar.classList.toggle('pulsed',pulsed);const total=Number(step.volumeUl)+Number(step.transitionUl);const left=el('span',null,'transition'),right=el('span',null,'delivery');const portion=total>0?Math.max(0,Math.min(100,100*step.transitionUl/total)):0;left.style.width=portion+'%';right.style.width=(100-portion)+'%';bar.append(left,right);button.append(bar,el('span',(pulsed?'脈衝平均流率':'連續流率')+' · '+fmt(step.flowUlMin)+' µL/min','clip-time'));
+        if(pulsed)button.append(el('span','排液時 60 µL/min · 每脈衝 '+fmt(step.pulseVolumeUl??1)+' µL','clip-time'),el('span','低於 60 µL/min，流量可能不穩定','clip-warning'));
+      }else if(step.type==='wash'){button.append(el('span','→ '+portName(step.wastePort),'clip-route'),el('span',fmt(step.volumeUl)+' µL × '+step.cycles+' 次','clip-volume'),el('span','清洗幫浦與所選通路','clip-time'));}
+      else{button.append(el('span',clock(step.durationSec),'clip-volume'),el('span','此步驟不移動幫浦','clip-time'));}
+      card.append(button,el('div','理論 '+clock(approximateStepTime(step))+' · 含備液，不含切閥','clip-state'));
+      card.addEventListener('dragstart',event=>{if(locked()){event.preventDefault();return;}draggedId=step.id;event.dataTransfer.setData('text/plain',step.id);event.dataTransfer.effectAllowed='move';card.classList.add('dragging');});
+      card.addEventListener('dragend',()=>{draggedId=null;document.querySelectorAll('.clip').forEach(n=>n.classList.remove('dragging','drop-target'));});
+      card.addEventListener('dragover',event=>{if(!locked()&&draggedId&&draggedId!==step.id){event.preventDefault();event.dataTransfer.dropEffect='move';card.classList.add('drop-target');}});
+      card.addEventListener('dragleave',()=>card.classList.remove('drop-target'));
+      card.addEventListener('drop',event=>{event.preventDefault();card.classList.remove('drop-target');if(locked()||!draggedId||draggedId===step.id)return;const from=project.steps.findIndex(s=>s.id===draggedId),to=project.steps.findIndex(s=>s.id===step.id);if(from<0||to<0)return;mutate(()=>{const [moved]=project.steps.splice(from,1);project.steps.splice(to,0,moved);selectedId=moved.id;});draggedId=null;});
+      target.append(card);
+    });
+  }
+  function numericField(parent,step,key,label,min=0,max=null,note=''){
+    const box=el('div',null,'field'),id='field-'+key,lab=el('label',label),input=el('input');lab.htmlFor=id;input.id=id;input.type='number';input.min=String(min);if(max!==null)input.max=String(max);input.step=key==='pulseVolumeUl'?'1':'any';input.value=step[key]===null?'':step[key]===undefined&&key==='pulseVolumeUl'?1:step[key];input.dataset.edit='';input.addEventListener('change',()=>mutate(()=>{step[key]=input.value===''?null:Number(input.value);}));box.append(lab,input);if(note)box.append(el('small',note));parent.append(box);
+  }
+  function portField(parent,step,key,label,roles){
+    const box=el('div',null,'field'),id='field-'+key,lab=el('label',label),select=el('select');lab.htmlFor=id;select.id=id;select.dataset.edit='';
+    for(const port of project.ports){const option=el('option',portName(port.id)+' · '+ROLES[port.role]);option.value=port.id;option.disabled=!roles.includes(port.role)&&step[key]!==port.id;select.append(option);}select.value=step[key];select.addEventListener('change',()=>mutate(()=>{step[key]=Number(select.value);}));box.append(lab,select);parent.append(box);
+  }
+  function renderInspector(){
+    const fields=$('inspector-fields'),readout=$('inspector-readout');clear(fields);clear(readout);const step=project.steps.find(s=>s.id===selectedId);
+    if(!step){$('inspector-title').textContent='選取一個片段';$('step-type-badge').textContent='';fields.append(el('p','可從左側新增或選取片段。','secondary small'));return;}
+    $('inspector-title').textContent=stepTitle(step);$('step-type-badge').textContent=step.type==='infuse'?'注入':step.type==='wash'?'Wash':'等待';
+    if(step.type==='infuse'){
+      portField(fields,step,'sourcePort','來源樣品孔',['reagent']);portField(fields,step,'chipPort','晶片入口孔',['chip']);
+      numericField(fields,step,'volumeUl','正式新試劑量（µL）',0.001,null,'以晶片入口收到的新試劑量計算。');
+      numericField(fields,step,'transitionUl','前段置換量（µL）',0,null,'另計用量；管路與混合過渡量待校正。');
+      const pulsed=isPulsed(step);
+      numericField(fields,step,'flowUlMin','目標平均流率（µL/min）',1,null,'低於 60：脈衝平均；60 以上：連續排液。實機流率需通過設備檢查。');
+      if(pulsed){numericField(fields,step,'pulseVolumeUl','每脈衝排液量（µL）',1,250,'預設 1 µL，可填整數；脈衝期間以 60 µL/min 排液。');fields.append(el('p',LOW_FLOW_WARNING,'pulse-warning'));}
+      const details=el('details');details.append(el('summary','備液與新試劑調理'));const inner=el('div',null,'detail-fields');numericField(inner,step,'aspirateFlowUlMin','備液／調理流率（µL/min）',0.001);numericField(inner,step,'conditioningUl','新試劑調理量／次（µL）',0);numericField(inner,step,'conditioningCycles','調理次數（0 = 略過）',0);portField(inner,step,'wastePort','調理排液孔',['waste']);details.append(inner);fields.append(details);
+      const total=Number(step.volumeUl)+Number(step.transitionUl);addReadout(readout,'本段排液總量',fmt(total)+' µL');addReadout(readout,pulsed?'排液與間歇理論時間':'連續排液理論時間',clock(total/step.flowUlMin*60));addReadout(readout,'含備液理論時間',clock(approximateStepTime(step)));const track=el('div',null,'capacity-track'),fill=el('div');fill.style.width=Math.min(100,Math.max(0,total/project.hardware.usableCapacityUl*100))+'%';fill.classList.toggle('over',total>project.hardware.usableCapacityUl);track.append(fill);readout.append(track,el('p',fmt(total)+'／'+fmt(project.hardware.usableCapacityUl)+' µL 可用容量；本段內不補液，不足時阻擋，無自動拆段。'));
+      renderDeliveryPreview(readout,step);
+    }else if(step.type==='wash'){
+      portField(fields,step,'washPort','洗液來源孔',['wash']);portField(fields,step,'wastePort','廢液孔',['waste']);numericField(fields,step,'volumeUl','每次清洗量（µL）',0.001);numericField(fields,step,'cycles','清洗次數',1);numericField(fields,step,'flowUlMin','排液流率（µL/min）',0.001);numericField(fields,step,'aspirateFlowUlMin','吸液流率（µL/min）',0.001);addReadout(readout,'本段清洗用量',fmt(step.volumeUl*step.cycles)+' µL');addReadout(readout,'理論清洗時間',clock(approximateStepTime(step)));readout.append(el('p','此 Wash 只走洗液 → 幫浦／閥公共通路 → 廢液；不代表晶片入口管已換液。'));
+    }else{
+      const box=el('div',null,'field'),lab=el('label','步驟名稱'),input=el('input');lab.htmlFor='wait-label';input.id='wait-label';input.value=step.label||'';input.maxLength=120;input.dataset.edit='';input.addEventListener('change',()=>mutate(()=>{step.label=input.value.trim();}));box.append(lab,input);fields.append(box);numericField(fields,step,'durationSec','等待時間（秒）',0.001);addReadout(readout,'等待時間',clock(step.durationSec));readout.append(el('p','用於反應或人工觀察；不自動觸發相機或外部設備。'));
+    }
+  }
+  function renderDeliveryPreview(parent,step){
+    const action=deliveryFor(step);if(!action)return;
+    const details=el('details',null,'delivery-preview');details.id='delivery-preview';details.append(el('summary','排液與通訊排程示意'));
+    const list=el('ol');list.append(el('li','步驟開始：選來源孔 → 備液 → 選晶片孔；每項等待設備回覆及到位。'));
+    if(action.deliveryMode==='pulsed'&&action.pulse){const pulse=action.pulse;
+      addReadout(details,'模式','脈衝平均流量');addReadout(details,'排液時流率',fmt(pulse.baseFlowUlMin)+' µL/min');addReadout(details,'每週期理論時間',fmt(pulse.cycleSeconds)+' 秒');addReadout(details,'排液／間歇',fmt(pulse.onSeconds)+'／'+fmt(pulse.offSeconds)+' 秒');
+      list.append(el('li','每週期：定量排液 '+fmt(pulse.pulseVolumeUl)+' µL → 回讀位置確認 → 間歇；共 '+pulse.count+' 個脈衝。'));
+      list.append(el('li','末次排液 '+fmt(pulse.lastVolumeUl)+' µL，理論排液 '+fmt(pulse.lastOnSeconds)+' 秒，末次間歇 '+fmt(pulse.lastOffSeconds)+' 秒。'));
+      details.append(el('p','排液為有限量目標移動，到量後等待；不對每個脈衝反覆發送 STOP。最後保留間歇，完整片段平均量以全段時間計。'));
+      if(!Number.isInteger(pulse.lastVolumeUl))details.append(el('p','末次脈衝含小數 µL：可做離線模擬，實機整數定量檢查會阻擋，不自動四捨五入。','pulse-warning'));
+    }else{addReadout(details,'模式','連續排液');list.append(el('li','以 '+fmt(action.flowUlMin)+' µL/min 排液 '+fmt(action.volumeUl)+' µL；前段置換與正式量共用此行程。'));}
+    list.append(el('li','全段完成後才允許下一步補液、切換試劑或步間暫停。'));details.append(list,el('p','這是邏輯排程示意。通訊、加減速及到位等待會增加時間；實際平均流量需由收集體積與經過時間校正。'));parent.append(details);
+  }
+  function renderOverview(){
+    const segments=$('overview-segments'),ruler=$('timeline-ruler');clear(segments);clear(ruler);const compiled=compiledOrNull();const total=compiled?compiled.totalSeconds:0;
+    for(let i=0;i<=4;i++)ruler.append(el('span',clock(total*i/4)));
+    if(!compiled||total<=0)return;
+    for(const action of compiled.actions){if(!(action.durationSec>0))continue;
+      const pulsed=action.deliveryMode==='pulsed';const parts=pulsed?[{volume:action.volumeUl,kind:'delivery',label:'脈衝排液（含前段置換與間歇）'}]:action.phase==='delivery'&&action.type==='dispense'?[{volume:action.transitionUl||0,kind:'transition',label:'前段置換'},{volume:action.formalVolumeUl||0,kind:'delivery',label:'正式注入'}]:[{volume:action.volumeUl,kind:action.phase==='conditioning'?'wash':action.phase==='delivery'?'delivery':action.phase,label:action.label}];
+      for(const part of parts){let seconds=action.durationSec;if(parts.length===2)seconds=action.volumeUl>0?action.durationSec*part.volume/action.volumeUl:0;if(seconds<=0)continue;const button=el('button',null,part.kind);button.classList.toggle('pulsed',pulsed);button.type='button';button.style.width=(100*seconds/total)+'%';button.title=action.label+' · '+part.label+' · '+clock(seconds);button.setAttribute('aria-label',button.title);button.classList.toggle('selected',action.stepId===selectedId);button.addEventListener('click',()=>selectStep(action.stepId));segments.append(button);}
+    }
+  }
+  function renderSummary(){const target=$('plan-summary');clear(target);const compiled=compiledOrNull();if(!compiled){target.append(el('span','參數有缺漏或衝突，請檢查流程。'));return;}for(const [label,value] of [['正式新試劑',fmt(compiled.totalDoseUl)+' µL'],['前段置換',fmt(compiled.totalTransitionUl)+' µL'],['排往廢液',fmt(compiled.totalWasteUl)+' µL'],['理論總時間',clock(compiled.totalSeconds)]]){const group=el('span',label);group.append(el('strong',value));target.append(group);}}
+  function renderValidation(){const result=readValidation();$('validation-box').hidden=false;$('validation-box').classList.toggle('has-errors',result.errors.length>0);$('validation-title').textContent=result.errors.length?'有 '+result.errors.length+' 項需要修正':'離線流程檢查通過';const list=$('validation-list');clear(list);for(const item of [...result.errors,...result.warnings]){const li=el('li',null,result.errors.includes(item)?'error':'');const button=el('button',item.message);button.type='button';button.addEventListener('click',()=>{if(item.stepId){chooseTab('workflow');selectStep(item.stepId);$('inspector-title').scrollIntoView({block:'nearest',behavior:'auto'});}else if(item.portId){chooseTab('ports');const node=$('port-name-'+item.portId);if(node)node.focus();}});li.append(button);list.append(li);}if(!result.errors.length&&!result.warnings.length)list.append(el('li','可以開始離線模擬。'));return result;}
+
+  function addStep(type){mutate(()=>{const first=role=>{const p=project.ports.find(p=>p.role===role);return p?p.id:1;};let step={id:uid(),type};if(type==='infuse')Object.assign(step,{sourcePort:first('reagent'),chipPort:first('chip'),volumeUl:100,transitionUl:20,flowUlMin:10,pulseVolumeUl:1,aspirateFlowUlMin:120,conditioningUl:0,conditioningCycles:0,wastePort:first('waste')});else if(type==='wash')Object.assign(step,{washPort:first('wash'),wastePort:first('waste'),volumeUl:100,cycles:1,flowUlMin:120,aspirateFlowUlMin:120});else Object.assign(step,{durationSec:60,label:'反應等待'});const index=project.steps.findIndex(s=>s.id===selectedId);project.steps.splice(index<0?project.steps.length:index+1,0,step);selectedId=step.id;});}
+  function moveStep(delta){const index=project.steps.findIndex(s=>s.id===selectedId),other=index+delta;if(index<0||other<0||other>=project.steps.length)return;mutate(()=>{[project.steps[index],project.steps[other]]=[project.steps[other],project.steps[index]];});}
+  function download(name,content){const blob=new Blob([content],{type:'application/json;charset=utf-8'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  function filename(base){return String(base||'microwell-workflow').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').slice(0,80);}
+  function exportProject(){try{download(filename(project.name)+'.json',Core.serialize(project));unsaved=false;showNotice('已匯出流程，包含孔位名稱、用途與步驟參數。');}catch(error){showNotice('流程無法匯出：'+error.message,true);inspected=true;renderValidation();}}
+  async function importProject(file){if(!file||locked()||apiBusy)return;if(file.size>2*1024*1024){showNotice('流程檔超過 2 MB，未匯入。',true);return;}try{const loaded=Core.parse(await file.text());if(locked()||apiBusy){showNotice('讀檔期間已開始執行或診斷，本次匯入未套用；目前流程已保留。');return;}remember();project=loaded;selectedId=project.steps.length?project.steps[0].id:null;inspected=false;run=null;saveDraft();renderAll();renderRunState();showNotice('已匯入流程；目前仍為離線模擬模式。');}catch(error){showNotice('匯入失敗，原流程已保留：'+error.message,true);}finally{$('file-input').value='';}}
+
+  function logEvent(kind,message,extra={}){if(!lastRecord)return;const event=Object.assign({wallTime:new Date().toISOString(),simulationSeconds:run?Number(run.elapsed.toFixed(5)):0,kind,message},extra);lastRecord.events.push(event);const node=el('li'),time=el('time',clock(event.simulationSeconds));node.append(time,document.createTextNode(message));const list=$('log-list');if(lastRecord.events.length===1)clear(list);list.append(node);while(list.children.length>250)list.firstChild.remove();list.scrollTop=list.scrollHeight;}
+  async function startSimulation(){
+    if(locked()||apiBusy)return;
+    if(location.protocol!=='file:'){
+      apiBusy=true;renderLocks();
+      try{acceptHardwareStatus(await readHardwareSnapshot());if(hardwareActive()){chooseTab('devices');showNotice('本機服務已有實機流程；請先完成或中止，再開始離線模擬。',true);queueHardwarePoll();return;}}
+      catch(error){unknownHardwareStatus(error);return;}finally{apiBusy=false;renderLocks();}
+    }
+    beginSimulation();
+  }
+  function beginSimulation(){
+    if(locked()||apiBusy)return;inspected=true;const result=renderValidation();if(result.errors.length){showNotice('請先修正流程錯誤，再開始模擬。',true);return;}
+    let compiled;try{compiled=Core.compile(project);}catch(error){showNotice(error.message,true);return;}
+    if(!compiled.actions.length){showNotice('流程沒有可模擬的步驟。',true);return;}
+    if(animationId)cancelAnimationFrame(animationId);
+    lastRecord={format:'microwell-simulation-log',version:1,softwareVersion:'0.1.1',id:uid(),startedAt:new Date().toISOString(),status:'running',mode:'simulation',projectSnapshot:clone(compiled.projectSnapshot||project),timeBasis:'理論動作時間，包含脈衝間歇；未包含通訊、切閥與到位等待。',warnings:clone(compiled.warnings||[]),deliveryPlans:compiled.actions.filter(action=>action.phase==='delivery'&&action.type==='dispense').map(action=>({stepId:action.stepId,deliveryMode:action.deliveryMode||'continuous',averageFlowUlMin:action.flowUlMin,pulse:action.pulse?clone(action.pulse):null})),events:[]};
+    run={compiled,index:0,elapsedAction:0,elapsed:0,piston:0,valve:null,dose:0,completedSteps:[],running:true,paused:false,pauseRequested:false,lastTimestamp:performance.now(),actionStarted:false};
+    showNotice('模擬已開始；不會向實體設備發送任何控制指令。');logEvent('start','開始離線模擬；泵內初始量與液路皆為虛擬狀態。');if(compiled.actions.some(action=>action.deliveryMode==='pulsed'))logEvent('warning',LOW_FLOW_WARNING,{code:'PULSED_LOW_FLOW'});renderLocks();renderClips();renderRunState();animationId=requestAnimationFrame(tick);
+  }
+  function beginAction(action){run.actionStarted=true;run.actionStartPiston=run.piston;run.actionStartDose=run.dose;if(action.type==='select')run.valve=action.portId;let label=action.label;if(action.deliveryMode==='pulsed')label+=' · 脈衝平均 '+fmt(action.flowUlMin)+' µL/min，排液時 '+fmt(action.pulse.baseFlowUlMin)+' µL/min，'+fmt(action.pulse.onSeconds)+' 秒排液／'+fmt(action.pulse.offSeconds)+' 秒間歇';logEvent('action_start',label,{stepId:action.stepId,actionId:action.id,actionType:action.type,portId:action.portId,portName:portName(action.portId,lastRecord.projectSnapshot),deliveryMode:action.deliveryMode||null,pulse:action.pulse?clone(action.pulse):null});}
+  function advanceAction(action,seconds){
+    const before=run.elapsedAction;run.elapsedAction+=seconds;run.elapsed+=seconds;
+    const progress=Core.deliveryAt(action,run.elapsedAction);
+    if(action.type==='aspirate')run.piston=run.actionStartPiston+progress.deliveredUl;
+    else if(action.type==='dispense'){run.piston=Math.max(0,run.actionStartPiston-progress.deliveredUl);if(action.phase==='delivery')run.dose=run.actionStartDose+progress.formalDeliveredUl;}
+    return before;
+  }
+  function finishAction(action){
+    logEvent('action_complete',action.label+' · 模擬完成',{stepId:action.stepId,actionId:action.id});
+    const next=run.compiled.actions[run.index+1],stepFinished=!next||next.stepId!==action.stepId;
+    if(stepFinished&&!run.completedSteps.includes(action.stepId))run.completedSteps.push(action.stepId);
+    run.index++;run.elapsedAction=0;run.actionStarted=false;
+    if(run.index>=run.compiled.actions.length){run.running=false;lastRecord.status='completed';lastRecord.completedAt=new Date().toISOString();lastRecord.formalVolumeUl=run.dose;logEvent('complete','離線模擬全部完成。');renderClips();renderLocks();return;}
+    if(stepFinished&&run.pauseRequested){run.running=false;run.paused=true;run.pauseRequested=false;lastRecord.status='paused';logEvent('paused','已在步驟邊界暫停；目前步驟已完成。');renderClips();renderLocks();}
+  }
+  function tick(timestamp){
+    animationId=null;if(!run||!run.running)return;
+    let remaining=Math.max(0,(timestamp-run.lastTimestamp)/1000)*Number($('simulation-speed').value);run.lastTimestamp=timestamp;let iterations=0;
+    while(run.running&&run.index<run.compiled.actions.length&&iterations++<10000){const action=run.compiled.actions[run.index];if(!run.actionStarted)beginAction(action);const left=Math.max(0,action.durationSec-run.elapsedAction);if(left===0){advanceAction(action,0);finishAction(action);continue;}if(remaining<=0)break;const portion=Math.min(left,remaining);advanceAction(action,portion);remaining-=portion;if(run.elapsedAction>=action.durationSec-1e-9){finishAction(action);}else break;}
+    renderRunState();if(run.running)animationId=requestAnimationFrame(tick);
+  }
+  function renderRunState(){
+    if(!run){$('run-state').textContent='尚未開始模擬';$('run-current').textContent='先設定孔位與步驟，再檢查流程。';$('run-clock').textContent='00:00';$('run-valve').textContent='未選通';$('run-piston').textContent='0 µL';$('run-dose').textContent='0 µL';$('run-instant-flow').textContent='0 µL/min';$('playhead').style.left='0%';return;}
+    const action=run.compiled.actions[run.index],status=lastRecord.status;
+    $('run-state').textContent=status==='completed'?'模擬完成':status==='interrupted'?'模擬已中斷':run.paused?'步間暫停':run.pauseRequested?'模擬中 · 將於步間暫停':'離線模擬中';
+    let detail=action?action.label:'';
+    const progress=action?Core.deliveryAt(action,run.elapsedAction):null;
+    if(action&&action.phase==='delivery'&&action.type==='dispense'&&run.running){detail+=' · '+(progress.deliveredUl<(action.transitionUl||0)?'前段置換，正式量尚未計入':'正式新試劑注入');if(action.deliveryMode==='pulsed'){detail+=' · '+(progress.on?'脈衝排液':'間歇等待')+'（平均 '+fmt(action.flowUlMin)+' µL/min）';$('run-state').textContent=(progress.on?'脈衝排液':'間歇等待')+' · 離線模擬'+(run.pauseRequested?' · 將於步間暫停':'');}}
+    if(status==='completed')detail='所有步驟完成；結果為理論模擬。';if(status==='interrupted')detail='目前片段未完成；不自動續跑或補送。';if(run.paused)detail='下一步尚未開始；選「繼續模擬」後才補液／切換。';
+    $('run-current').textContent=detail;$('run-clock').textContent=clock(run.elapsed);$('run-valve').textContent=run.valve===null?'未選通':portName(run.valve,lastRecord.projectSnapshot);$('run-piston').textContent=fmt(run.piston)+' µL';$('run-dose').textContent=fmt(run.dose)+' µL';$('run-instant-flow').textContent=fmt(run.running&&progress?progress.instantFlowUlMin:0)+' µL/min';$('playhead').style.left=Math.max(0,Math.min(100,100*run.elapsed/run.compiled.totalSeconds))+'%';
+    document.querySelectorAll('.clip').forEach(node=>{node.classList.toggle('current',Boolean(action&&action.stepId===node.dataset.id&&locked()));node.classList.toggle('completed',run.completedSteps.includes(node.dataset.id));});
+  }
+  function togglePause(){if(!run)return;if(run.paused){run.paused=false;run.running=true;run.lastTimestamp=performance.now();lastRecord.status='running';logEvent('resume','從步驟邊界繼續模擬。');renderLocks();animationId=requestAnimationFrame(tick);}else if(run.running){run.pauseRequested=!run.pauseRequested;logEvent('pause_request',run.pauseRequested?'已排定：目前完整步驟結束後暫停。':'已取消步間暫停。');renderLocks();renderRunState();}}
+  function stopSimulation(reason){if(!run||(!run.running&&!run.paused))return;if(animationId)cancelAnimationFrame(animationId);animationId=null;const current=run.compiled.actions[run.index];run.running=false;run.paused=false;run.pauseRequested=false;lastRecord.status='interrupted';lastRecord.interruptedAt=new Date().toISOString();lastRecord.formalVolumeUl=run.dose;lastRecord.interruptedAction=current?clone(current):null;lastRecord.actionElapsedSeconds=run.elapsedAction;logEvent('interrupted',typeof reason==='string'?reason:'使用者中止模擬；未完成片段不計為完成。',{stepId:current&&current.stepId});showNotice('模擬已中止。再次開始會建立新紀錄，從第一步重新模擬。');renderLocks();renderRunState();renderClips();}
+
+  function renderDevices(){for(const device of ['pump','valve']){const config=project.hardware[device];$(device+'-port').value=config.port||'';$(device+'-address').value=config.address;const select=$(device+'-baud');clear(select);for(const value of Core.BAUDRATES){const option=el('option',String(value));option.value=String(value);select.append(option);}select.value=String(config.baudrate||9600);}}
+  async function readLocalJson(path,options={}){const controller=typeof AbortController==='function'?new AbortController():null;let timer=null,response;try{if(controller){options=Object.assign({},options,{signal:controller.signal});timer=setTimeout(()=>controller.abort(),8000);}response=await fetch(path,options);const data=await response.json();return {response,data};}catch(cause){const error=new Error(controller&&controller.signal.aborted?'本機服務超過 8 秒未回覆；操作結果未確認。':response?'本機服務回覆無法解析。':cause.message||'本機服務無法連線。');if(response)error.status=response.status;error.endpoint=path;throw error;}finally{if(timer)clearTimeout(timer);}}
+  async function getApiInfo(){if(location.protocol==='file:')throw new Error('目前直接開啟離線檔案。請以啟動程式開啟本機服務後使用設備診斷與實機操作。');if(apiInfo)return apiInfo;const {response,data:info}=await readLocalJson('/api/info',{cache:'no-store'});if(!response.ok)throw new Error('本機服務未就緒。');if(!info||!info.token)throw new Error('本機服務未提供驗證資訊。');apiInfo=info;return info;}
+  async function fetchApi(path,body,acceptRunState=false){const info=await getApiInfo();const {response,data}=await readLocalJson(path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-Microwell-Token':info.token}:{},body:body?JSON.stringify(body):undefined,cache:'no-store'});if(!data||typeof data!=='object')throw new Error('本機服務回覆格式無法辨識。');if(!response.ok||(data.error&&!(acceptRunState&&HARDWARE_STATES.includes(data.state)))){const error=new Error(typeof data.error==='string'?data.error:'診斷失敗（'+response.status+'）。');error.responseData=data;error.status=response.status;error.endpoint=path;throw error;}return data;}
+  function connectionGuard(device){const config=project.hardware[device];if(!config.port)throw new Error('請填入 '+(device==='pump'?'幫浦':'閥')+' 的 USB 串口。');const mode=document.querySelector('input[name="bus-mode"]:checked');if(!mode)throw new Error('請先選擇目前 RS485 接線方式。');const a=project.hardware.pump,b=project.hardware.valve;const normalize=p=>String(p||'').trim().toLowerCase();const same=normalize(a.port)&&normalize(a.port)===normalize(b.port);if(mode.value==='shared'&&(!same||a.address===b.address||a.baudrate!==b.baudrate))throw new Error('共用匯流排需同一串口、不同設備地址及相同鮑率。請先單台確認地址；此版不自動改址。');if(mode.value==='isolated'&&same&&a.address===b.address)throw new Error('兩台設定為同一串口與地址，可能發生回覆衝突。單台查詢時請清空未接設備的串口，或分別使用不同轉接器。');if(!Number.isInteger(config.address)||config.address<1||config.address>247||config.address===127)throw new Error('請輸入 1–247 的一般設備地址，排除 127；不可使用廣播位址。');return {device,port:config.port.trim(),address:config.address,baudrate:config.baudrate};}
+  async function diagnostic(task){if(apiBusy)return;apiBusy=true;renderLocks();try{await task();}catch(error){$('diagnostic-output').textContent=error.responseData?JSON.stringify(error.responseData,null,2):error.message;showNotice(error.message,true);}finally{apiBusy=false;renderLocks();}}
+  async function refreshPorts(){await diagnostic(async()=>{const info=await getApiInfo();const data=await fetchApi('/api/ports');clear($('available-ports'));for(const port of data.ports||[]){const option=el('option',port.description||'');option.value=port.device;$('available-ports').append(option);}$('api-status').textContent='本機診斷服務已就緒 · '+(data.ports||[]).length+' 個串口。';$('diagnostic-output').textContent=JSON.stringify(data,null,2);});}
+  async function probe(device){if(locked()){showNotice('先結束目前流程，再進行實機診斷。',true);return;}await diagnostic(async()=>{const body=connectionGuard(device);const data=await fetchApi('/api/probe',body);$('api-status').textContent='本機唯讀查詢完成；未啟動泵送。';$('diagnostic-output').textContent=JSON.stringify(data,null,2);showNotice((device==='pump'?'幫浦':'切換閥')+'唯讀查詢完成。');});}
+  async function stopPump(){if(hardwareActive()){await stopHardware();return;}await diagnostic(async()=>{const body=connectionGuard('pump');await getApiInfo();let data;try{data=await fetchApi('/api/stop',{port:body.port,address:body.address,baudrate:body.baudrate},true);}catch(error){const sent=error.responseData&&error.responseData.command_may_have_executed;if(sent===false){error.message='未送出停止寫入；設備狀態仍待確認。'+error.message;}else if(sent!==true&&error.status>=400&&error.status<500){error.message='停止請求未被服務接受；未送出停止寫入，設備狀態仍待確認。'+error.message;}else{error.message='STOP 回覆未確認；設備可能已收到，狀態未確認，未自動重送。'+error.message;}throw error;}$('diagnostic-output').textContent=JSON.stringify(data,null,2);if(HARDWARE_STATES.includes(data.state)){hardwareStopRequested=true;acceptHardwareStatus(data);chooseTab('devices');queueHardwarePoll();showNotice('已由服務中止目前實機流程；機械停止仍須確認。');}else showNotice(data.physical_stop_confirmed?'已取得停止確認。':'STOP 已處理；機械停止仍未確認，請查看設備狀態。',!data.physical_stop_confirmed);});}
+
+  function renderHardwareState(){
+    const data=hardwareStatus;if(!data)return;
+    const titles={idle:'服務目前沒有執行中的實機流程',preflight:'實機啟動前檢查中',running:'實機流程執行中',stopping:'已要求中止，等待服務回讀',completed:'實機流程已完成；定量仍須水路校正',stopped:'實機流程已中止；不自動續跑',fault:'實機流程故障中止',unknown:'實機狀態未知；未自動重送啟動或停止'};
+    $('hardware-run-state').textContent=titles[data.state]||titles.unknown;
+    const lines=[];if(data.projectSnapshot&&data.projectSnapshot.name)lines.push('執行流程（服務快照）：'+data.projectSnapshot.name);if(Number.isFinite(data.elapsedSeconds))lines.push('實機經過時間：'+clock(data.elapsedSeconds));
+    if(data.action)lines.push('目前動作：'+(typeof data.action==='string'?data.action:JSON.stringify(data.action)));
+    if(data.phase)lines.push('目前階段：'+({preflight:'啟動前檢查',select:'切閥與到位確認',preparation:'備液',conditioning:'新試劑調理',wash:'清洗',delivery:'注入',transition:'前段置換',formal:'正式新試劑注入',wait:'等待',pulse_on:'脈衝排液',pulse_off:'間歇等待',completed:'流程結束'}[data.phase]||data.phase));
+    if(data.valvePort!==undefined&&data.valvePort!==null)lines.push('閥回讀孔位：'+portName(data.valvePort,data.projectSnapshot||project));
+    if(Number.isFinite(data.pumpPositionUl))lines.push('幫浦回讀位置：'+fmt(data.pumpPositionUl)+' µL');
+    if(Number.isFinite(data.formalVolumeUl))lines.push('正式新試劑量（位置推算）：'+fmt(data.formalVolumeUl)+' µL');
+    if(Number.isFinite(data.displacedVolumeUl))lines.push('前段置換量（位置推算）：'+fmt(data.displacedVolumeUl)+' µL');
+    if(data.pulseIndex!==undefined&&data.pulseIndex!==null)lines.push('脈衝序次（服務回讀）：'+data.pulseIndex);
+    if(data.warning)lines.push('警示：'+data.warning);if(data.error)lines.push('錯誤：'+(typeof data.error==='string'?data.error:JSON.stringify(data.error)));
+    if(['stopping','stopped','fault','unknown'].includes(data.state)){lines.push('STOP 指令應答：'+(data.stopAcknowledged?'已取得':'尚未確認'));lines.push(data.physicalStopConfirmed?'服務已回報停止確認。':'機械停止未確認；請查看實體設備狀態。');}
+    if(Array.isArray(data.events)&&data.events.length){lines.push('','最近事件：');for(const event of data.events.slice(-12))lines.push((event.time?String(event.time)+' ':'')+(event.message||event.kind||JSON.stringify(event)));}
+    lines.push('','以上體積由位置推算，並非流量感測值；實際平均流量須量測校正。');$('hardware-run-output').textContent=lines.join('\n');renderLocks();
+  }
+  function acceptHardwareStatus(data){if(!data||!HARDWARE_STATES.includes(data.state))throw new Error('無法辨識實機流程狀態。');if(data.runId&&hardwareStatus&&data.runId!==hardwareStatus.runId)hardwareStopRequested=false;if(hardwareStatus&&hardwareStatus.state==='unknown'&&['preflight','running'].includes(data.state))hardwareStopRequested=false;hardwareStatus=clone(data);if(['preflight','running','stopping'].includes(data.state))hardwareFollow=true;if(hardwareActive()&&run&&(run.running||run.paused))stopSimulation('偵測到實機流程正在執行，已中止離線模擬；兩種執行模式互斥。');if(!hardwareActive()){hardwareFollow=false;if(hardwareTimer)clearTimeout(hardwareTimer);hardwareTimer=null;}renderHardwareState();}
+  function unknownHardwareStatus(error){hardwareStatus=Object.assign({},hardwareStatus||{},{state:'unknown',error:error.message,physicalStopConfirmed:false});hardwareFollow=false;if(hardwareTimer)clearTimeout(hardwareTimer);hardwareTimer=null;renderHardwareState();showNotice('實機狀態未知，未自動重送。請讀取流程狀態，必要時中止並查看實體設備。',true);}
+  function cancelHardwarePoll(){hardwareEpoch++;if(hardwareTimer)clearTimeout(hardwareTimer);hardwareTimer=null;}
+  async function readHardwareSnapshot(){const {response,data}=await readLocalJson('/api/run-status',{cache:'no-store'});if(!response.ok){const error=new Error(data&&data.error||'無法讀取實機流程狀態。');error.status=response.status;error.responseData=data;throw error;}return data;}
+  async function initializeHardwareStatus(){if(location.protocol==='file:')return;hardwareDiscovering=true;$('hardware-run-state').textContent='正在確認本機服務是否已有實機流程…';renderLocks();try{acceptHardwareStatus(await readHardwareSnapshot());if(hardwareActive()){chooseTab('devices');showNotice('已找到服務中正在執行的實機流程；此頁僅接續顯示狀態，未重新送出啟動。');queueHardwarePoll();}}catch(error){unknownHardwareStatus(error);}finally{hardwareDiscovering=false;renderLocks();}}
+  function queueHardwarePoll(){if(!hardwareFollow||!hardwareActive()||hardwareTimer)return;const epoch=hardwareEpoch;hardwareTimer=setTimeout(async()=>{hardwareTimer=null;try{const data=await readHardwareSnapshot();if(epoch!==hardwareEpoch)return;acceptHardwareStatus(data);queueHardwarePoll();}catch(error){if(epoch===hardwareEpoch)unknownHardwareStatus(error);}},500);}
+  async function startHardware(){
+    if(locked()||apiBusy)return;inspected=true;if(renderValidation().errors.length){showNotice('請先修正流程錯誤，再啟動實機。',true);return;}
+    const acknowledgements={routing:$('ack-routing').checked,primed:$('ack-primed').checked,pulsed:$('ack-pulsed').checked};if(!Object.values(acknowledgements).every(Boolean)){showNotice('啟動實機前，請逐項核對三個檢查項目。',true);return;}
+    let dispatched=false;apiBusy=true;renderLocks();
+    try{connectionGuard('pump');connectionGuard('valve');await getApiInfo();cancelHardwarePoll();hardwareStarting=true;hardwareStopRequested=false;for(const id of ['routing','primed','pulsed'])$('ack-'+id).checked=false;renderLocks();dispatched=true;const data=await fetchApi('/api/run',{project:clone(project),acknowledgements},true);hardwareStarting=false;hardwareFollow=true;acceptHardwareStatus(data);showNotice('已提交實機流程；進度採服務回讀，低流率平均量仍需自行校正。');queueHardwarePoll();}
+    catch(error){hardwareStarting=false;if(dispatched&&(error.status===409||!(error.status>=400&&error.status<500))){unknownHardwareStatus(error);}else{$('hardware-run-state').textContent='實機流程未啟動。';$('hardware-run-output').textContent=error.responseData?JSON.stringify(error.responseData,null,2):error.message;showNotice(error.message,true);}}
+    finally{apiBusy=false;renderLocks();}
+  }
+  async function refreshHardware(){if(apiBusy||hardwareDiscovering)return;cancelHardwarePoll();apiBusy=true;renderLocks();try{acceptHardwareStatus(await readHardwareSnapshot());showNotice(hardwareActive()?'已更新實機流程狀態並接續追蹤；未重送啟動。':'已更新實機流程狀態。');queueHardwarePoll();}catch(error){unknownHardwareStatus(error);}finally{apiBusy=false;renderLocks();}}
+  async function stopHardware(){if(apiBusy||!hardwareActive()||hardwareStopRequested)return;cancelHardwarePoll();hardwareStopRequested=true;apiBusy=true;renderLocks();try{hardwareFollow=true;acceptHardwareStatus(await fetchApi('/api/run-stop',{},true));showNotice('已提出中止要求；STOP 應答不等於機械停止確認。');queueHardwarePoll();}catch(error){unknownHardwareStatus(error);}finally{apiBusy=false;renderLocks();}}
+
+  document.querySelectorAll('[data-tab]').forEach(button=>button.addEventListener('click',()=>chooseTab(button.dataset.tab)));
+  $('project-name').addEventListener('change',event=>mutate(()=>{project.name=event.target.value.trim();}));
+  $('usable-capacity').addEventListener('change',event=>mutate(()=>{project.hardware.usableCapacityUl=event.target.value===''?null:Number(event.target.value);}));
+  $('new-project').addEventListener('click',()=>{if(locked())return;const old=clone(project);mutate(()=>{project=Core.defaultProject();project.name='新 Microwell 流程';project.ports=old.ports;project.hardware=old.hardware;project.steps=[];selectedId=null;run=null;});renderRunState();showNotice('已建立空白流程，保留孔位設定；可用「復原」返回。');});
+  $('save-project').addEventListener('click',exportProject);$('open-project').addEventListener('click',()=>$('file-input').click());$('file-input').addEventListener('change',event=>importProject(event.target.files[0]));
+  $('add-infuse').addEventListener('click',()=>addStep('infuse'));$('add-wash').addEventListener('click',()=>addStep('wash'));$('add-wait').addEventListener('click',()=>addStep('wait'));
+  $('move-before').addEventListener('click',()=>moveStep(-1));$('move-after').addEventListener('click',()=>moveStep(1));
+  $('duplicate-step').addEventListener('click',()=>{const index=project.steps.findIndex(s=>s.id===selectedId);if(index<0)return;mutate(()=>{const copy=clone(project.steps[index]);copy.id=uid();project.steps.splice(index+1,0,copy);selectedId=copy.id;});});
+  $('delete-step').addEventListener('click',()=>{const index=project.steps.findIndex(s=>s.id===selectedId);if(index<0)return;mutate(()=>{project.steps.splice(index,1);selectedId=project.steps[Math.min(index,project.steps.length-1)]?.id||null;});});
+  function undo(){if(locked()||apiBusy||!undoStack.length)return;redoStack.push(JSON.stringify(project));project=JSON.parse(undoStack.pop());run=null;if(!project.steps.some(s=>s.id===selectedId))selectedId=project.steps[0]?.id||null;saveDraft();renderAll();renderRunState();}
+  function redo(){if(locked()||apiBusy||!redoStack.length)return;undoStack.push(JSON.stringify(project));project=JSON.parse(redoStack.pop());run=null;if(!project.steps.some(s=>s.id===selectedId))selectedId=project.steps[0]?.id||null;saveDraft();renderAll();renderRunState();}
+  $('undo').addEventListener('click',undo);$('redo').addEventListener('click',redo);
+  $('validate-plan').addEventListener('click',()=>{inspected=true;renderValidation();});$('run-simulation').addEventListener('click',startSimulation);$('pause-simulation').addEventListener('click',togglePause);$('stop-simulation').addEventListener('click',stopSimulation);
+  $('export-log').addEventListener('click',()=>{if(lastRecord)download('microwell-simulation-'+lastRecord.id+'.json',JSON.stringify(lastRecord,null,2));});
+  for(const device of ['pump','valve'])for(const key of ['port','address','baud'])$(device+'-'+key).addEventListener('change',event=>mutate(()=>{project.hardware[device][key==='baud'?'baudrate':key]=key==='port'?event.target.value.trim():Number(event.target.value);}));
+  $('refresh-ports').addEventListener('click',refreshPorts);$('probe-pump').addEventListener('click',()=>probe('pump'));$('probe-valve').addEventListener('click',()=>probe('valve'));$('stop-pump').addEventListener('click',stopPump);
+  $('run-hardware').addEventListener('click',startHardware);$('stop-hardware').addEventListener('click',stopHardware);$('refresh-hardware').addEventListener('click',refreshHardware);$('export-hardware-log').addEventListener('click',()=>{if(hardwareStatus)download('microwell-hardware-'+filename(hardwareStatus.runId||'status')+'.json',JSON.stringify({format:'microwell-hardware-log',softwareVersion:'0.1.1',exportedAt:new Date().toISOString(),status:hardwareStatus},null,2));});
+  document.addEventListener('keydown',event=>{if(event.target.matches('input,textarea,select'))return;if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'){event.preventDefault();if(event.shiftKey)redo();else undo();}else if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();exportProject();}});
+  window.addEventListener('beforeunload',event=>{if(locked()||unsaved){event.preventDefault();event.returnValue='';}});
+  renderAll();renderRunState();
+  const ready=initializeHardwareStatus();
+  // Small read-only test surface: helps verify that names stay tied to IDs.
+  window.MicrowellUI={whenReady:()=>ready,getProject:()=>clone(project),getRunRecord:()=>lastRecord?clone(lastRecord):null,getHardwareStatus:()=>hardwareStatus?clone(hardwareStatus):null,getState:()=>({selectedId,activeTab,locked:locked(),running:Boolean(run&&run.running),paused:Boolean(run&&run.paused),hardwareActive:hardwareActive(),hardwareDiscovering})};
+})();
+
+</script>
+</body>
+</html>
