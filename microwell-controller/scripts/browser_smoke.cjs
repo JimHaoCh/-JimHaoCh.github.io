@@ -212,6 +212,50 @@ async function configureAndReview(page) {
       } finally { await context.close(); }
     });
 
+    for (const method of ['pointer', 'keyboard']) await check('Dirty volume commits once before ' + method + ' step selection', async () => {
+      const { page, context } = await openPage();
+      const errorsBefore = report.page_errors.length;
+      try {
+        const original = await page.evaluate(() => MicrowellUI.getProject());
+        const selectedStep = original.steps[2];
+        assert.equal(original.steps[0].volumeUl, 100);
+        assert(await page.locator('#undo').isDisabled());
+        // Do not dispatch change or blur: the user's next navigation action
+        // must commit the still-focused edit without losing the selection.
+        await page.locator('#field-volumeUl').fill('125');
+        assert.equal(await page.evaluate(() => document.activeElement?.id), 'field-volumeUl');
+        assert.equal(await page.evaluate(() => MicrowellUI.getProject().steps[0].volumeUl), 100);
+        if (method === 'pointer') {
+          await page.locator('.clip-select').nth(2).click();
+        } else {
+          // Use real Tab key navigation, not focus() or a synthetic click.
+          let reached = false;
+          for (let i = 0; i < 64; i++) {
+            await page.keyboard.press('Tab');
+            reached = await page.evaluate(id => document.activeElement?.matches('.clip-select') &&
+              document.activeElement.closest('.clip')?.dataset.id === id, selectedStep.id);
+            if (reached) break;
+          }
+          assert(reached, 'The third step must be reachable using keyboard navigation');
+          await page.keyboard.press('Enter');
+        }
+        const edited = await page.evaluate(() => MicrowellUI.getProject());
+        const expected = JSON.parse(JSON.stringify(original)); expected.steps[0].volumeUl = 125;
+        assert.deepEqual(edited, expected, 'Only the original step must receive the pending edit');
+        assert.equal(await page.locator('.clip-select[aria-pressed="true"]').count(), 1);
+        assert.equal(await page.locator('.clip.selected').getAttribute('data-id'), selectedStep.id,
+          'The requested step selection must survive the native change render');
+        assert.equal(await page.locator('#field-sourcePort').inputValue(), String(selectedStep.sourcePort));
+        assert.equal(await page.locator('#field-volumeUl').inputValue(), String(selectedStep.volumeUl));
+        assert(!(await page.locator('#undo').isDisabled()));
+        await page.locator('#undo').click();
+        assert.deepEqual(await page.evaluate(() => MicrowellUI.getProject()), original);
+        assert(await page.locator('#undo').isDisabled(), 'One edit must create exactly one Undo entry');
+        assert(!(await page.locator('#redo').isDisabled()));
+        assert.deepEqual(report.page_errors.slice(errorsBefore), [], 'Native edit/navigation must emit no page errors');
+      } finally { await context.close(); }
+    });
+
     await check('Capacity rejection and simulation mode separation', async () => {
       const { page, context, fixture } = await openPage();
       try {

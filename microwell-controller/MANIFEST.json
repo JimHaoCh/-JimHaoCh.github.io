@@ -23,7 +23,7 @@
     "packaging/Start_Microwell.cmd": "259a3ca06b3f2e68ea6e2e5c00b340b7f7d042ea8f1ef0cc95c80fd66dbd9a65",
     "packaging/windows-runtime-lock.json": "0373ea512f6089e47dec88a40b4e89ed4491242ee49d2f54fcbe64eb8993df82",
     "requirements-hardware.txt": "0b81718d1cbe8a7696e45a9388c9205272b5e345cd79d0cf1ccfb7a9fd1925e9",
-    "scripts/browser_smoke.cjs": "378fa3d83320830b70475cd62c6bf5d7e11b99781dac1ff5b85c976982876751",
+    "scripts/browser_smoke.cjs": "a165bb0850d12a0af04c3586d41373fdb1614f7b4eb6f7ba4bcc7caa7a4dde49",
     "scripts/build_windows.py": "ad0585f37ae4a7840d6d202692abe4652dc9fd9ec694539f319edd3cd844ae53",
     "scripts/smoke_windows.py": "2506720a1b6df9dc46cdf7e919043db6354f090b8b838fb1bcf584c823e460f9",
     "start_windows.bat": "ff106a8b7c5867a15b1af29dac1b07d54e9178b2227adda108add3d09c74819d",
