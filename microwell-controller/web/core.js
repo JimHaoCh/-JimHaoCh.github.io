@@ -204,6 +204,16 @@
     if (typeof project.name !== 'string' || !project.name.trim() || project.name.length > LIMITS.title) {
       problem('PROJECT_NAME', 'The protocol name must contain 1–120 characters.');
     }
+    // Calibration is read-only evidence. The dose changes only when the operator
+    // accepts an explicit preview in the editor. Inventory checks gate hardware only.
+    if (own(project, 'calibration')) {
+      const cal = typeof module === 'object' && module.exports ? require('./calibration.js') : window.MicrowellCalibration;
+      if (!cal.valid(project.calibration)) problem('CALIBRATION', 'Invalid calibration records.');
+    }
+    if (own(project, 'inventory')) {
+      const inv = typeof module === 'object' && module.exports ? require('./inventory.js') : window.MicrowellInventory;
+      if (!inv.valid(project.inventory)) problem('INVENTORY', 'Invalid inventory settings.');
+    }
     if (own(project, 'experiment')) {
       const info = project.experiment;
       const limits = { id: 64, chipId: 64, operator: 64, notes: 500 };
@@ -512,6 +522,7 @@
     const job = { format: project?.format, version: project?.version, name: project?.name,
       hardware: project?.hardware, ports: project?.ports, steps: [step] };
     if (project && own(project, 'experiment')) job.experiment = project.experiment;
+    if (project && own(project, 'inventory')) job.inventory = project.inventory;
     return buildPlan(job, assertValid(job, true));
   }
 

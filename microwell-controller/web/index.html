@@ -12,15 +12,19 @@
   <script src="flowmap.js" defer></script>
   <script src="templates.js" defer></script>
   <script src="prime.js" defer></script>
+  <script src="calibration.js" defer></script>
+  <script src="inventory.js" defer></script>
+  <script src="liquids.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
   <div class="app-shell">
     <header class="app-header">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">μ</span><h1>Microwell Flow</h1><span class="version">v0.1.7</span></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">μ</span><h1>Microwell Flow</h1><span class="version">v0.1.8</span></div>
       <nav class="app-tabs" aria-label="Workspaces">
         <button class="tab active" type="button" data-tab="protocol" aria-current="page">Protocol</button>
         <button class="tab" type="button" data-tab="tubing">Tubing</button>
+        <button class="tab" type="button" data-tab="tools">Flow tools</button>
         <button class="tab" type="button" data-tab="run">Run</button>
         <button class="tab" type="button" data-tab="history">History</button>
         <button class="tab" type="button" data-tab="setup">Setup</button>
@@ -59,7 +63,7 @@
           </div>
           <div class="experiment-actions">
             <div><p>Priming and protocol runs share this ID. Each run has its own record.</p>
-            <p class="small secondary">New experiment keeps the protocol, tubing and operator. It clears the chip ID and notes.</p></div>
+            <p class="small secondary">New experiment keeps the protocol, tubing, calibration and operator. It clears chip details, notes and supply entries.</p></div>
             <button id="new-experiment" type="button" data-edit>New experiment</button>
           </div>
         </details>
@@ -117,6 +121,7 @@
           <table class="supply-table"><thead><tr><th scope="col">Port</th><th scope="col">Fluid / destination</th><th scope="col">Planned draw</th><th scope="col">Direct waste</th></tr></thead><tbody id="supply-rows"></tbody></table>
           <p class="secondary small">Calculated from this protocol. Allow separately for manual priming and reservoir residual volume.</p>
         </section>
+        <div id="stock-review"></div>
         <p id="review-hardware-limits" class="pulse-warning" role="status" hidden></p>
         <p id="review-warning" class="pulse-warning" hidden>Below 60 µL/min, delivery is pulsed and may be unstable. The set rate is a time average.</p>
         <p id="review-connection" class="secondary"></p>
@@ -167,6 +172,7 @@
             <span id="flow-pump-label"></span>
           </div>
         </section>
+        <div id="liquid-monitor" hidden></div>
         <section id="simulation-monitor" aria-label="Simulation monitor">
           <div class="run-controls"><label class="speed-label">Playback speed <select id="simulation-speed"><option value="1">1×</option><option value="10">10×</option><option value="60" selected>60×</option><option value="600">600×</option></select></label><button type="button" id="pause-simulation" disabled>Pause after step</button><button type="button" id="return-prime" hidden>Return to priming settings</button></div>
           <section id="sim-checkpoint" class="checkpoint-card" hidden>
@@ -258,6 +264,7 @@
           <div class="history-actions">
             <button type="button" id="tube-undo" data-edit>Undo</button>
             <button type="button" id="tube-redo" data-edit>Redo</button>
+            <button type="button" id="tube-tools" title="Choose a route used by an infusion step to measure its displacement.">Measure displacement</button>
             <button type="button" id="tube-back">Back to protocol</button>
             <button type="button" class="primary" id="tube-prime-open">Segmented priming</button>
           </div>
@@ -416,6 +423,7 @@
                 <p class="small secondary" id="prime-once">Each segment draws the indicated volume and returns the piston to zero at P8.</p>
                 <p id="prime-advice" class="small" hidden></p>
               </div>
+              <div id="stock-prime"></div>
               <p class="prime-caution">Piston travel cannot confirm air removal. Flow reverses in the common line. Check the source, common line and pump for bubbles, then prime P1 separately by hand.</p>
               <div class="prime-actions">
                 <button type="button" class="primary" id="prime-simulate">Simulate priming</button>
@@ -433,6 +441,168 @@
             </fieldset>
             <div class="prime-actions"><button type="button" id="prime-start" disabled>Start hardware priming</button><button type="button" id="prime-setup">Open Setup</button><span class="small secondary" id="prime-status"></span></div>
           </section>
+        </section>
+      </section>
+
+      <section id="tools-panel" class="panel" aria-labelledby="tools-title" hidden>
+        <div class="section-heading tools-header">
+          <div><h2 id="tools-title">Flow tools</h2><p id="tools-experiment"></p></div>
+          <div class="tools-actions">
+            <button type="button" id="tools-undo" data-edit>Undo</button>
+            <button type="button" id="tools-redo" data-edit>Redo</button>
+            <button type="button" id="tools-back">Back to protocol</button>
+          </div>
+        </div>
+        <div class="tool-choices" role="group" aria-label="Flow tools">
+          <button type="button" id="tool-dead" aria-pressed="true" aria-controls="tool-dead-body">Displacement check</button>
+          <button type="button" id="tool-rate" aria-pressed="false" aria-controls="tool-rate-body">Flow calibration</button>
+          <button type="button" id="tool-stock" aria-pressed="false" aria-controls="tool-stock-body">Supply &amp; waste</button>
+          <button type="button" id="tool-liquid" aria-pressed="false" aria-controls="tool-liquid-body">Line contents</button>
+        </div>
+        <p id="tools-unsaved" class="pulse-warning" role="status" hidden>Draft not saved. Check the protocol or export JSON.</p>
+        <section id="tool-dead-body" aria-labelledby="tool-dead">
+          <!-- cal18 -->
+          <div class="cal-grid">
+            <section class="cal-card">
+              <h3><span class="cal-number">01</span> Measure displacement</h3>
+              <label>Infusion step<select id="cal-step" data-edit></select></label>
+              <p id="cal-context" class="cal-context"></p>
+              <div class="cal-values">
+                <div><span>Draw path · A + B</span><strong id="cal-draw"></strong></div>
+                <div><span>Delivery path · B + C</span><strong id="cal-delivery"></strong></div>
+                <div><span>Current displacement</span><strong id="cal-current"></strong></div>
+              </div>
+              <p class="small secondary">The two paths share B. Tube volumes are geometric estimates only.</p>
+              <p>Record cumulative volume from the start of dispensing until the new liquid first appears and then stabilizes at the chip inlet.</p>
+              <div class="cal-pair">
+                <label>First arrival (µL)<input id="cal-first" type="number" min="0" step="any" inputmode="decimal" data-edit></label>
+                <label>Stable reading (µL)<input id="cal-stable" type="number" min="0" step="any" inputmode="decimal" data-edit></label>
+              </div>
+              <label>Measurement notes<input id="cal-notes" type="text" maxlength="240" data-edit placeholder="Optional · method, initial liquid or run ID"></label>
+              <div class="cal-actions"><button type="button" id="cal-save" class="primary" data-edit>Save measurement</button><p id="cal-status" class="small" role="status"></p></div>
+            </section>
+            <section class="cal-card">
+              <h3><span class="cal-number">02</span> Review before applying</h3>
+              <label>Saved measurements<select id="cal-record" data-edit></select></label>
+              <p id="cal-state" class="cal-context" role="status"></p>
+              <div id="cal-preview" hidden>
+                <div class="cal-values">
+                  <div><span>First arrival</span><strong id="cal-observed"></strong></div>
+                  <div><span>Stable reading</span><strong id="cal-measured"></strong></div>
+                  <div><span>Transition width</span><strong id="cal-width"></strong></div>
+                </div>
+                <p id="cal-comment" class="small secondary"></p>
+                <div id="cal-proposal">
+                  <h3 id="cal-change"></h3>
+                  <div class="cal-stroke" aria-hidden="true"><i id="cal-bar-dose"></i><i id="cal-bar-offset"></i></div>
+                  <div class="cal-key"><span id="cal-dose"></span><span id="cal-offset"></span></div>
+                  <p id="cal-capacity"></p>
+                  <p class="small secondary">The stable volume rounds up to a whole µL. Only this step’s displacement changes. Check the physical setup before applying.</p>
+                  <div class="cal-actions"><button type="button" id="cal-apply" class="primary" data-edit>Apply to this step</button><button type="button" id="cal-open" data-edit>View step</button></div>
+                </div>
+              </div>
+              <p id="cal-result" role="status" class="small"></p>
+              <div class="cal-footer"><button type="button" id="cal-export">Export all measurements (CSV)</button><button type="button" id="cal-delete" data-edit>Remove record</button></div>
+            </section>
+          </div>
+          <!-- end cal18 -->
+        </section>
+        <section id="tool-rate-body" aria-labelledby="tool-rate" hidden>
+          <!-- rate18 -->
+          <div class="cal-grid">
+            <section class="cal-card">
+              <h3><span class="cal-number">01</span> Record a collection</h3>
+              <label>Infusion step<select id="rate-step" data-edit></select></label>
+              <p id="rate-context" class="cal-context"></p>
+              <p>Use the total collection time, including pauses between pulses. Exclude aspiration and valve switching.</p>
+              <div class="cal-pair">
+                <label>Measurement method<select id="rate-source" data-edit><option value="volume">Collected volume</option><option value="mass">Net mass and density</option></select></label>
+                <label>Elapsed time (s)<input id="rate-seconds" type="number" min="0" step="any" inputmode="decimal" data-edit></label>
+              </div>
+              <label id="rate-volume-group">Collected volume (µL)<input id="rate-volume" type="number" min="0" step="any" inputmode="decimal" data-edit></label>
+              <div class="cal-pair" id="rate-mass-group" hidden>
+                <label>Net mass (mg)<input id="rate-mass" type="number" min="0" step="any" inputmode="decimal" data-edit></label>
+                <label>Density (g/mL)<input id="rate-density" type="number" min="0" step="any" inputmode="decimal" data-edit></label>
+              </div>
+              <label>Measurement notes<input id="rate-notes" type="text" maxlength="240" data-edit placeholder="Optional · method, initial liquid or run ID"></label>
+              <p id="rate-preview" class="cal-context" aria-live="polite"></p>
+              <div class="cal-actions"><button type="button" id="rate-save" class="primary" data-edit>Save measurement</button><p id="rate-status" class="small" role="status"></p></div>
+            </section>
+            <section class="cal-card">
+              <h3><span class="cal-number">02</span> Compare repeat measurements</h3>
+              <p id="rate-count"></p>
+              <div class="cal-values">
+                <div><span>Mean (µL/min)</span><strong id="rate-mean"></strong></div>
+                <div><span>Mean error</span><strong id="rate-error"></strong></div>
+                <div><span>Sample CV</span><strong id="rate-cv"></strong></div>
+              </div>
+              <p class="small secondary">Only matching readings for this step are included. CV needs two or more readings. The controller never adjusts the setpoint.</p>
+              <label>Saved measurements<select id="rate-record" data-edit></select></label>
+              <p id="rate-state" class="cal-context" role="status"></p>
+              <p id="rate-reading"></p>
+              <p id="rate-comment" class="small secondary"></p>
+              <p id="rate-result" class="small" role="status"></p>
+              <div class="cal-footer"><button type="button" id="rate-export">Export all measurements (CSV)</button><button type="button" id="rate-delete" data-edit>Remove record</button></div>
+            </section>
+          </div>
+          <!-- end rate18 -->
+        </section>
+        <section id="tool-stock-body" aria-labelledby="tool-stock" hidden>
+          <!-- stock18 -->
+          <div class="stock-head">
+            <div>
+              <h3>Supply for one protocol</h3>
+              <p class="small secondary">All volumes in µL. Includes displacement, conditioning and wash. Separate priming is shown on the priming page.</p>
+            </div>
+            <strong id="stock-summary" role="status"></strong>
+          </div>
+          <div class="stock-grid stock-columns" aria-hidden="true">
+            <span>Port / fluid</span><span>Current</span><span>Keep in bottle</span><span>Planned draw</span><span>After run</span><span>Usable balance</span>
+          </div>
+          <div id="stock-lines"></div>
+          <p id="stock-error" role="alert" hidden></p>
+          <p class="small stock-hint">Leave unknown volumes blank. A blank reserve counts as zero. A shortfall blocks hardware start for the current job only.</p>
+          <p class="small secondary stock-hint">Enter free space for each waste container. Only direct waste is counted. Allow separately for chip effluent and shared containers.</p>
+          <p class="small secondary stock-hint">These are estimates. Update volumes manually after each run, priming or refill. Nothing is deducted automatically.</p>
+          <!-- end stock18 -->
+        </section>
+        <section id="tool-liquid-body" aria-labelledby="tool-liquid" hidden>
+          <!-- liquid18 -->
+          <div class="liquid-head">
+            <div><h3>Last source by line</h3><p class="secondary small">Step through the planned routes. Each preview starts with unknown contents.</p></div>
+            <div class="liquid-nav">
+              <button id="liquid-prev" type="button">Previous step</button>
+              <select id="liquid-step" aria-label="Line history through step"></select>
+              <button id="liquid-next" type="button">Next step</button>
+            </div>
+          </div>
+          <p id="liquid-error" class="pulse-warning" hidden>Finish a valid protocol to preview the line history.</p>
+          <div id="liquid-map" hidden>
+            <p id="liquid-route" aria-live="polite"></p>
+            <div class="liquid-grid">
+              <section>
+                <h3><svg class="tube-icon" viewBox="0 0 84 64" aria-hidden="true"><use href="#tube-bottle-icon"/></svg>Source lines</h3>
+                <div id="liquid-source-lines"></div>
+              </section>
+              <section>
+                <h3><svg class="tube-icon" viewBox="0 0 84 64" aria-hidden="true"><use href="#tube-pump-icon"/></svg>Common line and pump</h3>
+                <div id="liquid-path" aria-hidden="true">
+                  <svg class="tube-icon" viewBox="0 0 84 64"><use href="#tube-valve-icon"/></svg>
+                  <i></i>
+                  <svg class="tube-icon" viewBox="0 0 84 64"><use href="#tube-pump-icon"/></svg>
+                </div>
+                <div id="liquid-common"></div>
+              </section>
+              <section>
+                <h3><svg class="tube-icon" viewBox="0 0 84 64" aria-hidden="true"><use href="#tube-chip-icon"/></svg>Outlet lines</h3>
+                <div id="liquid-output-lines"></div>
+              </section>
+            </div>
+            <p id="liquid-unused" class="small secondary" hidden></p>
+            <div id="liquid-notice"></div>
+            <p class="small secondary">Color identifies the last source selected for a line. Actual contents, residual liquid and complete displacement require separate checks.</p>
+          </div>
+          <!-- end liquid18 -->
         </section>
       </section>
 

@@ -111,6 +111,34 @@ def _fits_text(text, limit):
     return isinstance(text, str) and len(text.encode("utf-16-le")) <= 2 * limit
 
 
+def _validate_inventory(inventory, ports, required):
+    """Check only known balances for this job. Never mutate the saved estimates."""
+    fields = {"name", "role", "availableUl", "reserveUl"}
+    invalid = "Invalid inventory settings."
+    if not isinstance(inventory, dict) or not inventory.keys() <= {str(pid) for pid in ports}:
+        raise ValueError(invalid)
+    for key, row in inventory.items():
+        if (not isinstance(row, dict) or row.keys() != fields
+                or not _fits_text(row["name"], 64) or not row["name"].strip()
+                or row["role"] not in ("reagent", "wash", "waste")
+                or (row["role"] == "waste" and row["reserveUl"] is not None)):
+            raise ValueError(invalid)
+        available, reserve = row["availableUl"], row["reserveUl"]
+        for value in (available, reserve):
+            if value is not None and (type(value) not in (int, float) or not 0 <= value <= 2**53 - 1):
+                raise ValueError(invalid)
+        pid = int(key)
+        port = ports[pid]
+        if row["name"] != port["name"] or row["role"] != port["role"]:
+            continue  # A different fluid or container may now be connected.
+        if available is None or not required[pid]:
+            continue
+        if available - (reserve or 0) < required[pid]:
+            if port["role"] == "waste":
+                raise ValueError(f"Insufficient waste capacity at P{pid}.")
+            raise ValueError(f"Insufficient usable volume at P{pid}.")
+
+
 def validate_project(project, acknowledgements):
     """Server-side validation; never accepts client-supplied hardware commands."""
     if not isinstance(project, dict) or project.get("format") != "microwell-workflow" or type(project.get("version")) is not int or project["version"] != 1:
@@ -160,6 +188,9 @@ def validate_project(project, acknowledgements):
             names.add(key)
         ports[pid] = entry
     ids, expanded = set(), 0
+    # Each port has a single validated role. Sources consume liquid, while
+    # waste ports consume headroom only on direct discharges, never via chip.
+    required = {pid: 0 for pid in ports}
 
     def ref(step, key, role):
         pid = number(step.get(key), key, 1, 8, whole=True)
@@ -175,6 +206,8 @@ def validate_project(project, acknowledgements):
         ids.add(step["id"])
         if step.get("type") == "prime":
             _validate_prime(step, ports, capacity)
+            required[step["sourcePort"]] += int(step["volumeUl"])
+            required[8] += int(step["volumeUl"])
             expanded += 4 * len(_prime_strokes(step))
         elif step.get("type") == "infuse":
             ref(step, "sourcePort", "reagent"); ref(step, "chipPort", "chip")
@@ -193,13 +226,17 @@ def validate_project(project, acknowledgements):
                 raise ValueError("Reagent conditioning volume and cycles must both be zero, or both be greater than zero.")
             if cycles:
                 ref(step, "wastePort", "waste")
+                required[step["wastePort"]] += conditioning * cycles
+            required[step["sourcePort"]] += dose + transition + conditioning * cycles
             expanded += 4 + cycles * 4
         elif step.get("type") == "wash":
             ref(step, "washPort", "wash"); ref(step, "wastePort", "waste")
-            volume(step.get("volumeUl"), "Wash volume")
+            wash = volume(step.get("volumeUl"), "Wash volume")
             cycles = number(step.get("cycles"), "Wash cycles", 1, 100, whole=True)
             register_rate(step.get("flowUlMin"), "Wash discharge rate")
             register_rate(step.get("aspirateFlowUlMin"), "Wash aspiration rate")
+            required[step["washPort"]] += wash * cycles
+            required[step["wastePort"]] += wash * cycles
             expanded += cycles * 4
         elif step.get("type") == "checkpoint":
             if (set(step) != {"id", "type", "label"} or not step["id"].strip() or not _fits_text(step["id"], 128)
@@ -213,6 +250,8 @@ def validate_project(project, acknowledgements):
             raise ValueError("Unknown step type.")
     if expanded > 10000:
         raise ValueError("The expanded protocol contains too many actions.")
+    if "inventory" in project:
+        _validate_inventory(project["inventory"], ports, required)
     # Reject non-UTF8 or non-finite data before it reaches the control worker.
     encoded([project, acknowledgements])
     return deepcopy(project)
@@ -304,7 +343,7 @@ class Runner:
     def idle_status():
         return {"state": "idle", "events": [], "physicalStopConfirmed": False,
                 "checkpoint": None, "archiveState": "unavailable",
-                "motion": None, "motionPort": None,
+                "motion": None, "motionPort": None, "lastDispense": None,
                 "recoveryRequired": False, "sleepProtected": False}
 
     def snapshot(self):
@@ -415,7 +454,7 @@ class Runner:
                            "archiveState": "pending" if self.record else "unavailable",
                            "action": "Checking devices and initial positions", "phase": "preflight", "elapsedSeconds": 0,
                            "valvePort": None, "pumpPositionUl": None, "formalVolumeUl": 0,
-                           "motion": None, "motionPort": None,
+                           "motion": None, "motionPort": None, "lastDispense": None,
                            "displacedVolumeUl": 0, "pulseIndex": 0, "warning": PRIME_WARNING if strokes else WARNING,
                            "error": None, "stopAcknowledged": None, "physicalStopConfirmed": False,
                            "recoveryRequired": False, "sleepProtected": False,
@@ -619,6 +658,9 @@ class Runner:
             select(waste)
             self.update(action="Dispense to " + label(waste), phase=phase)
             move(0, output)
+            # This records a verified stroke destination, never a liquid sensor value.
+            self.update(lastDispense={"stepId": self.status["stepId"], "phase": phase,
+                                      "sourcePort": source, "portId": waste})
 
         def rinse(source, waste, volume, intake, output, cycles, phase):
             for cycle in range(cycles):
@@ -733,6 +775,9 @@ class Runner:
                 if read_state("pump") != (position, position):
                     raise ExecutionError("The pump position changed while waiting. Further actions were cancelled.")
                 check_valve()
+                if step["type"] == "infuse":
+                    self.update(lastDispense={"stepId": step["id"], "phase": "delivery",
+                                              "sourcePort": step["sourcePort"], "portId": step["chipPort"]})
                 self.event("Step completed (position readback)", stepId=step["id"])
             with self.lock:
                 self.check_cancel()

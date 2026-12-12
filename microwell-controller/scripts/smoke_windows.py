@@ -124,7 +124,7 @@ def smoke(package_zip, arch, report):
                     http_checks = {}
                     # /api/ports is deliberately not requested: only static
                     # files and info are necessary to prove the packaged UI.
-                    scripts = ("i18n.js", "core.js", "archive.js", "flowmap.js", "templates.js", "prime.js", "app.js")
+                    scripts = ("i18n.js", "core.js", "archive.js", "flowmap.js", "templates.js", "prime.js", "calibration.js", "inventory.js", "liquids.js", "app.js")
                     for path in ("/", "/style.css", *("/" + name for name in scripts), "/api/info", "/api/run-status"):
                         with urllib.request.urlopen(origin + path, timeout=10) as response:
                             body = response.read()
@@ -139,12 +139,12 @@ def smoke(package_zip, arch, report):
                             if path == "/":
                                 markup = body.decode("utf-8")
                                 if any(f'id="lang-{language}"' not in markup for language in ("en", "zh")) or any(
-                                    f'id="{panel}-panel"' not in markup for panel in ("protocol", "tubing", "run", "setup", "history")
+                                    f'id="{panel}-panel"' not in markup for panel in ("protocol", "tubing", "tools", "run", "setup", "history")
                                 ):
                                     raise ValueError("Packaged UI is missing the language selector or a workspace")
                                 if tuple(re.findall(r'<script\s+src="([^"]+)"', markup)) != scripts:
                                     raise ValueError("Packaged UI has missing or misordered scripts")
-                                controls = ("experiment-id", "add-checkpoint", "hw-confirm-checkpoint", "history-export-json")
+                                controls = ("tool-dead", "tool-liquid", "tool-rate", "tool-stock", "experiment-id", "add-checkpoint", "hw-confirm-checkpoint", "history-export-json")
                                 if any(f'id="{control}"' not in markup for control in controls):
                                     raise ValueError("Missing experiment, checkpoint or history controls")
                                 http_checks[path]["bilingual_workspaces"] = True
@@ -152,7 +152,7 @@ def smoke(package_zip, arch, report):
                                 api_info = json.loads(body)
                                 if api_info["version"] != info["version"] or api_info["hardware_execution_ready"] is not True or api_info["hardware_validated"] is not False:
                                     raise ValueError("Packaged server reports an unexpected version or execution mode")
-                                required = {"segmented_priming", "manual_checkpoint", "run_archive"}
+                                required = {"segmented_priming", "manual_checkpoint", "run_archive", "inventory_guard"}
                                 if not required.issubset(api_info["capabilities"]):
                                     raise ValueError("Packaged server is missing required flow controls")
                                 http_checks[path]["verified_capabilities"] = sorted(required)

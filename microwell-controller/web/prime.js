@@ -5,6 +5,7 @@
   const $=key=>document.getElementById('prime-'+key);
   const checks=['route','zero','waste'];
   const offline=location.protocol==='file:';
+  let supplyReady=true;
   let app, current=null, busy=false, recovery=false, basis=null;
   const openNow=()=>!$('panel').hidden;
   const input=key=>$(key).value===''?null:Number($(key).value);
@@ -17,9 +18,9 @@
     $('copy').disabled=busy||!basis||basis<0;
     $('simulate').disabled=busy||!current;
     for(const key of checks)$('ack-'+key).disabled=busy||offline||recovery||!current;
-    $('start').disabled=busy||offline||recovery||!current||checks.some(key=>!$('ack-'+key).checked);
+    $('start').disabled=busy||!supplyReady||offline||recovery||!current||checks.some(key=>!$('ack-'+key).checked);
     UI.put($('status'),recovery?'Recovery is required before starting another run.':
-      !current?'Review the volumes above.':checks.every(key=>$('ack-'+key).checked)?'Ready for operator start.':'Confirm all three items to enable hardware priming.');
+      !current?'Review the volumes above.':!supplyReady?'Check the available supply and waste space.':checks.every(key=>$('ack-'+key).checked)?'Ready for operator start.':'Confirm all three items to enable hardware priming.');
   }
   function makeStep(){
     return {id:'prime-1',type:'prime',sourcePort:input('source'),wastePort:8,
@@ -73,6 +74,7 @@
       $('advice').hidden=!advice;
       UI.put($('advice'),advice);
     }
+    supplyReady=window.MicrowellInventory.prime(current);
     locks();
   }
   function open(previous=null){

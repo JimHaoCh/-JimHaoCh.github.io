@@ -7,10 +7,77 @@
   const msg = UI.message;
   const Prime = window.MicrowellPrime, Templates = window.MicrowellTemplates;
   const Archive = window.MicrowellArchive;
+  const Cal=window.MicrowellCalibration, Stock=window.MicrowellInventory, Liquids=window.MicrowellLiquids;
+  let toolsPage='dead',reviewSupplyReady=true;
+  // Measurement identity is independent of display language and target dose.
+  // Both the common line and the chosen outlet can retain a previous liquid.
+  function routeKey(p,step){
+    const h=p.hardware,t=h.tubing||Core.defaultTubing();
+    const tube=id=>{const port=p.ports.find(item=>item.id===id);
+      return port?[id,port.role,port.name,t.portsCm?.[id]??null]:null;};
+    const device=key=>{
+      const port=h[key], paired=h.usbPairing?.[key];
+      return [h[key+'Model'],port?.port,port?.address,port?.baudrate,
+        paired?.serial_number,paired?.serial,paired?.vid,paired?.pid,paired?.location];
+    };
+    let previousOutlet=null,previousCommon=null;
+    for(const prior of p.steps){
+      if(prior.id===step.id)break;
+      if(prior.type==='infuse'){
+        previousCommon=prior.sourcePort;
+        if(prior.chipPort===step.chipPort)previousOutlet=prior.sourcePort;
+      }else if(prior.type==='wash')previousCommon=prior.washPort;
+    }
+    return JSON.stringify(['route-v1',tube(step.sourcePort),tube(step.chipPort),
+      t.innerDiameterMm,t.commonCm??null,tube(previousOutlet),tube(previousCommon),
+      h.usableCapacityUl,device('pump'),device('valve'),step.flowUlMin,step.aspirateFlowUlMin,
+      step.flowUlMin<60?(step.pulseVolumeUl??1):null,step.conditioningCycles||0,
+      step.conditioningUl||0,step.conditioningCycles?tube(step.wastePort):null]);
+  }
+  function renderTools(){
+    UI.put($('tools-experiment'),experimentText(currentExperiment()));
+    $('tools-unsaved').hidden=!unsaved;
+    for(const id of ['dead','rate','stock','liquid']){
+      $('tool-'+id).setAttribute('aria-pressed',String(id===toolsPage));
+      $('tool-'+id+'-body').hidden=id!==toolsPage;
+    }
+    if(toolsPage==='stock')Stock.render();
+    else if(toolsPage==='liquid')Liquids.render();
+    else Cal.render();
+    lockTools(locked()||apiBusy);
+  }
+  function openTool(id){
+    toolsPage=id;
+    chooseTab('tools');
+    window.scrollTo?.(0,0);
+  }
+  function lockTools(busy){
+    $('tube-tools').disabled=busy||!matchingTubeSteps().length;
+    $('tools-undo').disabled=busy||!undoStack.length;
+    $('tools-redo').disabled=busy||!redoStack.length;
+    Cal.locks(busy);Stock.locks(busy);Liquids.locks(busy);
+  }
+  function checkMeasurements(notes){
+    if(!project.calibration)return;
+    const {dead,flow}=project.calibration;
+    project.steps.forEach((step,index)=>{
+      if(step.type!=='infuse')return;
+      const key=routeKey(project,step);
+      const same=r=>r.stepId===step.id;
+      const fits=r=>same(r)&&r.key===key&&r.flowUlMin===step.flowUlMin&&
+        r.sourcePort===step.sourcePort&&r.chipPort===step.chipPort;
+      if([dead,flow].some(rows=>rows.some(same)&&!rows.some(fits))){
+        notes.append(el('li',msg('Step {0} · Calibration settings have changed. Recheck the entered displacement and flow.',index+1)));
+      }
+    });
+  }
+
   function renderFlow(){
     const status=hardwareStopRequested&&hardwareStatus?.state==='running'
       ? {...hardwareStatus,state:'stopping'} : hardwareStatus;
-    window.MicrowellFlowMap.render({mode:monitorMode,run,lastRecord,hardwareStatus:status});
+    const view={mode:monitorMode,run,lastRecord,hardwareStatus:status};
+    window.MicrowellFlowMap.render(view);
+    Liquids.monitor(view);
   }
   function recordTerminal(record){
     // A storage problem must never enter the controller's error path.
@@ -91,6 +158,7 @@
       if(!step.transitionUl)row.append(UI.text(' Zero displacement. Check for residual liquid before starting.'));
       notes.append(row);
     });
+    checkMeasurements(notes);
     $('route-review').hidden=!notes.children.length;
   }
   function showArchiveState(data){
@@ -158,7 +226,7 @@
   function selectStep(id){selectedId=id;renderClips();renderInspector();renderOverview();renderLocks();}
   function chooseTab(name){
     name=({workflow:'protocol',ports:'setup',devices:'run'})[name]||name;
-    const tabs=['protocol','tubing','run','history','setup','review'];
+    const tabs=['protocol','tubing','tools','run','history','setup','review'];
     if(!tabs.includes(name))return;
     if(name!=='tubing')Prime.close();
     if(name!=='protocol')Templates.close();
@@ -166,6 +234,7 @@
     for(const button of document.querySelectorAll('[data-tab]')){const active=button.dataset.tab===(name==='review'?'protocol':name);button.classList.toggle('active',active);if(active)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');}
     for(const tab of tabs)$(tab+'-panel').hidden=tab!==name;
     if(name==='tubing'&&!Prime.openNow())renderTubing(true);
+    if(name==='tools')renderTools();
     if(name==='run'){renderMonitorMode();window.scrollTo?.(0,0);}
   }
   // Route selection is a view. Only measured dimensions belong in the protocol.
@@ -187,6 +256,7 @@
     const sources = project.ports.filter(p => project.ports.some(q => q.role === outletRole[p.role]));
     $('tube-no-route').hidden = Boolean(sources.length);
     $('tube-layout').hidden = !sources.length;
+    $('tube-tools').disabled=true;
     if (!sources.length) return;
     function options(node, ports, preferred) {
       const port = ports.find(p => p.id === Number(preferred)) || ports[0];
@@ -202,6 +272,7 @@
     const outlets = project.ports.filter(p => p.role === outletRole[source.role]);
     const outlet = options(destination, outlets, step ? step.chipPort ?? step.wastePort : destination.value);
     const wash = source.role === 'wash';
+    $('tube-tools').disabled=!matchingTubeSteps().length;
     drawValve('in', source.id);
     drawValve('out', outlet.id);
     $('tube-chip').hidden = wash;
@@ -367,6 +438,9 @@
   function renderReview(){
     const box=$('review-summary');clear(box);const compiled=compiledOrNull();
     renderSupply(compiled);
+    reviewSupplyReady=Stock.review(compiled);
+    $('run-hardware').disabled=location.protocol==='file:'||locked()||apiBusy||recoveryRequired()||
+      hardwareLimits().length>0||!reviewSupplyReady;
     renderRouteNotes();
     const limits=hardwareLimits(),limitNote=$('review-hardware-limits');
     limitNote.hidden=!limits.length;
@@ -420,6 +494,7 @@
       Prime.close();
       renderTubing();
     }
+    if(activeTab==='tools')renderTools();
     Templates.preview();
     if(inspected)renderValidation();else $('validation-box').hidden=true;
   }
@@ -427,6 +502,7 @@
     const busy=locked(),editingLocked=busy||apiBusy,offline=location.protocol==='file:';document.querySelectorAll('[data-edit]').forEach(node=>{node.disabled=editingLocked;});
     Prime.locks(editingLocked,recoveryRequired());
     Templates.setLocked(editingLocked);
+    lockTools(editingLocked);
     $('undo').disabled=editingLocked||!undoStack.length;$('redo').disabled=editingLocked||!redoStack.length;
     $('tube-undo').disabled=$('undo').disabled;$('tube-redo').disabled=$('redo').disabled;
     const index=project.steps.findIndex(s=>s.id===selectedId);
@@ -443,7 +519,7 @@
     $('probe-valve').disabled=offline||editingLocked;
     $('refresh-ports').disabled=offline||editingLocked;
     $('stop-pump').disabled=offline||apiBusy||hardwareActive();
-    $('run-hardware').disabled=offline||editingLocked||recoveryRequired()||hardwareLimits().length>0;
+    $('run-hardware').disabled=offline||editingLocked||recoveryRequired()||hardwareLimits().length>0||(activeTab==='review'&&!reviewSupplyReady);
     $('pair-usb').disabled=offline||editingLocked||wiring()==='shared';
     $('recovery-panel').hidden=!recoveryRequired()||hardwareActive();
     $('ack-recovery').disabled=offline||editingLocked;
@@ -768,7 +844,7 @@
     if(!compiled.actions.length){showNotice('The protocol has no steps to simulate.',true);return;}
     if(animationId)cancelAnimationFrame(animationId);
     saveDraft();
-    lastRecord={format:'microwell-simulation-log',version:1,softwareVersion:'0.1.7',id:uid(),startedAt:new Date().toISOString(),status:'running',mode:'simulation',projectSnapshot:clone(compiled.projectSnapshot||project),timeBasis:'Modeled action time includes pulse intervals and excludes communication, valve switching, and position confirmation.',warnings:clone(compiled.warnings||[]),deliveryPlans:compiled.actions.filter(action=>action.phase==='delivery'&&action.type==='dispense').map(action=>({stepId:action.stepId,deliveryMode:action.deliveryMode||'continuous',averageFlowUlMin:action.flowUlMin,pulse:action.pulse?clone(action.pulse):null})),events:[]};
+    lastRecord={format:'microwell-simulation-log',version:1,softwareVersion:'0.1.8',id:uid(),startedAt:new Date().toISOString(),status:'running',mode:'simulation',projectSnapshot:clone(compiled.projectSnapshot||project),timeBasis:'Modeled action time includes pulse intervals and excludes communication, valve switching, and position confirmation.',warnings:clone(compiled.warnings||[]),deliveryPlans:compiled.actions.filter(action=>action.phase==='delivery'&&action.type==='dispense').map(action=>({stepId:action.stepId,deliveryMode:action.deliveryMode||'continuous',averageFlowUlMin:action.flowUlMin,pulse:action.pulse?clone(action.pulse):null})),events:[]};
     if(!lastRecord.projectSnapshot.experiment)lastRecord.projectSnapshot.experiment=clone(currentExperiment());
     if(compiled.strokes)lastRecord.primeDischargedUl=0;
     if(compiled.actions.some(a=>a.type==='checkpoint'))lastRecord.timeBasis+=' Manual confirmation time is excluded.';
@@ -1191,10 +1267,17 @@
     if(locked()||apiBusy||location.protocol==='file:')return;
     if(recoveryRequired()){openRecovery();return;}
     const priming=job.steps[0]?.type==='prime';
+    if(job.inventory){
+      const compiled=priming?Core.compilePrime(job,job.steps[0]):Core.compile(job);
+      if(!Stock.check(compiled)){showNotice('Check the available supply and waste space.',true);return;}
+    }
     let dispatched=false;apiBusy=true;renderLocks();
     try{
       const mode=verifyConnections();
       const service=await getApiInfo();
+      if(job.inventory&&!service.capabilities?.includes('inventory_guard')){
+        throw new Error('This service cannot check the available supply. Start the matching launcher.');
+      }
       if(job.steps.some(s=>s.type==='checkpoint')&&!service.capabilities?.includes('manual_checkpoint')){
         throw new Error('This service does not support manual checkpoints. Start the matching launcher.');
       }
@@ -1318,7 +1401,7 @@
     });
   }
   $('new-experiment').addEventListener('click',()=>{
-    mutate(()=>{project.experiment=freshExperiment(currentExperiment().operator);});
+    mutate(()=>{project.experiment=freshExperiment(currentExperiment().operator);delete project.inventory;});
     showNotice('New experiment created. Check the chip ID before starting. Undo restores the previous details.');
   });
   $('export-archive').addEventListener('click',()=>exportHardwareArchive(hardwareStatus?.runId));
@@ -1357,7 +1440,7 @@
   $('hw-confirm-checkpoint').addEventListener('pointerdown',rememberCheckpointPress);
   $('hw-confirm-checkpoint').addEventListener('keydown',rememberCheckpointPress);
   $('hw-confirm-checkpoint').addEventListener('click',confirmHardwareCheckpoint);
-  $('run-hardware').addEventListener('click',startHardware);$('stop-hardware').addEventListener('click',stopHardware);$('refresh-hardware').addEventListener('click',refreshHardware);$('export-hardware-log').addEventListener('click',()=>{if(hardwareStatus)download('microwell-hardware-'+filename(hardwareStatus.runId||'status')+'.json',JSON.stringify({format:'microwell-hardware-log',softwareVersion:'0.1.7',exportedAt:new Date().toISOString(),status:hardwareStatus},null,2));});
+  $('run-hardware').addEventListener('click',startHardware);$('stop-hardware').addEventListener('click',stopHardware);$('refresh-hardware').addEventListener('click',refreshHardware);$('export-hardware-log').addEventListener('click',()=>{if(hardwareStatus)download('microwell-hardware-'+filename(hardwareStatus.runId||'status')+'.json',JSON.stringify({format:'microwell-hardware-log',softwareVersion:'0.1.8',exportedAt:new Date().toISOString(),status:hardwareStatus},null,2));});
   document.addEventListener('keydown',event=>{if(event.target.matches('input,textarea,select'))return;if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'){event.preventDefault();if(event.shiftKey)redo();else undo();}else if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();exportProject();}});
   window.addEventListener('beforeunload',event=>{if(locked()||unsaved){event.preventDefault();event.returnValue='';}});
   function switchLanguage(language){
@@ -1376,6 +1459,23 @@
     Prime.open(run.compiled.projectSnapshot.steps[0]);
   });
   const editor={getProject:()=>project,isBusy:()=>locked()||apiBusy,portName,drawValve};
+  const toolsEditor={...editor,currentExperiment,fmt,mutate,download,showNotice,routeKey,selectedId:()=>selectedId,
+    goStock:()=>openTool('stock'),
+    goStep:id=>{chooseTab('protocol');selectStep(id);window.scrollTo?.(0,0);}};
+  Cal.init(toolsEditor);Stock.init(toolsEditor);Liquids.init(toolsEditor);
+  for(const id of ['dead','rate','stock','liquid'])$('tool-'+id).addEventListener('click',()=>openTool(id));
+  $('tools-undo').addEventListener('click',undo);
+  $('tools-redo').addEventListener('click',redo);
+  $('tools-back').addEventListener('click',()=>chooseTab('protocol'));
+  function matchingTubeSteps(){
+    return project.steps.filter(s=>s.type==='infuse'&&s.sourcePort===Number($('tube-route').value)
+      &&s.chipPort===Number($('tube-destination').value));
+  }
+  $('tube-tools').addEventListener('click',()=>{
+    const choices=matchingTubeSteps();
+    const step=choices.find(s=>s.id===selectedId)||choices[0];
+    if(step&&Cal.selectStep(step.id))openTool('dead');
+  });
   Prime.init({...editor,clock,simulate:startSimulation,start:dispatchHardware,setup:()=>chooseTab('setup')});
   Templates.init({...editor,apply:steps=>{
     mutate(()=>{project.steps=steps;selectedId=steps[0].id;});

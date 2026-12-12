@@ -230,7 +230,7 @@ function createApp(options = {}) {
   context.window = context;
   context.globalThis = context;
   vm.createContext(context);
-  for (const filename of ['i18n.js', 'core.js', 'archive.js', 'flowmap.js', 'templates.js', 'prime.js', 'app.js']) {
+  for (const filename of ['i18n.js', 'core.js', 'archive.js', 'flowmap.js', 'templates.js', 'prime.js', 'calibration.js', 'inventory.js', 'liquids.js', 'app.js']) {
     vm.runInContext(fs.readFileSync(path.join(web, filename), 'utf8'), context, { filename, timeout: 5000 });
   }
   const $ = id => { const node = document.getElementById(id); if (!node) throw new Error('DOM node missing: ' + id); return node; };

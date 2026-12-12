@@ -10,7 +10,8 @@ const { chromium } = require('playwright');
 const root = path.resolve(process.env.MICROWELL_PROJECT_ROOT || path.join(__dirname, '..'));
 const output = path.resolve(process.env.MICROWELL_BROWSER_OUTPUT || path.join(root, 'dist', 'browser-review'));
 const Core = require(path.join(root, 'web', 'core.js'));
-const workspaces = ['protocol', 'setup', 'tubing', 'run', 'history'];
+const workspaces = ['protocol', 'setup', 'tubing', 'tools', 'run', 'history'];
+const flowTools = ['dead', 'rate', 'stock', 'liquid'];
 fs.mkdirSync(output, { recursive: true });
 const report = {
   status: 'running', source_commit: process.env.GITHUB_SHA || null,
@@ -24,6 +25,8 @@ const server = http.createServer((req, res) => {
     '/i18n.js': ['i18n.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/core.js': ['core.js', 'text/javascript'],
     '/archive.js': ['archive.js', 'text/javascript'], '/flowmap.js': ['flowmap.js', 'text/javascript'],
     '/templates.js': ['templates.js', 'text/javascript'], '/prime.js': ['prime.js', 'text/javascript'],
+    '/calibration.js': ['calibration.js', 'text/javascript'], '/inventory.js': ['inventory.js', 'text/javascript'],
+    '/liquids.js': ['liquids.js', 'text/javascript'],
     '/app.js': ['app.js', 'text/javascript'] };
   if (pathname === '/favicon.ico') { res.writeHead(204); res.end(); return; }
   if (!files[pathname]) { res.writeHead(404); res.end('Static fixture server: no backend available'); return; }
@@ -71,7 +74,7 @@ async function openPage(width = 1366, theme = 'light', options = {}) {
     }
     if (url.pathname === '/api/info') {
       await json({ token: 'browser-fixture-token', hardware_execution_ready: true, hardware_validated: false,
-        capabilities: options.oldService ? [] : ['segmented_priming'] }); return;
+        capabilities: options.oldService ? [] : ['segmented_priming', 'manual_checkpoint', 'run_archive', 'inventory_guard'] }); return;
     }
     if (url.pathname === '/api/ports') { await json({ ports: options.ports || [] }); return; }
     if (url.pathname === '/api/pair' && options.pairing) {
@@ -122,6 +125,17 @@ async function openPage(width = 1366, theme = 'light', options = {}) {
   return { page, context, fixture };
 }
 async function tab(page, name) { await page.locator('[data-tab="' + name + '"]').click(); }
+async function openTool(page, name) {
+  if (!await page.locator('#tools-panel').isVisible()) await tab(page, 'tools');
+  await page.locator('#tool-' + name).click();
+}
+async function captureTool(page, name, width) {
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await assertFit(page);
+  await screenshot(page, 'tools-' + name + '-' + width + '-zh');
+  await page.locator('#lang-en').click(); await assertFit(page);
+  await page.locator('#lang-zh').click();
+}
 async function change(page, selector, value) {
   await page.locator(selector).fill(String(value));
   await page.locator(selector).dispatchEvent('change');
@@ -240,6 +254,124 @@ function pairedAdapters() {
       ...(process.env.MICROWELL_CHROMIUM ? { executablePath: process.env.MICROWELL_CHROMIUM } : {}) });
     report.chromium = browser.version();
 
+    for (const width of [1366, 320]) await check('Route-specific displacement and timed collection at ' + width, async () => {
+      const { page, context, fixture } = await openPage(width, 'light', { language: 'default' });
+      const project = () => page.evaluate(() => MicrowellUI.getProject());
+      try {
+        await tab(page, 'tubing');
+        for (const [segment, cm] of [['source', 10], ['common', 5], ['outlet', 15]]) {
+          await change(page, '#tube-' + segment, cm);
+        }
+        const before = await project();
+        await openTool(page, 'dead');
+        const reading = async id => Number.parseFloat(await page.locator('#' + id).innerText());
+        assert(Math.abs(await reading('cal-draw') - 75.4) < 0.01);
+        assert(Math.abs(await reading('cal-delivery') - 100.53) < 0.01);
+        await page.locator('#cal-first').fill('91');
+        await page.locator('#cal-stable').fill('106.3');
+        await page.locator('#cal-notes').fill('模擬資料 · PTFE 0.8 mm');
+        await page.locator('#cal-save').click();
+        const measured = await project();
+        assert.deepEqual(measured.steps, before.steps, 'Saving an observation must not change dosing');
+        assert.equal(measured.calibration.dead[0].stableUl, 106.3);
+        assert(await page.locator('#cal-preview').isVisible());
+        await captureTool(page, 'dead', width);
+        const calibration = await csvDownload(page, '#cal-export', /^microwell-displacement\.csv$/);
+        assert(calibration.includes('106.3') && calibration.includes('模擬資料'));
+        await page.locator('#cal-apply').click();
+        const expected = structuredClone(before.steps);
+        expected[0].transitionUl = 107;
+        assert.deepEqual((await project()).steps, expected, 'Only the selected displacement should change');
+        await page.locator('#tools-undo').click();
+        assert.deepEqual(await project(), measured);
+        await tab(page, 'tubing');
+        await change(page, '#tube-outlet', 16);
+        await openTool(page, 'dead');
+        assert(await page.locator('#cal-state.cal-caution').isVisible());
+        assert(await page.locator('#cal-apply').isDisabled(), 'Changed geometry must block stale application');
+        assert(await page.locator('#cal-proposal').isHidden());
+        await assertFit(page);
+        await page.locator('#tools-undo').click();
+        assert(await page.locator('#cal-apply').isEnabled());
+
+        await openTool(page, 'rate');
+        await page.locator('#rate-source').selectOption('volume');
+        await page.locator('#rate-seconds').fill('60');
+        await page.locator('#rate-volume').fill('9.8');
+        await page.locator('#rate-save').click();
+        await page.locator('#rate-source').selectOption('mass');
+        await page.locator('#rate-seconds').fill('60');
+        await page.locator('#rate-mass').fill('8.16');
+        await page.locator('#rate-density').fill('0.8');
+        await page.locator('#rate-notes').fill('模擬資料');
+        await page.locator('#rate-save').click();
+        const repeated = await project();
+        assert.equal(repeated.calibration.flow.length, 2);
+        const converted = repeated.calibration.flow.find(row => row.massMg === 8.16);
+        assert(Math.abs(converted.volumeUl - 10.2) < 1e-8);
+        assert.deepEqual(repeated.steps, before.steps, 'Flow measurement must leave pump settings unchanged');
+        assert.equal(await reading('rate-mean'), 10);
+        assert(Math.abs(await reading('rate-cv') - 2.828) < 0.01);
+        await captureTool(page, 'rate', width);
+        const csv = await csvDownload(page, '#rate-export', /^microwell-flow\.csv$/);
+        assert(csv.includes('8.16') && csv.includes('9.8'));
+        await page.reload(); await page.evaluate(() => MicrowellUI.whenReady());
+        assert.deepEqual((await project()).calibration, repeated.calibration);
+        assert.deepEqual(fixture.requests.filter(r => r.method === 'POST'), []);
+      } finally { await context.close(); }
+    });
+
+    for (const width of [1366, 320]) await check('Source balances, priming and chip-line history at ' + width, async () => {
+      const { page, context, fixture } = await openPage(width, 'light', { language: 'default' });
+      try {
+        await configureAdapters(page);
+        await openTool(page, 'stock');
+        for (const [id, value] of [['available-2', 130], ['reserve-2', 20], ['available-3', 450],
+          ['available-7', 500], ['available-8', 900]]) await change(page, '#stock-' + id, value);
+        assert.equal(await page.locator('#stock-row-2').getAttribute('data-state'), 'short');
+        await captureTool(page, 'stock', width);
+        await reviewAndConfirm(page);
+        assert.equal(await page.locator('#stock-review').getAttribute('data-state'), 'short');
+        assert(await page.locator('#run-hardware').isDisabled(), 'Known shortage must block starting the device');
+        await assertFit(page);
+        await openPrime(page);
+        await page.locator('#prime-source').selectOption('2');
+        await change(page, '#prime-total', 111);
+        await confirmPrime(page);
+        assert.equal(await page.locator('#stock-prime').getAttribute('data-state'), 'short');
+        assert(await page.locator('#prime-start').isDisabled());
+        await change(page, '#prime-total', 110);
+        await confirmPrime(page);
+        assert(await page.locator('#prime-start').isEnabled(), 'A separate protocol must not inflate the current prime requirement');
+        await assertFit(page);
+        await openTool(page, 'stock');
+        await change(page, '#stock-available-2', 140);
+        await reviewAndConfirm(page);
+        assert(await page.locator('#run-hardware').isEnabled(), 'The exact required draw plus reserve is sufficient');
+        const plan = await page.evaluate(() => MicrowellUI.getProject());
+        await openTool(page, 'liquid');
+        const step = page.locator('#liquid-step');
+        const inlet = page.locator('#liquid-output-lines [data-port="1"]');
+        await step.selectOption('0');
+        assert.equal(await inlet.getAttribute('data-source'), '2');
+        await page.locator('#liquid-next').click();
+        assert.equal(await step.inputValue(), '1');
+        assert.equal(await inlet.getAttribute('data-source'), '2', 'Waste flushing cannot clear P1');
+        assert.equal(await page.locator('#liquid-output-lines [data-port="8"]').getAttribute('data-source'), '7');
+        assert.equal(await page.locator('#liquid-common .liquid-entry').getAttribute('data-source'), '7');
+        assert.equal(await page.locator('#liquid-path').getAttribute('data-source'), '7');
+        await captureTool(page, 'liquid', width);
+        await page.locator('#liquid-next').click();
+        assert.equal(await inlet.getAttribute('data-source'), '3');
+        const notice = await page.locator('#liquid-notice').innerText();
+        assert(notice.includes('P2') && notice.includes('P3'));
+        await page.locator('#liquid-prev').click();
+        assert.equal(await inlet.getAttribute('data-source'), '2');
+        assert.deepEqual(await page.evaluate(() => MicrowellUI.getProject()), plan);
+        assert.deepEqual(fixture.requests.filter(r => r.method === 'POST'), []);
+      } finally { await context.close(); }
+    });
+
     for (const width of [1366, 320]) await check('Linked experiment, manual gate and history at ' + width, async () => {
       const { page, context, fixture } = await openPage(width, 'light', { language: 'default' });
       const exp = 'EXP-FLOW-017', chip = 'MW-001', label = '核對 P1 管路與晶片填充狀態';
@@ -281,6 +413,7 @@ function pairedAdapters() {
         await page.locator('#sim-confirm-checkpoint').waitFor();
         assert.equal(await page.locator('#sim-checkpoint-label').innerText(), label);
         assert.equal(await page.locator('#flow-map').getAttribute('data-motion'), 'checkpoint');
+        assert.equal(await page.locator('#liquid-monitor strong').innerText(), 'P2 → P1');
         assert(await page.locator('#stop-simulation').isEnabled());
         assert(await page.locator('#experiment-id').isDisabled());
         assert(await page.locator('#new-experiment').isDisabled());
@@ -353,13 +486,19 @@ function pairedAdapters() {
           const tubing = await assertFit(page);
           assert(await page.locator('#tubing-panel').isVisible());
           assert.doesNotMatch(await page.locator('#tubing-panel').innerText(), /[\u3400-\u9fff]/u, 'Unexpected Chinese tubing text');
+          const tools = {};
+          for (const tool of flowTools) {
+            await openTool(page, tool);
+            tools[tool] = await assertFit(page);
+            assert.doesNotMatch(await page.locator('#tools-panel').innerText(), /[\u3400-\u9fff]/u, 'Unexpected Chinese tools text in ' + tool);
+          }
           await tab(page, 'run'); await screenshot(page, 'run-idle-' + width + '-' + theme);
           const run = await assertFit(page);
           await tab(page, 'history'); await screenshot(page, 'history-empty-' + width + '-' + theme);
           const history = await assertFit(page);
           assert(await page.locator('#history-panel').isVisible());
           assert.doesNotMatch(await page.locator('#history-panel').innerText(), /[\u3400-\u9fff]/u, 'Unexpected Chinese history text');
-          return { protocol, setup, tubing, run, history };
+          return { protocol, setup, tubing, tools, run, history };
         } finally { await context.close(); }
       });
     }
@@ -573,6 +712,7 @@ function pairedAdapters() {
         const log = await page.evaluate(() => MicrowellUI.getRunRecord());
         assert.equal(log.formalVolumeUl, 0);
         assert.equal(log.primeDischargedUl, 503);
+        assert.equal(await page.locator('#liquid-monitor strong').innerText(), 'P5 → P8');
         assert.deepEqual(log.events.filter(e => e.kind === 'action_complete' && e.actionType === 'dispense')
           .map(e => [e.primeIndex, e.volumeUl]), [[1,230],[2,230],[3,43]]);
         assert.deepEqual(log.projectSnapshot.steps.map(s => s.type), ['prime']);
@@ -675,6 +815,21 @@ function pairedAdapters() {
           assert.match(await page.locator('#notice').innerText(), /priming|service|version/i);
         }
         assert(fixture.requests.some(r => r.path === '/api/info'), 'The service capability must be checked');
+        assert.deepEqual(fixture.requests.filter(r => r.method === 'POST'), []);
+      } finally { await context.close(); }
+    });
+
+    await check('Supply checks cannot be bypassed by a legacy service', async () => {
+      const { page, context, fixture } = await openPage(1366, 'light', { oldService:true });
+      try {
+        await configureAdapters(page);
+        await openTool(page, 'stock');
+        await change(page, '#stock-available-2', 500);
+        await reviewAndConfirm(page);
+        await page.locator('#run-hardware').click();
+        await page.locator('#notice.error').waitFor();
+        assert.match(await page.locator('#notice').innerText(), /available supply/i);
+        assert(fixture.requests.some(r => r.path === '/api/info'));
         assert.deepEqual(fixture.requests.filter(r => r.method === 'POST'), []);
       } finally { await context.close(); }
     });
@@ -870,6 +1025,7 @@ function pairedAdapters() {
         assert.match(await page.locator('#global-run-state').innerText(), /hardware run|pulse/i);
         assert.match(await page.locator('#hardware-current-phase').innerText(), /between pulses/i);
         assert.equal(await page.locator('#flow-map').getAttribute('data-motion'), 'pulse_off');
+        assert.match(await page.locator('#liquid-monitor').innerText(), /P2 → P1/);
         assert(await page.locator('#hardware-monitor').getByText('From pump position', { exact: true }).isVisible());
         const positionDetails = page.locator('#hardware-monitor details.monitor-details');
         await positionDetails.locator('summary').click();
@@ -884,6 +1040,8 @@ function pairedAdapters() {
         await page.locator('#stop-hardware').click();
         await page.waitForFunction(() => MicrowellUI.getHardwareStatus()?.state === 'stopped');
         assert.equal(await page.locator('#flow-map').getAttribute('data-motion'), 'stopped');
+        assert.match(await page.locator('#liquid-monitor.warning').innerText(), /unknown/i);
+        assert.equal(await page.locator('#liquid-monitor strong').count(), 0);
         for (const name of workspaces) {
           await tab(page, name); assert(await page.locator('#global-run-alert').isVisible());
           assert.match(await page.locator('#global-run-alert').innerText(), /stop.*unconfirmed|unconfirmed.*stop/i);
