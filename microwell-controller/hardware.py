@@ -7,12 +7,16 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from modbus import ModbusError, RTUClient
+from modbus import ModbusError, NoResponse, RTUClient
 
 HardwareError = ModbusError
 
 PUMP_MODEL = "HC-ZS-2-250-A-P2-1-4-R"
 VALVE_MODEL = "HC-JYF-X1-1.6-8-4-R"
+
+_USB_FIELDS = ("serial_number", "vid", "pid", "location")
+_PAIRING_FAILED = "USB pairing failed. Check the two adapters, device addresses and baud rates."
+_PAIRING_CHANGED = "USB pairing changed. Pair the adapters again before starting."
 
 
 def enumerate_ports() -> list[dict]:
@@ -22,9 +26,92 @@ def enumerate_ports() -> list[dict]:
         raise HardwareError("Serial communication requires pyserial. Install requirements-hardware.txt first.") from exc
     try:
         return [{"port": item.device, "description": item.description,
-                 "hardware_id": item.hwid} for item in list_ports.comports()]
+                 "hardware_id": item.hwid,
+                 **{key: getattr(item, key, None) for key in _USB_FIELDS}}
+                for item in list_ports.comports()]
     except Exception as exc:
         raise HardwareError(f"Could not enumerate serial ports: {exc}") from exc
+
+
+def _selected_adapters(ports: list[str]) -> list[dict]:
+    """Resolve user-selected ports only, never a free-form serial path."""
+    if (not isinstance(ports, list) or len(ports) != 2
+            or not all(isinstance(p, str) and p.strip() for p in ports)
+            or ports[0].strip().casefold() == ports[1].strip().casefold()):
+        raise ValueError("Select two different serial ports for the USB adapters.")
+    available = enumerate_ports()
+    selected = []
+    for port in ports:
+        matches = [p for p in available if p["port"].casefold() == port.strip().casefold()]
+        if len(matches) != 1:
+            raise HardwareError("A selected serial port is missing or duplicated. Refresh the port list.")
+        selected.append(matches[0])
+    return selected
+
+
+def _binding(adapter: dict, device: dict) -> dict:
+    return {"port": adapter["port"], "address": device["address"],
+            "baudrate": device.get("baudrate", 9600),
+            **{key: adapter.get(key) for key in (*_USB_FIELDS, "hardware_id")}}
+
+
+def verify_pairing(config: dict) -> None:
+    """Check the USB side of a saved pairing. Preflight also verifies RTU identity."""
+    if "usbPairing" not in config:
+        return  # Older projects and manual connections have no pairing record.
+    pairing = config["usbPairing"]
+    if not isinstance(pairing, dict) or not all(isinstance(config.get(k), dict) for k in ("pump", "valve")):
+        raise HardwareError(_PAIRING_CHANGED)
+    roles = ("pump", "valve")
+    adapters = _selected_adapters([config[role].get("port") for role in roles])
+    for role, adapter in zip(roles, adapters):
+        if "address" not in config[role] or pairing.get(role) != _binding(adapter, config[role]):
+            raise HardwareError(_PAIRING_CHANGED)
+
+
+def pair_adapters(pump: dict, valve: dict, ports: list[str]) -> dict:
+    """Match exactly one pump and one valve by read-only RTU identity on two ports.
+
+    Both adapters can have the same VID/PID or lack a serial number. Never
+    infer the device role from USB descriptors, port order or old COM names.
+    """
+    adapters = _selected_adapters(ports)
+    devices = {"pump": pump, "valve": valve}
+    endpoints = {}
+    for role, device in devices.items():
+        if not isinstance(device, dict):
+            raise ValueError("Check the pump and valve addresses and baud rates.")
+        address, baudrate = device.get("address"), device.get("baudrate", 9600)
+        # Validate both settings before opening either adapter.
+        RTUClient(adapters[0]["port"], address, baudrate)
+        endpoints.setdefault((address, baudrate), set()).add(role)
+
+    pairing = {}
+    for adapter in adapters:
+        matches = []
+        for (address, baudrate), roles in endpoints.items():
+            with RTUClient(adapter["port"], address, baudrate) as client:
+                try:
+                    reported, _, kind, _, error = client.read_registers(0x001B, 5)
+                except NoResponse:
+                    # The other configured address may not exist on this bus.
+                    continue
+            if kind >> 8 == 2:
+                role = "pump"
+            elif kind == 8:
+                role = "valve"
+            else:
+                role = None
+            if reported != address or role not in roles or error:
+                raise HardwareError("Unexpected device identity or device error. Check each device separately.")
+            matches.append(role)
+        if len(matches) != 1 or matches[0] in pairing:
+            raise HardwareError(_PAIRING_FAILED)
+        role = matches[0]
+        pairing[role] = _binding(adapter, devices[role])
+    # An unplug/replug during the two reads must not produce a stale binding.
+    verify_pairing({**pairing, "usbPairing": pairing})
+    return pairing
 
 
 def read_snapshot(port: str, address: int, device: str, baudrate: int = 9600) -> dict:

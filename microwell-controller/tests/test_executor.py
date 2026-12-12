@@ -437,7 +437,7 @@ class ValidationTests(unittest.TestCase):
 class RecordingBus:
     def __init__(self, writes, *, identity=None):
         self.writes = writes
-        self.identity = identity
+        self.identity = identity if identity is not None else [128, 4, 0x0200, 1, 0]
 
     def __enter__(self):
         return self
@@ -458,7 +458,10 @@ class SerialDriverTests(unittest.TestCase):
     def test_rate_encoding_and_absolute_target_are_integer_and_not_rounded(self):
         driver = executor.SerialDriver(project()["hardware"])
         writes = []
-        with patch.object(driver, "client", return_value=RecordingBus(writes)):
+        def matching_bus(device):
+            kind = 0x0200 if device == "pump" else 8
+            return RecordingBus(writes, identity=[128, 4, kind, 1, 0])
+        with patch.object(driver, "client", side_effect=matching_bus):
             driver.move(5, 60)
             driver.move(0, 120)
             driver.select(2)
@@ -487,7 +490,7 @@ class SerialDriverTests(unittest.TestCase):
         writes = []
         def cancelled():
             raise executor.Cancelled("requested during serial open")
-        with patch.object(driver, "client", return_value=RecordingBus(writes)):
+        with patch.object(driver, "client", return_value=RecordingBus(writes, identity=[128, 4, 8, 1, 0])):
             with self.assertRaises(executor.Cancelled):
                 driver.select(2, check_cancel=cancelled)
         self.assertEqual(writes, [])
@@ -498,6 +501,17 @@ class SerialDriverTests(unittest.TestCase):
         with patch.object(driver, "client", return_value=RecordingBus(writes, identity=[128, 4, 8, 0x0600, 0])):
             with self.assertRaisesRegex(executor.ExecutionError, "type"):
                 driver.identify()
+        self.assertEqual(writes, [])
+
+    def test_swapped_adapter_between_read_and_write_never_moves(self):
+        driver = executor.SerialDriver(project()["hardware"])
+        writes = []
+        with patch.object(driver, "client", return_value=RecordingBus(writes, identity=[128, 4, 8, 1, 0])):
+            with self.assertRaisesRegex(executor.ExecutionError, "type"):
+                driver.move(5, 60)
+        with patch.object(driver, "client", return_value=RecordingBus(writes)):
+            with self.assertRaisesRegex(executor.ExecutionError, "type"):
+                driver.select(2)
         self.assertEqual(writes, [])
 
 

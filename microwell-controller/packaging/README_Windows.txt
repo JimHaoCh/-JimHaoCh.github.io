@@ -1,4 +1,4 @@
-Microwell Controller v0.1.3 — Windows portable package
+Microwell Controller v0.1.4 — Windows portable package
 
 1. Extract the complete ZIP. Do not run directly from the ZIP preview.
 2. Double-click Start_Microwell.cmd. The bilingual interface opens in your browser. Use the language switch at the top right.
@@ -12,6 +12,12 @@ Existing custom names and port assignments are not translated or reset.
 Protocol: arrange steps, edit source / target volume / average flow, simulate,
 or choose Review & run for hardware preflight and explicit start.
 Setup: name the ports and configure USB–RS485 connections.
+For two adapters, verify addresses and baud rates, then choose Pair two USB
+adapters. Leave both COM fields empty only when exactly two USB serial ports
+are present. Otherwise specify both ports. Pair again after changing cables.
+After interruption, verify stop, routing and pump zero before selecting
+Verify and unlock. Check the manufacturer's reset procedure after power loss.
+Event files are stored in %LOCALAPPDATA%\MicrowellFlow\runs.
 Run: monitor phases and position-derived volume estimates; stop controls and
 unresolved status remain visible across workspaces.
 
@@ -29,7 +35,7 @@ Defaults: P1 chip; P2–P6 Reagent 1–5; P7 Wash buffer; P8 Waste.
 Target volume means new reagent at the chip inlet. Line displacement is extra.
 Wash to waste cleans the pump/common path; it does not replace chip inlet liquid.
 
-Microwell_Controller_v0.1.3.html is the offline editor/simulator.
+Microwell_Controller_v0.1.4.html is the offline editor/simulator.
 Use Start_Microwell.cmd for hardware access. The program does not automatically
 home, prime, change device addresses or resume interrupted hardware operations.
 

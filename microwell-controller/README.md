@@ -1,4 +1,4 @@
-# Microwell Flow v0.1.3
+# Microwell Flow v0.1.4
 
 A Traditional Chinese / English timeline interface for a 250 µL plunger pump and an eight-port selector valve over USB–RS485. Build a sequential protocol, name each port, simulate delivery, and explicitly start a hardware run through the local service.
 
@@ -6,11 +6,11 @@ A Traditional Chinese / English timeline interface for a 250 µL plunger pump an
 
 ## Start on Windows
 
-Download the matching `Windows_arm64.zip`, `Windows_x64.zip`, or `Windows_x86.zip` from the v0.1.3 test build. Extract the entire ZIP and double-click **Start_Microwell.cmd**. Keep its console open while using the interface. Python and pyserial are included; the USB–RS485 adapter still requires the manufacturer's appropriate Windows driver.
+Download the matching `Windows_arm64.zip`, `Windows_x64.zip`, or `Windows_x86.zip` from the v0.1.4 test build. Extract the entire ZIP and double-click **Start_Microwell.cmd**. Keep its console open while using the interface. Python and pyserial are included; the USB–RS485 adapter still requires the manufacturer's appropriate Windows driver.
 
 The service opens `http://127.0.0.1:8765` in the default browser. Using the same browser and address preserves the existing local draft. Export the protocol as JSON for a portable backup. The x86 package is tested under WOW64 on x64 Windows; it has not been verified on a physical 32-bit Windows installation. The packages are portable ZIPs, not signed installers or single-file executables.
 
-`Microwell_Controller_v0.1.3.html` supports offline editing and simulation. Hardware operations require the local service started by the launcher.
+`Microwell_Controller_v0.1.4.html` supports offline editing and simulation. Hardware operations require the local service started by the launcher.
 
 The first launch uses Traditional Chinese. Use **繁中 / English** in the header to switch in place. Port and protocol names are operator data and keep their original spelling. Live language changes do not send device commands.
 
@@ -43,11 +43,19 @@ Names may use any language. Renaming a port updates displays without changing it
 
 Configure each serial port, address and baud rate, then explicitly read device status. Both default addresses are 128 and must be checked individually. Devices sharing one RS485 adapter require different addresses and the same baud rate. Different adapters may use the same address on different COM ports. Opening the application does not probe devices, home the pump, prime tubing, change addresses or start motion.
 
+For two adapters on a USB hub, choose separate adapters and select **Pair two USB adapters**. Leave both ports blank if exactly two USB serial adapters are present. Otherwise enter the two COM ports. Pairing reads the configured addresses and baud rates and matches one pump and one valve. A saved pairing is checked again on start. If the USB layout changes, pair again. Check cable labels for physically indistinguishable replacements.
+
 ### Run
 
 The monitor distinguishes **Simulation** from **Hardware run**. It shows the current step and phase, the new reagent volume estimate, the configured average flow and elapsed time. **Between pulses** is a normal pulse interval. **Events** and diagnostic details can be expanded when needed.
 
 Stop controls and unresolved hardware status remain visible when changing workspaces. **Stop requested**, **STOP acknowledged**, and **Physical stop unconfirmed** describe different levels of evidence. An acknowledgement is not proof of mechanical stopping. A lost command acknowledgement is not retried automatically, and a disconnected or interrupted run is not automatically resumed.
+
+The worker checks the valve before every stroke and at completion. It schedules additional checks during motion and waits at roughly half-second intervals, subject to serial latency. Brief interruptions may fall between checks. During hardware execution Windows idle sleep is inhibited. Manual sleep and lid actions may still suspend the computer.
+
+After an interruption, verify physical stop, safe routing, fluid already delivered and pump zero. If the pump lost power during motion, follow the manufacturer's recovery procedure with a safe outlet because homing empties the pump. Recheck connections and choose **Verify and unlock**. This reads identities, errors and two sets of position feedback. Both pump positions must be zero and the valve must report the same valid selected and target port. Recovery returns to idle. It sends no motion command.
+
+An interruption marker persists across service restarts in the same Windows profile under `%LOCALAPPDATA%\MicrowellFlow`. Its `runs` subfolder stores event logs as JSONL. The live view retains up to 1,000 events.
 
 ## Liquid-handling terms
 

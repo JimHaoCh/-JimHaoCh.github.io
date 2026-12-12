@@ -18,8 +18,9 @@ import webbrowser
 
 import hardware
 import executor
+from run_record import state_directory
 
-VERSION = "0.1.3"
+VERSION = "0.1.4"
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 BODY_LIMIT = 2_097_152
 STATIC_FILES = {
@@ -43,7 +44,7 @@ class LocalServer(ThreadingHTTPServer):
     def __init__(self, port=8765, web_root=WEB_ROOT, hardware_module=hardware, runner=None):
         self.web_root = Path(web_root)
         self.hardware = hardware_module
-        self.runner = runner if runner is not None else executor.Runner()
+        self.runner = runner if runner is not None else executor.Runner(storage=state_directory())
         self.control_lock = threading.RLock()
         self.token = secrets.token_urlsafe(32)
         super().__init__(("127.0.0.1", port), Handler)
@@ -97,7 +98,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/info":
             self._send(200, {"mode": "local", "version": VERSION, "token": self.server.token,
                              "hardware_execution_ready": True, "hardware_validated": False,
-                             "capabilities": ["editor", "simulation", "serial_read", "pump_stop", "hardware_workflow", "pulsed_average"],
+                             "capabilities": ["editor", "simulation", "serial_read", "pump_stop", "hardware_workflow",
+                                              "pulsed_average", "usb_pairing", "recovery", "dual_monitor"],
                              "message": "The local execution service is available. Hardware testing and flow calibration have not been completed."})
         elif path == "/api/run-status":
             self._send(200, self.server.runner.snapshot())
@@ -130,7 +132,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(403, {"error": "The session has expired. Refresh the interface."})
             return
         path = urlsplit(self.path).path
-        if path not in ("/api/probe", "/api/stop", "/api/run", "/api/run-stop"):
+        if path not in ("/api/probe", "/api/stop", "/api/run", "/api/run-stop", "/api/pair", "/api/recover"):
             self._send(404, {"error": "This endpoint does not exist. Raw register writes and automatic resets are not available."})
             return
         if self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
@@ -148,10 +150,31 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("The request must be a JSON object.")
             if path == "/api/run":
-                if set(data) != {"project", "acknowledgements"}:
+                if set(data) - {"wiring"} != {"project", "acknowledgements"}:
                     raise ValueError("A run request must include the protocol and all three acknowledgements.")
+                if "wiring" in data:
+                    if not isinstance(data["project"], dict) or data["wiring"] not in ("isolated", "shared"):
+                        raise ValueError("Select the current RS485 wiring arrangement first.")
+                    executor.validate_connection(data["project"].get("hardware"), data["wiring"])
                 with self.server.control_lock:
                     result = self.server.runner.start(data["project"], data["acknowledgements"])
+                self._send(200, result)
+                return
+            if path == "/api/pair":
+                if set(data) != {"pump", "valve", "ports"}:
+                    raise ValueError("Select two different serial ports for the USB adapters.")
+                with self.server.control_lock:
+                    if self.server.runner.snapshot()["state"] in executor.ACTIVE:
+                        raise executor.ExecutionError("A hardware run is already active.")
+                    result = self.server.hardware.pair_adapters(data["pump"], data["valve"], data["ports"])
+                self._send(200, result)
+                return
+            if path == "/api/recover":
+                if set(data) - {"usbPairing"} != {"pump", "valve", "wiring", "confirmed"} or data["wiring"] not in ("shared", "isolated"):
+                    raise ValueError("Confirm physical stop, routing and zero position before recovery.")
+                config = {k: data[k] for k in ("pump", "valve", "usbPairing") if k in data}
+                with self.server.control_lock:
+                    result = self.server.runner.recover(config, data["wiring"], data["confirmed"])
                 self._send(200, result)
                 return
             if path == "/api/run-stop":

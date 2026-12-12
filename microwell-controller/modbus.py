@@ -21,6 +21,10 @@ class ProtocolError(ModbusError):
     pass
 
 
+class NoResponse(ModbusError):
+    """No reply bytes arrived. Partial replies remain communication errors."""
+
+
 class DeviceException(ModbusError):
     def __init__(self, code: int):
         super().__init__(f"The device reported Modbus exception 0x{code:02X}.")
@@ -167,7 +171,7 @@ class RTUClient:
             raise ModbusError(f"Could not close the serial port: {close_error}",
                               command_may_have_executed=self._write_attempted) from close_error
 
-    def _read_exact(self, size: int, deadline: float) -> bytes:
+    def _read_exact(self, size: int, deadline: float, *, first_bytes: bool = False) -> bytes:
         data = bytearray()
         while len(data) < size:
             remaining = deadline - time.monotonic()
@@ -176,6 +180,8 @@ class RTUClient:
             self._serial.timeout = remaining
             block = self._serial.read(size - len(data))
             if not block:
+                if first_bytes and not data:
+                    raise NoResponse("The device response timed out or its frame is incomplete.")
                 raise ModbusError("The device response timed out or its frame is incomplete.")
             data.extend(block)
         return bytes(data)
@@ -198,7 +204,7 @@ class RTUClient:
             if sent != len(request):
                 raise ModbusError("The serial write was incomplete. The command was not completed or retried.")
             deadline = time.monotonic() + self.timeout
-            prefix = self._read_exact(3, deadline)
+            prefix = self._read_exact(3, deadline, first_bytes=True)
             if prefix[0] != self.address:
                 raise ProtocolError("A response from another device was received. Check the addresses and wiring.")
             if prefix[1] == request[1] | 0x80:

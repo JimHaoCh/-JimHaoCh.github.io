@@ -33,6 +33,9 @@
   selectedId=project.steps.length?project.steps[0].id:null;
 
   function hardwareActive(){return hardwareStarting||Boolean(hardwareStatus&&['preflight','running','stopping','unknown'].includes(hardwareStatus.state));}
+  function recoveryRequired(){return hardwareStatus?.recoveryRequired===true;}
+  function wiring(){return document.querySelector('input[name="bus-mode"]:checked')?.value;}
+  function portKey(name){return String(name||'').trim().toUpperCase();}
   function locked(){return Boolean(run&&(run.running||run.paused))||hardwareActive()||hardwareDiscovering;}
   function portName(id,source=project){const p=source.ports.find(port=>port.id===Number(id));return 'P'+id+' · '+(p&&p.name?p.name:'Unnamed');}
   function stepTitle(step,source=project){
@@ -80,11 +83,18 @@
     $('simulation-monitor').hidden=monitorMode!=='simulation';$('hardware-monitor').hidden=monitorMode!=='hardware';
     $('show-simulation').setAttribute('aria-pressed',String(monitorMode==='simulation'));$('show-hardware').setAttribute('aria-pressed',String(monitorMode==='hardware'));
   }
+  function faultMessage(data){
+    const error=data.error||'Further actions were cancelled.';
+    const detail=UI.report(typeof error==='string'?error:JSON.stringify(error));
+    if(data.state!=='fault'||!['pump','valve'].includes(data.faultDevice))return detail;
+    return msg('{0} · {1}',UI.system(data.faultDevice==='pump'?'Pump':'Valve'),detail);
+  }
   function renderGlobalRunState(){
     const simActive=Boolean(run&&(run.running||run.paused)),data=hardwareStatus;
     const uncertain=Boolean(data&&['stopping','stopped','fault','unknown'].includes(data.state)&&!data.physicalStopConfirmed);
     const failed=Boolean(data&&data.state==='fault');
-    const hasHardware=hardwareActive()||uncertain||failed||Boolean(manualStopWarning);
+    const hasHardware=hardwareActive()||uncertain||failed||recoveryRequired()||Boolean(manualStopWarning);
+    $('open-recovery').hidden=!recoveryRequired()||hardwareActive();
     $('active-run-strip').dataset.mode=hardwareActive()||(!simActive&&hasHardware)?'hardware':'simulation';
     $('active-run-strip').hidden=!(simActive||hasHardware);
     $('stop-hardware').hidden=!hardwareActive();$('stop-simulation').hidden=!simActive;
@@ -98,9 +108,9 @@
     else if(uncertain){
       const ack=UI.system(data.stopAcknowledged?'STOP acknowledged.':'Stop acknowledgement is unconfirmed.');
       const physical=UI.system('Physical stop is unconfirmed. Check the device before continuing.');
-      alert=failed?msg('Hardware fault: {0} {1} {2}',UI.system(data.error||'Further actions were cancelled.'),ack,physical):msg('{0} {1}',ack,physical);
+      alert=failed?msg('Hardware fault: {0} {1} {2}',faultMessage(data),ack,physical):msg('{0} {1}',ack,physical);
     }
-    else if(failed)alert='Hardware run fault: '+(data.error||'Further actions were cancelled.');
+    else if(failed)alert=msg('Hardware run fault · {0}',faultMessage(data));
     else if(manualStopWarning&&!hardwareActive())alert=manualStopWarning;
     UI.put($('global-run-alert'),alert);$('global-run-alert').hidden=!alert;
   }
@@ -147,7 +157,7 @@
       item.append(el('p',step.type==='infuse'?fmt(step.volumeUl)+' µL target + '+fmt(step.transitionUl)+' µL displacement · '+fmt(step.flowUlMin)+' µL/min average':step.type==='wash'?fmt(step.volumeUl)+' µL × '+step.cycles+' cycles':clock(step.durationSec),'secondary small'));list.append(item);
     }
     box.append(list);$('review-warning').hidden=!project.steps.some(isPulsed);
-    UI.put($('review-connection'),location.protocol==='file:'?'Offline file: hardware execution requires Start_Microwell.cmd.':
+    UI.put($('review-connection'),recoveryRequired()?'Recovery is required before starting another run.':location.protocol==='file:'?'Offline file: hardware execution requires Start_Microwell.cmd.':
       msg('Pump: {0} · Valve: {1}. Start performs fresh device and initial-position checks.',UI.system(UI.source($('pump-probe-state'))),UI.system(UI.source($('valve-probe-state')))));
   }
   function openReview(){
@@ -159,9 +169,12 @@
   function renderBusWarning(){
     const a=project.hardware.pump,b=project.hardware.valve,mode=document.querySelector('input[name="bus-mode"]:checked');
     const normalize=value=>String(value||'').trim().toLowerCase(),same=normalize(a.port)&&normalize(a.port)===normalize(b.port);
+    $('pairing-tools').hidden=mode?.value==='shared';
     let message='Choose the actual wiring before reading devices. Addresses are never changed automatically.',error=false;
     if(same&&a.address===b.address){message='Address conflict: both devices use the same serial port and address. Verify them separately or use separate adapters.';error=true;}
+    else if(mode?.value==='isolated'&&same){message='Select two different serial ports for the USB adapters.';error=true;}
     else if(mode&&mode.value==='shared'&&(!same||a.baudrate!==b.baudrate)){message='A shared bus requires the same serial port and baud rate, with different device addresses.';error=true;}
+    $('bus-warning').hidden=Boolean(mode)&&!error;
     UI.put($('bus-warning'),message);$('bus-warning').classList.toggle('error',error);
   }
   function closeCommandMenus(){document.querySelectorAll('.command-menu').forEach(menu=>{menu.open=false;});}
@@ -191,13 +204,19 @@
     UI.put($('pause-simulation'),run&&run.paused?'Resume simulation':run&&run.pauseRequested?'Pause after step requested':'Pause after step');
     $('stop-simulation').disabled=!run||(!run.running&&!run.paused);
     $('export-log').disabled=!lastRecord;
-    $('probe-pump').disabled=offline||apiBusy||busy;$('probe-valve').disabled=offline||apiBusy||busy;$('refresh-ports').disabled=offline||apiBusy||hardwareActive();
+    $('probe-pump').disabled=offline||editingLocked;
+    $('probe-valve').disabled=offline||editingLocked;
+    $('refresh-ports').disabled=offline||editingLocked;
     $('stop-pump').disabled=offline||apiBusy||hardwareActive();
-    $('run-hardware').disabled=offline||editingLocked||hardwareLimits().length>0;
+    $('run-hardware').disabled=offline||editingLocked||recoveryRequired()||hardwareLimits().length>0;
+    $('pair-usb').disabled=offline||editingLocked||wiring()==='shared';
+    $('recovery-panel').hidden=!recoveryRequired()||hardwareActive();
+    $('ack-recovery').disabled=offline||editingLocked;
+    $('recover-hardware').disabled=offline||editingLocked||!recoveryRequired()||!$('ack-recovery').checked;
     $('stop-hardware').disabled=apiBusy||!hardwareActive()||hardwareStopRequested;
     $('refresh-hardware').disabled=offline||apiBusy||hardwareDiscovering;
     $('export-hardware-log').disabled=!hardwareStatus||hardwareStatus.state==='idle';
-    for(const id of ['routing','primed','pulsed'])$('ack-'+id).disabled=editingLocked;
+    for(const id of ['routing','primed','pulsed'])$('ack-'+id).disabled=editingLocked||recoveryRequired();
     for(const device of ['pump','valve'])for(const field of ['port','address','baud'])$(device+'-'+field).disabled=busy||apiBusy;
     document.querySelectorAll('input[name="bus-mode"]').forEach(n=>n.disabled=editingLocked);
     document.querySelectorAll('.clip').forEach(node=>{node.draggable=!editingLocked&&!(narrow&&narrow.matches&&node.dataset.id===selectedId);});renderGlobalRunState();
@@ -457,7 +476,7 @@
   function download(name,content){const blob=new Blob([content],{type:'application/json;charset=utf-8'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   function filename(base){return String(base||'microwell-workflow').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').slice(0,80);}
   function exportProject(){try{download(filename(project.name)+'.json',Core.serialize(project));unsaved=false;showNotice('Protocol exported with port names, roles, and step settings.');}catch(error){showNotice('Could not export the protocol: '+error.message,true);inspected=true;renderValidation();}}
-  async function importProject(file){if(!file||locked()||apiBusy)return;if(file.size>2*1024*1024){showNotice('The protocol file exceeds 2 MiB and was not imported.',true);return;}try{const loaded=Core.parse(await file.text());if(locked()||apiBusy){showNotice('A run or diagnostic operation started while the file was being read. The import was not applied; the current protocol is retained.');return;}remember();project=loaded;selectedId=project.steps.length?project.steps[0].id:null;inspected=false;run=null;saveDraft();renderAll();renderRunState();showNotice('Protocol imported. No hardware run was started.');}catch(error){showNotice('Import failed. The previous protocol is retained: '+error.message,true);}finally{$('file-input').value='';}}
+  async function importProject(file){if(!file||locked()||apiBusy)return;if(file.size>2*1024*1024){showNotice('The protocol file exceeds 2 MiB and was not imported.',true);return;}try{const loaded=Core.parse(await file.text());if(locked()||apiBusy){showNotice('A run or diagnostic operation started while the file was being read. The import was not applied; the current protocol is retained.');return;}remember();clearDeviceChecks();project=loaded;selectedId=project.steps.length?project.steps[0].id:null;inspected=false;run=null;saveDraft();renderAll();renderRunState();showNotice('Protocol imported. No hardware run was started.');}catch(error){showNotice('Import failed. The previous protocol is retained: '+error.message,true);}finally{$('file-input').value='';}}
 
   function logEvent(kind,message,extra={},action=null){if(!lastRecord)return;
     let displayMessage=message;
@@ -477,7 +496,7 @@
     let compiled;try{compiled=Core.compile(project);}catch(error){showNotice(error.message,true);return;}
     if(!compiled.actions.length){showNotice('The protocol has no steps to simulate.',true);return;}
     if(animationId)cancelAnimationFrame(animationId);
-    lastRecord={format:'microwell-simulation-log',version:1,softwareVersion:'0.1.3',id:uid(),startedAt:new Date().toISOString(),status:'running',mode:'simulation',projectSnapshot:clone(compiled.projectSnapshot||project),timeBasis:'Modeled action time includes pulse intervals and excludes communication, valve switching, and position confirmation.',warnings:clone(compiled.warnings||[]),deliveryPlans:compiled.actions.filter(action=>action.phase==='delivery'&&action.type==='dispense').map(action=>({stepId:action.stepId,deliveryMode:action.deliveryMode||'continuous',averageFlowUlMin:action.flowUlMin,pulse:action.pulse?clone(action.pulse):null})),events:[]};
+    lastRecord={format:'microwell-simulation-log',version:1,softwareVersion:'0.1.4',id:uid(),startedAt:new Date().toISOString(),status:'running',mode:'simulation',projectSnapshot:clone(compiled.projectSnapshot||project),timeBasis:'Modeled action time includes pulse intervals and excludes communication, valve switching, and position confirmation.',warnings:clone(compiled.warnings||[]),deliveryPlans:compiled.actions.filter(action=>action.phase==='delivery'&&action.type==='dispense').map(action=>({stepId:action.stepId,deliveryMode:action.deliveryMode||'continuous',averageFlowUlMin:action.flowUlMin,pulse:action.pulse?clone(action.pulse):null})),events:[]};
     run={compiled,index:0,elapsedAction:0,elapsed:0,piston:0,valve:null,dose:0,completedSteps:[],running:true,paused:false,pauseRequested:false,lastTimestamp:performance.now(),actionStarted:false};monitorMode='simulation';chooseTab('run');
     showNotice('Simulation started. No control commands are sent to physical devices.');logEvent('start','Offline simulation started. Initial pump volume and fluid-path state are modeled.');if(compiled.actions.some(action=>action.deliveryMode==='pulsed'))logEvent('warning',LOW_FLOW_WARNING,{code:'PULSED_LOW_FLOW'});renderLocks();renderClips();renderRunState();animationId=requestAnimationFrame(tick);
   }
@@ -544,10 +563,29 @@
   function togglePause(){if(!run)return;if(run.paused){run.paused=false;run.running=true;run.lastTimestamp=performance.now();lastRecord.status='running';logEvent('resume','Simulation resumed at the step boundary.');renderLocks();animationId=requestAnimationFrame(tick);}else if(run.running){run.pauseRequested=!run.pauseRequested;logEvent('pause_request',run.pauseRequested?'Simulation will pause after the current full step completes.':'The pause-after-step request was cancelled.');renderLocks();renderRunState();}}
   function stopSimulation(reason){if(!run||(!run.running&&!run.paused))return;if(animationId)cancelAnimationFrame(animationId);animationId=null;const current=run.compiled.actions[run.index];run.running=false;run.paused=false;run.pauseRequested=false;lastRecord.status='interrupted';lastRecord.interruptedAt=new Date().toISOString();lastRecord.formalVolumeUl=run.dose;lastRecord.interruptedAction=current?clone(current):null;lastRecord.actionElapsedSeconds=run.elapsedAction;logEvent('interrupted',typeof reason==='string'?reason:'Simulation stopped by the user. An unfinished step is not counted as completed.',{stepId:current&&current.stepId});showNotice('Simulation stopped. Starting again creates a new record and begins at the first step.');renderLocks();renderRunState();renderClips();}
 
+  function clearDeviceChecks(){
+    deviceProbe.pump=null;
+    deviceProbe.valve=null;
+    $('pairing-result').hidden=true;
+    $('ack-recovery').checked=false;
+    $('recovery-feedback').hidden=true;
+  }
   function renderDevices(){
+    if(project.hardware.usbPairing&&!wiring()){
+      document.querySelector('input[name="bus-mode"][value="isolated"]').checked=true;
+    }
     for(const device of ['pump','valve']){
       const config=project.hardware[device];$(device+'-port').value=config.port||'';$(device+'-address').value=config.address;
       const select=$(device+'-baud');clear(select);for(const value of Core.BAUDRATES){const option=el('option',String(value));option.value=String(value);select.append(option);}select.value=String(config.baudrate||9600);
+      const adapter=project.hardware.usbPairing?.[device];
+      const note=$(device+'-adapter');
+      note.hidden=!adapter||adapter.port!==config.port||wiring()==='shared';
+      if(!note.hidden){
+        const details=[];
+        if(adapter.serial_number)details.push(msg('USB serial {0}',UI.raw(adapter.serial_number)));
+        if(adapter.location)details.push(msg('USB location {0}',UI.raw(adapter.location)));
+        UI.put(note,details.length?msg('Last pairing · {0}',UI.lines(details)):'No serial number or location reported. Check the cable labels.');
+      }
       const probe=deviceProbe[device];UI.put($(device+'-probe-state'),probe&&probe.key===JSON.stringify(config)?probe.label:'Not checked');
     }
     renderBusWarning();
@@ -555,20 +593,176 @@
   async function readLocalJson(path,options={}){const controller=typeof AbortController==='function'?new AbortController():null;let timer=null,response;try{if(controller){options=Object.assign({},options,{signal:controller.signal});timer=setTimeout(()=>controller.abort(),8000);}response=await fetch(path,options);const data=await response.json();return {response,data};}catch(cause){const error=new Error(controller&&controller.signal.aborted?'The local service did not respond within 8 seconds. The operation result is unconfirmed.':response?'The local service response could not be parsed.':cause.message||'Could not connect to the local service.');if(response)error.status=response.status;error.endpoint=path;throw error;}finally{if(timer)clearTimeout(timer);}}
   async function getApiInfo(){if(location.protocol==='file:')throw new Error('This is the offline file. Start the local service with the launcher to use device diagnostics and hardware control.');if(apiInfo)return apiInfo;const {response,data:info}=await readLocalJson('/api/info',{cache:'no-store'});if(!response.ok)throw new Error('The local service is not ready.');if(!info||!info.token)throw new Error('The local service did not provide session authentication.');apiInfo=info;return info;}
   async function fetchApi(path,body,acceptRunState=false){const info=await getApiInfo();const {response,data}=await readLocalJson(path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-Microwell-Token':info.token}:{},body:body?JSON.stringify(body):undefined,cache:'no-store'});if(!data||typeof data!=='object')throw new Error('The local service response format is not recognized.');if(!response.ok||(data.error&&!(acceptRunState&&HARDWARE_STATES.includes(data.state)))){const error=new Error(typeof data.error==='string'?data.error:'Diagnostic failed ('+response.status+').');error.responseData=data;error.status=response.status;error.endpoint=path;throw error;}return data;}
-  function connectionGuard(device){const config=project.hardware[device];if(!config.port)throw new Error('Enter the '+(device==='pump'?'Pump':'Valve')+' USB serial port.');const mode=document.querySelector('input[name="bus-mode"]:checked');if(!mode)throw new Error('Select the current RS485 wiring arrangement first.');const a=project.hardware.pump,b=project.hardware.valve;const normalize=p=>String(p||'').trim().toLowerCase();const same=normalize(a.port)&&normalize(a.port)===normalize(b.port);if(mode.value==='shared'&&(!same||a.address===b.address||a.baudrate!==b.baudrate))throw new Error('A shared bus requires the same serial port, different device addresses, and the same baud rate. Verify addresses with each device connected separately. This release does not change addresses automatically.');if(mode.value==='isolated'&&same&&a.address===b.address)throw new Error('Both devices use the same serial port and address, which may cause conflicting replies. For a single-device query, clear the disconnected device port; otherwise use separate adapters.');if(!Number.isInteger(config.address)||config.address<1||config.address>247||config.address===127)throw new Error('Enter a device address from 1 to 247, excluding 127. Broadcast addresses are not permitted.');return {device,port:config.port.trim(),address:config.address,baudrate:config.baudrate};}
-  async function diagnostic(task){if(apiBusy)return;UI.put($('diagnostic-summary'),'');apiBusy=true;renderLocks();try{await task();}catch(error){UI.put($('diagnostic-summary'),msg('Equipment / service report: {0}',UI.system(error.message)));UI.put($('diagnostic-output'),error.responseData?JSON.stringify(error.responseData,null,2):error.message);showNotice(error.message,true);}finally{apiBusy=false;renderLocks();}}
-  async function refreshPorts(){await diagnostic(async()=>{const info=await getApiInfo();const data=await fetchApi('/api/ports');clear($('available-ports'));for(const port of data.ports||[]){const option=el('option',UI.raw(port.description||''));option.value=port.device;$('available-ports').append(option);}UI.put($('api-status'),'Local service ready · '+(data.ports||[]).length+' serial ports.');UI.put($('diagnostic-output'),JSON.stringify(data,null,2));});}
+  function connectionGuard(device){
+    const config=project.hardware[device],mode=wiring();
+    const {pump,valve}=project.hardware;
+    if(!config.port.trim())throw new Error('Enter the '+(device==='pump'?'Pump':'Valve')+' USB serial port.');
+    if(!mode)throw new Error('Select the current RS485 wiring arrangement first.');
+    const same=portKey(pump.port)===portKey(valve.port);
+    if(mode==='shared'&&(!same||pump.address===valve.address||pump.baudrate!==valve.baudrate)){
+      throw new Error('A shared bus requires the same serial port, different device addresses, and the same baud rate. Verify addresses with each device connected separately. This release does not change addresses automatically.');
+    }
+    if(mode==='isolated'&&same){
+      if(pump.address===valve.address)throw new Error('Both devices use the same serial port and address, which may cause conflicting replies. For a single-device query, clear the disconnected device port; otherwise use separate adapters.');
+      throw new Error('Select two different serial ports for the USB adapters.');
+    }
+    if(!Number.isInteger(config.address)||config.address<1||config.address>247||config.address===127){
+      throw new Error('Enter a device address from 1 to 247, excluding 127. Broadcast addresses are not permitted.');
+    }
+    return {device,port:config.port.trim(),address:config.address,baudrate:config.baudrate};
+  }
+  function verifyConnections(){
+    connectionGuard('pump');
+    connectionGuard('valve');
+    return wiring();
+  }
+  async function diagnostic(task,feedback){
+    if(apiBusy)return;
+    UI.put($('diagnostic-summary'),'');
+    apiBusy=true;
+    renderLocks();
+    try{
+      return await task();
+    }catch(error){
+      UI.put($('diagnostic-summary'),msg('Equipment / service report: {0}',UI.system(error.message)));
+      UI.put($('diagnostic-output'),error.responseData?JSON.stringify(error.responseData,null,2):error.message);
+      if(feedback){
+        feedback.classList.add('error');
+        UI.put(feedback,UI.report(error.message));
+      }
+      showNotice(error.message,true);
+    }finally{
+      apiBusy=false;
+      renderLocks();
+    }
+  }
+  async function listPorts(){
+    const data=await fetchApi('/api/ports');
+    const ports=Array.isArray(data.ports)?data.ports:[];
+    clear($('available-ports'));
+    for(const port of ports){
+      const option=el('option',UI.raw(port.description||''));
+      option.value=port.device||port.port;
+      $('available-ports').append(option);
+    }
+    UI.put($('api-status'),'Local service ready · '+ports.length+' serial ports.');
+    UI.put($('diagnostic-output'),JSON.stringify(data,null,2));
+    return ports;
+  }
+  async function refreshPorts(){
+    if(locked()||apiBusy)return;
+    clearDeviceChecks();
+    renderDevices();
+    await diagnostic(listPorts);
+  }
+  function pairingPorts(ports){
+    const {pump,valve,usbPairing}=project.hardware;
+    const selected=[pump.port.trim(),valve.port.trim()];
+    const usb=ports.filter(p=>p.vid!=null&&p.pid!=null||/^USB\b/i.test(p.hardware_id));
+    // A previous pairing may have moved to different COM numbers. A manual
+    // selection always wins over discovery when more adapters are present.
+    if(usb.length===2&&(usbPairing||!selected.some(Boolean))){
+      return usb.map(p=>p.device||p.port);
+    }
+    if(!selected.every(Boolean)||portKey(selected[0])===portKey(selected[1])){
+      throw new Error('Select two different serial ports for the USB adapters.');
+    }
+    return selected;
+  }
+  async function pairUsb(){
+    if(locked()||apiBusy||location.protocol==='file:'||wiring()==='shared')return;
+    document.querySelector('input[name="bus-mode"][value="isolated"]').checked=true;
+    clearDeviceChecks();
+    renderDevices();
+    const result=$('pairing-result');
+    result.hidden=false;
+    result.classList.remove('error');
+    UI.put(result,'Reading USB device identities…');
+    const pairing=await diagnostic(async()=>{
+      const ports=pairingPorts(await listPorts());
+      const {pump,valve}=project.hardware;
+      const candidate=await fetchApi('/api/pair',{pump,valve,ports});
+      const selected=new Set(ports.map(portKey));
+      for(const device of ['pump','valve']){
+        const found=candidate[device],config=project.hardware[device];
+        if(!found||!found.port||!selected.delete(portKey(found.port))||
+           found.address!==config.address||found.baudrate!==config.baudrate){
+          throw new Error('Unexpected device identity or device error. Check each device separately.');
+        }
+      }
+      return candidate;
+    },result);
+    if(!pairing)return;
+    mutate(()=>{
+      project.hardware.pump.port=pairing.pump.port;
+      project.hardware.valve.port=pairing.valve.port;
+      project.hardware.usbPairing=clone(pairing);
+    });
+    for(const device of ['pump','valve']){
+      deviceProbe[device]={key:JSON.stringify(project.hardware[device]),label:'Identity verified'};
+    }
+    renderDevices();
+    UI.put(result,msg('Pump {0} · Valve {1} · Identities verified',pairing.pump.port,pairing.valve.port));
+    showNotice('');
+  }
+  function openRecovery(){
+    chooseTab('setup');
+    $('recovery-panel').scrollIntoView({block:'center'});
+    $('ack-recovery').focus();
+  }
+  async function recoverHardware(){
+    if(locked()||apiBusy||location.protocol==='file:'||!recoveryRequired()||!$('ack-recovery').checked)return;
+    $('ack-recovery').checked=false;
+    const feedback=$('recovery-feedback');
+    feedback.hidden=false;
+    UI.put(feedback,'Checking devices and initial positions');
+    await diagnostic(async()=>{
+      const mode=verifyConnections();
+      const {pump,valve,usbPairing}=project.hardware;
+      const status=await fetchApi('/api/recover',{pump,valve,wiring:mode,confirmed:true,usbPairing});
+      if(status.state!=='idle'||status.recoveryRequired!==false){
+        throw new Error('Recovery is required before starting another run.');
+      }
+      manualStopWarning='';
+      acceptHardwareStatus(status);
+      feedback.hidden=true;
+      showNotice('Devices verified. Review the protocol to start a new run.');
+    },feedback);
+  }
   async function probe(device){
     if(locked()){showNotice('End the current run before using device diagnostics.',true);return;}
+    $('pairing-result').hidden=true;
     await diagnostic(async()=>{
       const body=connectionGuard(device);let data;
       try{data=await fetchApi('/api/probe',body);}catch(error){deviceProbe[device]={key:JSON.stringify(project.hardware[device]),label:'Read failed'};renderDevices();throw error;}
-      deviceProbe[device]={key:JSON.stringify(project.hardware[device]),label:'Read completed'};renderDevices();
+      const mismatch=data.address_matches===false||data.type_matches_expected===false;
+      const label=mismatch?'Check device identity':data.values?.error_raw?'Device error':'Read completed';
+      deviceProbe[device]={key:JSON.stringify(project.hardware[device]),label};
+      renderDevices();
       UI.put($('diagnostic-summary'),UI.lines((data.warnings||[]).map(UI.system)));UI.put($('api-status'),'Read-only query completed. Pumping was not started.');UI.put($('diagnostic-output'),JSON.stringify(data,null,2));showNotice((device==='pump'?'Pump':'Valve')+' read-only query completed.');
     });
   }
   async function stopPump(){if(hardwareActive()){await stopHardware();return;}await diagnostic(async()=>{const body=connectionGuard('pump');await getApiInfo();let data;try{data=await fetchApi('/api/stop',{port:body.port,address:body.address,baudrate:body.baudrate},true);}catch(error){const sent=error.responseData&&error.responseData.command_may_have_executed;if(sent===false){error.message='No STOP write was sent. Device status still requires confirmation. '+error.message;}else if(sent!==true&&error.status>=400&&error.status<500){error.message='The service did not accept the stop request. No STOP write was sent; device status still requires confirmation. '+error.message;}else{error.message='STOP acknowledgement is unconfirmed. The device may have received the command; status is unknown and the command was not retried. '+error.message;}manualStopWarning=error.message;renderGlobalRunState();throw error;}UI.put($('diagnostic-output'),JSON.stringify(data,null,2));if(HARDWARE_STATES.includes(data.state)){hardwareStopRequested=true;acceptHardwareStatus(data);chooseTab('devices');queueHardwarePoll();showNotice('The service is handling the hardware stop request. Physical stop still requires confirmation.');}else{manualStopWarning=data.physical_stop_confirmed?'':'STOP was processed. Physical stop is unconfirmed; check the devices.';showNotice(data.physical_stop_confirmed?'The service reports physical stop confirmation.':manualStopWarning,!data.physical_stop_confirmed);renderGlobalRunState();}});}
 
+  function renderHardwareReadbacks(data,snapshot){
+    const uncertain=['unknown','fault','stopped','stopping'].includes(data.state);
+    const active=['running','preflight'].includes(data.state);
+    const readback=$('hardware-active-port');
+    readback.classList.toggle('unconfirmed',uncertain);
+    UI.put(readback,uncertain?'Readback unconfirmed':
+      Number.isInteger(data.valvePort)?UI.raw(portName(data.valvePort,snapshot)):'Awaiting readback');
+    const status=$('readback-status');
+    status.hidden=!active&&!uncertain;
+    status.classList.toggle('unconfirmed',uncertain);
+    for(const device of ['pump','valve']){
+      const age=data[device+'AgeSeconds'];
+      const value=Number.isFinite(age)&&age>=0?msg('{0} s',fmt(age)):'Awaiting readback';
+      UI.put($(device+'-age'),uncertain?'Unconfirmed':value);
+    }
+    const sleep=$('sleep-protection');
+    sleep.hidden=!active||typeof data.sleepProtected!=='boolean';
+    UI.put(sleep,data.sleepProtected?'Idle sleep blocked':'Idle sleep protection off');
+  }
   function renderHardwareState(){
     const data=hardwareStatus;if(!data)return;
     const titles={idle:'No active hardware run',preflight:'Checking devices and initial positions',running:'Hardware run in progress',stopping:'Stop requested · Awaiting service readback',completed:'Completed — position-based estimate',stopped:'Hardware run stopped · No automatic resume',fault:'Hardware run fault',unknown:'Hardware status unknown · Commands not retried'};
@@ -578,8 +772,7 @@
     UI.put($('hardware-run-state'),titles[data.state]||titles.unknown);
     UI.put($('hardware-current-route'),step?routeDescription(step,snapshot):data.projectSnapshot?UI.raw(snapshot.name):'No active protocol snapshot');
     UI.put($('hardware-current-phase'),data.state==='unknown'?'Status unknown':data.state==='stopped'||data.state==='stopping'?'Stop requested':data.state==='fault'?'Fault':phases[data.phase]||'—');
-    UI.put($('hardware-active-port'),['unknown','fault','stopped','stopping'].includes(data.state)?'Readback unconfirmed':
-      Number.isInteger(data.valvePort)?portName(data.valvePort,snapshot):'Awaiting readback');
+    renderHardwareReadbacks(data,snapshot);
     if(data.state==='running'&&['delivery','pulse_on','pulse_off'].includes(data.phase)&&data.deliveryStage){
       UI.put($('hardware-current-phase'),msg('{0} · {1}',UI.system(phases[data.phase]),UI.system(data.deliveryStage==='formal'?'New reagent delivery':'Line displacement')));
     }
@@ -591,14 +784,15 @@
     const pulsed=snapshot.steps.some(isPulsed);
     const warning=data.warning&&(data.warning!==LOW_FLOW_WARNING||pulsed)?data.warning:'';
     UI.put($('hardware-warning'),warning);$('hardware-warning').hidden=!warning;
-    UI.put($('hardware-error'),data.error?UI.report(typeof data.error==='string'?data.error:JSON.stringify(data.error)):'');$('hardware-error').hidden=!data.error;
+    UI.put($('hardware-error'),data.error?faultMessage(data):'');$('hardware-error').hidden=!data.error;
     const lines=[];
     if(data.projectSnapshot)lines.push(msg('Protocol (service snapshot): {0}',snapshot.name));
     if(Number.isFinite(data.elapsedSeconds))lines.push(msg('Elapsed hardware time: {0}',clock(data.elapsedSeconds)));
     if(data.action)lines.push(msg('Current action: {0}',data.phase==='wait'?UI.raw(data.action):UI.system(data.action)));
     if(data.phase)lines.push(msg('Current phase: {0}',UI.system(phases[data.phase]||data.phase)));
-    if(Number.isInteger(data.valvePort))lines.push(msg('Valve position readback: {0}',portName(data.valvePort,snapshot)));
-    if(Number.isFinite(data.pumpPositionUl))lines.push(msg('Pump position readback: {0}',fmt(data.pumpPositionUl)+' µL'));
+    const historical=['unknown','fault','stopped','stopping'].includes(data.state);
+    if(Number.isInteger(data.valvePort))lines.push(msg(historical?'Last valve reading · {0}':'Valve position readback: {0}',portName(data.valvePort,snapshot)));
+    if(Number.isFinite(data.pumpPositionUl))lines.push(msg(historical?'Last pump reading · {0}':'Pump position readback: {0}',fmt(data.pumpPositionUl)+' µL'));
     if(Number.isFinite(data.formalVolumeUl))lines.push(msg('New reagent volume (position-derived): {0}',fmt(data.formalVolumeUl)+' µL'));
     if(Number.isFinite(data.displacedVolumeUl))lines.push(msg('Line displacement (position-derived): {0}',fmt(data.displacedVolumeUl)+' µL'));
     if(data.pulseIndex!=null)lines.push(msg('Pulse index (service readback): {0}',data.pulseIndex));
@@ -615,19 +809,55 @@
     lines.push('','Volumes are position-derived estimates, not flow measurements. Actual average flow requires calibration.');
     UI.put($('hardware-run-output'),UI.lines(lines));renderLocks();
   }
-  function acceptHardwareStatus(data){if(!data||!HARDWARE_STATES.includes(data.state))throw new Error('The hardware run state is not recognized.');if(data.runId&&hardwareStatus&&data.runId!==hardwareStatus.runId)hardwareStopRequested=false;if(hardwareStatus&&hardwareStatus.state==='unknown'&&['preflight','running'].includes(data.state))hardwareStopRequested=false;hardwareStatus=clone(data);if(['preflight','running','stopping'].includes(data.state)){monitorMode='hardware';renderMonitorMode();}if(['preflight','running','stopping'].includes(data.state))hardwareFollow=true;if(hardwareActive()&&run&&(run.running||run.paused))stopSimulation('An active hardware run was detected. Offline simulation was stopped; the two execution modes are mutually exclusive.');if(!hardwareActive()){hardwareFollow=false;if(hardwareTimer)clearTimeout(hardwareTimer);hardwareTimer=null;}renderHardwareState();}
-  function unknownHardwareStatus(error){monitorMode='hardware';renderMonitorMode();hardwareStatus=Object.assign({},hardwareStatus||{},{state:'unknown',error:error.message,physicalStopConfirmed:false});hardwareFollow=false;if(hardwareTimer)clearTimeout(hardwareTimer);hardwareTimer=null;renderHardwareState();showNotice('Hardware status is unknown. No command was retried. Read run status; request a stop and check the devices if needed.',true);}
+  function acceptHardwareStatus(data){
+    if(!data||!HARDWARE_STATES.includes(data.state))throw new Error('The hardware run state is not recognized.');
+    if(data.runId!==hardwareStatus?.runId||
+        hardwareStatus?.state==='unknown'&&['preflight','running'].includes(data.state)){
+      hardwareStopRequested=false;
+    }
+    if(data.state==='fault'||data.state==='stopped')showNotice('');
+    if(Boolean(data.recoveryRequired)!==recoveryRequired()||data.runId!==hardwareStatus?.runId||
+        data.state==='fault'&&hardwareStatus?.state!=='fault'){
+      clearDeviceChecks();
+      for(const name of ['routing','primed','pulsed'])$('ack-'+name).checked=false;
+      renderDevices();
+    }
+    if(!hardwareStatus||hardwareStatus.state==='unknown')UI.put($('api-status'),'Local service ready');
+    hardwareStatus=clone(data);
+    if(['preflight','running','stopping'].includes(data.state)){
+      monitorMode='hardware';
+      renderMonitorMode();
+      hardwareFollow=true;
+    }
+    if(hardwareActive()&&run&&(run.running||run.paused)){
+      stopSimulation('An active hardware run was detected. Offline simulation was stopped; the two execution modes are mutually exclusive.');
+    }
+    if(!hardwareActive()){
+      hardwareFollow=false;
+      if(hardwareTimer)clearTimeout(hardwareTimer);
+      hardwareTimer=null;
+    }
+    renderHardwareState();
+  }
+  function unknownHardwareStatus(error){
+    clearDeviceChecks();
+    renderDevices();
+    apiInfo=null; // A restarted local launcher issues a new session token.
+    UI.put($('api-status'),'The local service is not ready.');
+    monitorMode='hardware';renderMonitorMode();hardwareStatus=Object.assign({},hardwareStatus||{},{state:'unknown',error:error.message,physicalStopConfirmed:false});hardwareFollow=false;if(hardwareTimer)clearTimeout(hardwareTimer);hardwareTimer=null;renderHardwareState();showNotice('Hardware status is unknown. No command was retried. Read run status; request a stop and check the devices if needed.',true);}
   function cancelHardwarePoll(){hardwareEpoch++;if(hardwareTimer)clearTimeout(hardwareTimer);hardwareTimer=null;}
   async function readHardwareSnapshot(){const {response,data}=await readLocalJson('/api/run-status',{cache:'no-store'});if(!response.ok){const error=new Error(data&&data.error||'Could not read hardware run status.');error.status=response.status;error.responseData=data;throw error;}return data;}
-  async function initializeHardwareStatus(){if(location.protocol==='file:')return;hardwareDiscovering=true;UI.put($('hardware-run-state'),'Checking the local service for an existing hardware run…');renderLocks();try{acceptHardwareStatus(await readHardwareSnapshot());if(hardwareActive()){chooseTab('devices');showNotice('An existing hardware run was found. This page is monitoring its status; no start command was resent.');queueHardwarePoll();}}catch(error){unknownHardwareStatus(error);}finally{hardwareDiscovering=false;renderLocks();}}
+  async function initializeHardwareStatus(){if(location.protocol==='file:')return;hardwareDiscovering=true;UI.put($('hardware-run-state'),'Checking the local service for an existing hardware run…');renderLocks();try{acceptHardwareStatus(await readHardwareSnapshot());if(recoveryRequired()&&!hardwareActive()){chooseTab('setup');}if(hardwareActive()){chooseTab('devices');showNotice('An existing hardware run was found. This page is monitoring its status; no start command was resent.');queueHardwarePoll();}}catch(error){unknownHardwareStatus(error);}finally{hardwareDiscovering=false;renderLocks();}}
   function queueHardwarePoll(){if(!hardwareFollow||!hardwareActive()||hardwareTimer)return;const epoch=hardwareEpoch;hardwareTimer=setTimeout(async()=>{hardwareTimer=null;try{const data=await readHardwareSnapshot();if(epoch!==hardwareEpoch)return;acceptHardwareStatus(data);queueHardwarePoll();}catch(error){if(epoch===hardwareEpoch)unknownHardwareStatus(error);}},500);}
   async function startHardware(){
     if(location.protocol==='file:'){showNotice('Open Start_Microwell.cmd to start a hardware run.',true);return;}
-    if(locked()||apiBusy)return;inspected=true;if(renderValidation().errors.length){showNotice('Correct the protocol errors before starting hardware.',true);return;}
+    if(locked()||apiBusy)return;
+    if(recoveryRequired()){openRecovery();return;}
+    inspected=true;if(renderValidation().errors.length){showNotice('Correct the protocol errors before starting hardware.',true);return;}
     if(hardwareLimits().length){showNotice('Correct the hardware-only settings before starting a hardware run.',true);return;}
     const acknowledgements={routing:$('ack-routing').checked,primed:$('ack-primed').checked,pulsed:$('ack-pulsed').checked};if(!Object.values(acknowledgements).every(Boolean)){showNotice('Confirm all three checklist items before starting hardware.',true);return;}
     let dispatched=false;apiBusy=true;renderLocks();
-    try{connectionGuard('pump');connectionGuard('valve');await getApiInfo();cancelHardwarePoll();hardwareStarting=true;hardwareStopRequested=false;for(const id of ['routing','primed','pulsed'])$('ack-'+id).checked=false;renderLocks();monitorMode='hardware';chooseTab('run');dispatched=true;const data=await fetchApi('/api/run',{project:clone(project),acknowledgements},true);hardwareStarting=false;hardwareFollow=true;acceptHardwareStatus(data);showNotice('Hardware run submitted. Progress uses service readback; low-flow average delivery still requires calibration.');queueHardwarePoll();}
+    try{const mode=verifyConnections();await getApiInfo();cancelHardwarePoll();hardwareStarting=true;hardwareStopRequested=false;for(const id of ['routing','primed','pulsed'])$('ack-'+id).checked=false;renderLocks();monitorMode='hardware';chooseTab('run');dispatched=true;const data=await fetchApi('/api/run',{project:clone(project),acknowledgements,wiring:mode},true);hardwareStarting=false;hardwareFollow=true;acceptHardwareStatus(data);if(hardwareActive())showNotice('Hardware run submitted. Progress uses service readback; low-flow average delivery still requires calibration.');queueHardwarePoll();}
     catch(error){hardwareStarting=false;if(dispatched&&(error.status===409||!(error.status>=400&&error.status<500))){unknownHardwareStatus(error);}else{UI.put($('hardware-run-state'),'The hardware run was not started.');UI.put($('hardware-run-output'),error.responseData?JSON.stringify(error.responseData,null,2):error.message);showNotice(error.message,true);}}
     finally{apiBusy=false;renderLocks();}
   }
@@ -641,7 +871,14 @@
   $('view-active-run').addEventListener('click',()=>{const simActive=Boolean(run&&(run.running||run.paused));monitorMode=hardwareActive()||(!simActive&&(hardwareStatus||manualStopWarning))?'hardware':'simulation';chooseTab('run');});
   $('show-simulation').addEventListener('click',()=>{monitorMode='simulation';renderMonitorMode();});
   $('show-hardware').addEventListener('click',()=>{monitorMode='hardware';renderMonitorMode();});
-  document.querySelectorAll('input[name="bus-mode"]').forEach(input=>input.addEventListener('change',renderBusWarning));
+  document.querySelectorAll('input[name="bus-mode"]').forEach(input=>input.addEventListener('change',()=>{
+    clearDeviceChecks();
+    if(wiring()==='shared'&&project.hardware.usbPairing){
+      mutate(()=>{delete project.hardware.usbPairing;});
+    }
+    renderDevices();
+    renderLocks();
+  }));
   $('project-name').addEventListener('change',event=>mutate(()=>{project.name=event.target.value.trim();}));
   $('usable-capacity').addEventListener('change',event=>mutate(()=>{project.hardware.usableCapacityUl=event.target.value===''?null:Number(event.target.value);}));
   $('new-project').addEventListener('click',()=>{if(locked())return;const old=clone(project);mutate(()=>{project=Core.defaultProject();project.name=UI.display('New Microwell protocol');project.ports=old.ports;project.hardware=old.hardware;project.steps=[];selectedId=null;run=null;});renderRunState();showNotice('Created an empty protocol and retained the port settings. Use Undo to return.');});
@@ -650,14 +887,29 @@
   $('move-before').addEventListener('click',()=>moveStep(-1));$('move-after').addEventListener('click',()=>moveStep(1));
   $('duplicate-step').addEventListener('click',()=>{const index=project.steps.findIndex(s=>s.id===selectedId);if(index<0)return;mutate(()=>{const copy=clone(project.steps[index]);copy.id=uid();project.steps.splice(index+1,0,copy);selectedId=copy.id;});});
   $('delete-step').addEventListener('click',()=>{const index=project.steps.findIndex(s=>s.id===selectedId);if(index<0)return;mutate(()=>{project.steps.splice(index,1);selectedId=project.steps[Math.min(index,project.steps.length-1)]?.id||null;});});
-  function undo(){if(locked()||apiBusy||!undoStack.length)return;redoStack.push(JSON.stringify(project));project=JSON.parse(undoStack.pop());run=null;if(!project.steps.some(s=>s.id===selectedId))selectedId=project.steps[0]?.id||null;saveDraft();renderAll();renderRunState();}
-  function redo(){if(locked()||apiBusy||!redoStack.length)return;undoStack.push(JSON.stringify(project));project=JSON.parse(redoStack.pop());run=null;if(!project.steps.some(s=>s.id===selectedId))selectedId=project.steps[0]?.id||null;saveDraft();renderAll();renderRunState();}
+  function undo(){if(locked()||apiBusy||!undoStack.length)return;redoStack.push(JSON.stringify(project));clearDeviceChecks();project=JSON.parse(undoStack.pop());run=null;if(!project.steps.some(s=>s.id===selectedId))selectedId=project.steps[0]?.id||null;saveDraft();renderAll();renderRunState();}
+  function redo(){if(locked()||apiBusy||!redoStack.length)return;undoStack.push(JSON.stringify(project));clearDeviceChecks();project=JSON.parse(redoStack.pop());run=null;if(!project.steps.some(s=>s.id===selectedId))selectedId=project.steps[0]?.id||null;saveDraft();renderAll();renderRunState();}
   $('undo').addEventListener('click',undo);$('redo').addEventListener('click',redo);
   $('validate-plan').addEventListener('click',()=>{inspected=true;renderValidation();});$('run-simulation').addEventListener('click',startSimulation);$('pause-simulation').addEventListener('click',togglePause);$('stop-simulation').addEventListener('click',stopSimulation);
   $('export-log').addEventListener('click',()=>{if(lastRecord)download('microwell-simulation-'+lastRecord.id+'.json',JSON.stringify(lastRecord,null,2));});
-  for(const device of ['pump','valve'])for(const key of ['port','address','baud'])$(device+'-'+key).addEventListener('change',event=>mutate(()=>{project.hardware[device][key==='baud'?'baudrate':key]=key==='port'?event.target.value.trim():Number(event.target.value);}));
+  for(const device of ['pump','valve']){
+    for(const key of ['port','address','baud']){
+      $(device+'-'+key).addEventListener('change',event=>mutate(()=>{
+        const field=key==='baud'?'baudrate':key;
+        const value=key==='port'?event.target.value.trim():Number(event.target.value);
+        if(project.hardware[device][field]===value)return;
+        clearDeviceChecks();
+        delete project.hardware.usbPairing;
+        project.hardware[device][field]=value;
+      }));
+    }
+  }
+  $('pair-usb').addEventListener('click',pairUsb);
+  $('open-recovery').addEventListener('click',openRecovery);
+  $('ack-recovery').addEventListener('change',renderLocks);
+  $('recover-hardware').addEventListener('click',recoverHardware);
   $('refresh-ports').addEventListener('click',refreshPorts);$('probe-pump').addEventListener('click',()=>probe('pump'));$('probe-valve').addEventListener('click',()=>probe('valve'));$('stop-pump').addEventListener('click',stopPump);
-  $('run-hardware').addEventListener('click',startHardware);$('stop-hardware').addEventListener('click',stopHardware);$('refresh-hardware').addEventListener('click',refreshHardware);$('export-hardware-log').addEventListener('click',()=>{if(hardwareStatus)download('microwell-hardware-'+filename(hardwareStatus.runId||'status')+'.json',JSON.stringify({format:'microwell-hardware-log',softwareVersion:'0.1.3',exportedAt:new Date().toISOString(),status:hardwareStatus},null,2));});
+  $('run-hardware').addEventListener('click',startHardware);$('stop-hardware').addEventListener('click',stopHardware);$('refresh-hardware').addEventListener('click',refreshHardware);$('export-hardware-log').addEventListener('click',()=>{if(hardwareStatus)download('microwell-hardware-'+filename(hardwareStatus.runId||'status')+'.json',JSON.stringify({format:'microwell-hardware-log',softwareVersion:'0.1.4',exportedAt:new Date().toISOString(),status:hardwareStatus},null,2));});
   document.addEventListener('keydown',event=>{if(event.target.matches('input,textarea,select'))return;if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'){event.preventDefault();if(event.shiftKey)redo();else undo();}else if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();exportProject();}});
   window.addEventListener('beforeunload',event=>{if(locked()||unsaved){event.preventDefault();event.returnValue='';}});
   function switchLanguage(language){

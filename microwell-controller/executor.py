@@ -6,6 +6,7 @@ homing, refill inside a dose, or catch-up burst when communication runs late.
 from __future__ import annotations
 
 from copy import deepcopy
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import math
 import threading
@@ -14,8 +15,13 @@ import uuid
 
 import hardware
 from modbus import RTUClient
+from power_guard import PowerGuard
+from run_record import RunRecord
 
 ACTIVE = {"preflight", "running", "stopping"}
+MONITOR_INTERVAL = 0.5
+RECOVERY_NOTICE = "A previous hardware run was interrupted. Verify both devices before restarting."
+STORAGE_ERROR = "The recovery record could not be updated. Check local storage."
 WARNING = "Below 60 µL/min, delivery is pulsed and may be unstable. The set rate is a time average."
 
 
@@ -48,6 +54,27 @@ def register_rate(value, name):
     return rate
 
 
+def validate_connection(config, wiring=None):
+    if not isinstance(config, dict):
+        raise ValueError("Specify a serial port for both devices.")
+    for device in ("pump", "valve"):
+        entry = config.get(device)
+        if not isinstance(entry, dict) or not isinstance(entry.get("port"), str) or not entry["port"].strip():
+            raise ValueError("Specify a serial port for both devices.")
+        # Construction validates connection parameters without opening a port.
+        RTUClient(entry["port"], entry.get("address"), entry.get("baudrate", 9600))
+    pump, valve = config["pump"], config["valve"]
+    same = pump["port"].strip().casefold() == valve["port"].strip().casefold()
+    if wiring not in (None, "isolated", "shared"):
+        raise ValueError("Select the current RS485 wiring arrangement first.")
+    if same and (wiring == "isolated" or config.get("usbPairing") is not None):
+        raise ValueError("Select two different serial ports for the USB adapters.")
+    if wiring == "shared" and not same:
+        raise ValueError("A shared bus requires the same serial port and baud rate, with different device addresses.")
+    if same and (pump["address"] == valve["address"] or pump.get("baudrate", 9600) != valve.get("baudrate", 9600)):
+        raise ValueError("Pump and valve on a shared bus must use different addresses and the same baud rate.")
+
+
 def validate_project(project, acknowledgements):
     """Server-side validation; never accepts client-supplied hardware commands."""
     if not isinstance(acknowledgements, dict) or any(acknowledgements.get(k) is not True for k in ("routing", "primed", "pulsed")):
@@ -58,16 +85,7 @@ def validate_project(project, acknowledgements):
     if not isinstance(config, dict) or config.get("capacityUl") != 250:
         raise ValueError("Only this 250 µL device configuration is supported.")
     capacity = number(config.get("usableCapacityUl"), "Usable capacity", 0.000001, 250)
-    for device in ("pump", "valve"):
-        entry = config.get(device)
-        if not isinstance(entry, dict) or not isinstance(entry.get("port"), str) or not entry["port"].strip():
-            raise ValueError("Specify a serial port for both devices.")
-        # Transport constructor validates address, baud and port without opening it.
-        RTUClient(entry["port"], entry.get("address"), entry.get("baudrate", 9600))
-    pump, valve = config["pump"], config["valve"]
-    if pump["port"].strip().casefold() == valve["port"].strip().casefold():
-        if pump["address"] == valve["address"] or pump.get("baudrate", 9600) != valve.get("baudrate", 9600):
-            raise ValueError("Pump and valve on a shared bus must use different addresses and the same baud rate.")
+    validate_connection(config)
     entries = project.get("ports")
     if not isinstance(entries, list) or len(entries) != 8:
         raise ValueError("All eight physical ports are required.")
@@ -144,29 +162,40 @@ class SerialDriver:
     def __init__(self, config):
         self.config = config
 
+    @contextmanager
     def client(self, device):
         d = self.config[device]
-        return RTUClient(d["port"], d["address"], d.get("baudrate", 9600))
+        try:
+            with RTUClient(d["port"], d["address"], d.get("baudrate", 9600)) as bus:
+                yield bus
+        except hardware.HardwareError as exc:
+            exc.device = device
+            raise
+
+    def _check_identity(self, bus, device):
+        address, _, kind, _, error = bus.read_registers(0x001B, 5)
+        match = kind >> 8 == 2 if device == "pump" else kind == 8
+        if address != self.config[device]["address"] or not match:
+            raise ExecutionError(device + " address or type mismatch. Check the USB adapters.")
+        if error:
+            raise ExecutionError(f"{device} error register: 0x{error:04X}.")
 
     def identify(self):
-        for device, expected in (("pump", 2), ("valve", 8)):
+        hardware.verify_pairing(self.config)
+        for device in ("pump", "valve"):
             with self.client(device) as bus:
-                address, _, kind, _, error = bus.read_registers(0x001B, 5)
-            match = kind >> 8 == expected if device == "pump" else kind == expected
-            if address != self.config[device]["address"] or not match or error != 0:
-                raise ExecutionError(device + " address, type, or error readback does not meet preflight requirements. No run was started.")
+                self._check_identity(bus, device)
 
     def state(self, device):
         with self.client(device) as bus:
             current, target = bus.read_registers(0x0003 if device == "pump" else 0x0001, 2)
-            error = bus.read_registers(0x001F, 1)[0]
-        if error:
-            raise ExecutionError(f"{device} error register: 0x{error:04X}.")
+            self._check_identity(bus, device)
         return current, target
 
     def select(self, port, check_cancel=None):
         port = number(port, "Valve port ID", 1, 8, whole=True)
         with self.client("valve") as bus:
+            self._check_identity(bus, "valve")
             if check_cancel is not None:
                 check_cancel()
             bus.write_register(0x0002, port)
@@ -176,6 +205,7 @@ class SerialDriver:
         register_rate(rate, "Instantaneous pump rate")
         check_cancel = check_cancel or (lambda: None)
         with self.client("pump") as bus:
+            self._check_identity(bus, "pump")
             check_cancel()
             bus.write_register(0x0007, int(rate // 60))
             # A STOP request received while the speed transaction was in flight
@@ -189,19 +219,33 @@ class SerialDriver:
 
 
 class Runner:
-    def __init__(self, driver_factory=SerialDriver, clock=time.monotonic):
+    def __init__(self, driver_factory=SerialDriver, clock=time.monotonic, storage=None):
         self.driver_factory, self.clock = driver_factory, clock
         self.lock = threading.RLock()
         self.cancel = threading.Event()
         self.thread = None
         self.started = 0
-        self.status = {"state": "idle", "events": [], "physicalStopConfirmed": False}
+        self.power = None
+        self.record = RunRecord(storage) if storage is not None else None
+        self.last_read = {}
+        self.status = self.idle_status()
+        if self.record and self.record.marker.exists():
+            self.status.update(state="fault", recoveryRequired=True, error=RECOVERY_NOTICE)
+
+    @staticmethod
+    def idle_status():
+        return {"state": "idle", "events": [], "physicalStopConfirmed": False,
+                "recoveryRequired": False, "sleepProtected": False}
 
     def snapshot(self):
         with self.lock:
             result = deepcopy(self.status)
+            now = self.clock()
+            for device in ("pump", "valve"):
+                last = self.last_read.get(device)
+                result[device + "AgeSeconds"] = None if last is None else max(0, now - last)
             if result["state"] in ACTIVE:
-                result["elapsedSeconds"] = max(0, self.clock() - self.started)
+                result["elapsedSeconds"] = max(0, now - self.started)
             return result
 
     def update(self, **values):
@@ -210,16 +254,78 @@ class Runner:
 
     def event(self, message, **values):
         with self.lock:
-            self.status["events"].append({"time": datetime.now(timezone.utc).isoformat(), "elapsedSeconds": self.clock() - self.started, "message": message, **values})
+            entry = {"time": datetime.now(timezone.utc).isoformat(), "elapsedSeconds": self.clock() - self.started, "message": message, **values}
+            self.status["events"].append(entry)
             if len(self.status["events"]) > 1000:
                 self.status["events"].pop(0)
                 self.status["eventsTruncated"] = True
+        if self.record:
+            try:
+                self.record.append(entry)
+            except OSError:
+                # A log failure during fault handling must not mask STOP results.
+                self.update(storageError=STORAGE_ERROR)
+
+    def _acquire(self):
+        if not self.record:
+            return
+        try:
+            self.record.acquire()
+        except BlockingIOError as exc:
+            raise ExecutionError("The serial adapter is being used by another run.") from exc
+        except OSError as exc:
+            raise ExecutionError(STORAGE_ERROR) from exc
+
+    def _release(self):
+        if self.record:
+            try:
+                self.record.release()
+            except OSError:
+                self.update(storageError=STORAGE_ERROR)
+
+    def _require_inactive(self):
+        if self.status["state"] in ACTIVE or (self.thread is not None and self.thread.is_alive()):
+            raise ExecutionError("A hardware run is already active.")
+
+    def recover(self, config, wiring, confirmed):
+        """Clear the latch after human confirmation and fresh, read-only checks."""
+        if confirmed is not True:
+            raise ValueError("Confirm physical stop, routing and zero position before recovery.")
+        validate_connection(config, wiring)
+        with self.lock:
+            self._require_inactive()
+            if not self.status.get("recoveryRequired"):
+                raise ExecutionError("No interrupted run requires recovery.")
+            self._acquire()
+            try:
+                driver = self.driver_factory(config)
+                driver.identify()
+                expected = None
+                for attempt in range(2):
+                    if attempt:
+                        time.sleep(0.06)  # The interrupted run's cancel flag stays set.
+                    if driver.state("pump") != (0, 0):
+                        raise ExecutionError("Both current and target pump positions must be 0 µL before starting. Complete fluid-path preparation and zeroing first.")
+                    current, target = driver.state("valve")
+                    if current != target or not 1 <= current <= 8 or (expected is not None and expected != current):
+                        raise ExecutionError("The initial valve position has not been confirmed.")
+                    expected = current
+                if self.record:
+                    self.record.complete()
+                self.last_read.clear()
+                self.status = self.idle_status()
+                return self.snapshot()
+            finally:
+                self._release()
 
     def start(self, project, acknowledgements):
         candidate = validate_project(project, acknowledgements)
         with self.lock:
-            if self.status["state"] in ACTIVE or (self.thread is not None and self.thread.is_alive()):
-                raise ExecutionError("A hardware run is already active.")
+            self._require_inactive()
+            if self.status.get("recoveryRequired") or (self.record and self.record.marker.exists()):
+                self.status["recoveryRequired"] = True
+                raise ExecutionError("Recovery is required before starting another run.")
+            self.last_read.clear()
             self.cancel.clear()
             self.started = self.clock()
             self.status = {"state": "preflight", "runId": str(uuid.uuid4()), "stepId": None,
@@ -227,6 +333,7 @@ class Runner:
                            "valvePort": None, "pumpPositionUl": None, "formalVolumeUl": 0,
                            "displacedVolumeUl": 0, "pulseIndex": 0, "warning": WARNING,
                            "error": None, "stopAcknowledged": None, "physicalStopConfirmed": False,
+                           "recoveryRequired": False, "sleepProtected": False,
                            "projectSnapshot": candidate, "events": [], "mode": "hardware-position-derived"}
             self.thread = threading.Thread(target=self._execute, args=(candidate,), daemon=True)
             try:
@@ -261,6 +368,10 @@ class Runner:
     def check_cancel(self):
         if self.cancel.is_set():
             raise Cancelled("Stopped by the user. Incomplete steps will not resume automatically.")
+        if self.power:
+            self.power.check()
+        if self.status.get("storageError"):
+            raise ExecutionError(STORAGE_ERROR)
 
     def wait(self, seconds):
         if self.cancel.wait(max(0, seconds)):
@@ -269,6 +380,8 @@ class Runner:
     def _execute(self, project):
         driver = None
         motion_attempted = False
+        armed = False
+        valve_port = None
         position = 0
         dose_before, displaced_before = 0, 0
         names = {p["id"]: p["name"] for p in project["ports"]}
@@ -276,21 +389,57 @@ class Runner:
         def label(pid):
             return f"P{pid} · {names[pid]}"
 
-        def stable(device, target, timeout, progress=None):
+        def read_state(device):
+            self.check_cancel()
+            try:
+                current, target = driver.state(device)
+            except (hardware.HardwareError, OSError, ExecutionError) as exc:
+                exc.device = device
+                raise
+            self.check_cancel()
+            with self.lock:
+                self.last_read[device] = self.clock()
+                if device == "pump":
+                    self.status["pumpPositionUl"] = current
+                else:
+                    self.status["valvePort"] = current if 1 <= current <= 8 else None
+            return current, target
+
+        def check_valve():
+            if read_state("valve") != (valve_port, valve_port):
+                self.update(faultDevice="valve")
+                raise ExecutionError("The valve position changed or could not be verified. Further actions were cancelled.")
+
+        def hold(seconds):
+            # Include monitoring overhead in the existing wait, never queue a
+            # second pump command to compensate for a late transaction.
+            deadline = self.clock() + seconds
+            while True:
+                remaining = deadline - self.clock()
+                if remaining <= 0:
+                    break
+                if remaining <= MONITOR_INTERVAL:
+                    self.wait(remaining)
+                    self.check_cancel()
+                    return
+                self.wait(MONITOR_INTERVAL)
+                if read_state("pump") != (position, position):
+                    raise ExecutionError("The pump position changed while waiting. Further actions were cancelled.")
+                check_valve()
+
+        def stable(device, target, timeout, progress=None, monitor_valve=False):
             deadline, count = self.clock() + timeout, 0
             while True:
-                self.check_cancel()
-                current, commanded = driver.state(device)
-                self.check_cancel()
-                if device == "pump":
-                    self.update(pumpPositionUl=current)
-                else:
-                    self.update(valvePort=current if 1 <= current <= 8 else None)
+                current, commanded = read_state(device)
+                if monitor_valve and self.clock() - self.last_read["valve"] >= MONITOR_INTERVAL:
+                    check_valve()
                 if progress:
                     progress(current)
                 if current == target and commanded == target:
                     count += 1
                     if count >= 2:
+                        if monitor_valve:
+                            check_valve()
                         return
                 else:
                     count = 0
@@ -299,27 +448,30 @@ class Runner:
                 self.wait(0.06)
 
         def select(pid):
+            nonlocal valve_port
             self.check_cancel()
             # Pump may not be moved during a valve transition.
             stable("pump", position, 3)
             self.update(action="Select " + label(pid), phase="select")
-            current, target = driver.state("valve")
+            current, target = read_state("valve")
             self.check_cancel()
             if current != pid or target != pid:
                 driver.select(pid, check_cancel=self.check_cancel)
             stable("valve", pid, 8)
+            valve_port = pid
             self.event("Valve position readback matched: " + label(pid), portId=pid)
 
         def move(target, rate, progress=None):
             nonlocal position, motion_attempted
             self.check_cancel()
-            current, pending = driver.state("pump")
+            current, pending = read_state("pump")
             self.check_cancel()
             if current != position or pending != position:
                 raise ExecutionError("Pump position does not match the expected position. The next move was not started.")
+            check_valve()
             motion_attempted = True  # A failed write may nevertheless have reached the device.
             driver.move(target, rate, check_cancel=self.check_cancel)
-            stable("pump", target, abs(target - position) / rate * 60 + 8, progress)
+            stable("pump", target, abs(target - position) / rate * 60 + 8, progress, monitor_valve=True)
             position = target
 
         def rinse(source, waste, volume, intake, output, cycles, phase):
@@ -333,19 +485,33 @@ class Runner:
                 self.event(f"{phase} cycle {cycle + 1} completed", volumeUl=volume, portId=waste)
 
         try:
+            self._acquire()
+            if self.record and self.record.marker.exists():
+                armed = True
+                raise ExecutionError(RECOVERY_NOTICE)
+            self.power = PowerGuard()
+            self.update(sleepProtected=self.power.start())
             self.check_cancel()
             driver = self.driver_factory(project["hardware"])
             self.check_cancel()
             driver.identify()
             self.check_cancel()
             # No automatic Home; the operator prepares and verifies the empty position.
-            if driver.state("pump") != (0, 0):
+            if read_state("pump") != (0, 0):
                 raise ExecutionError("Both current and target pump positions must be 0 µL before starting. Complete fluid-path preparation and zeroing first.")
             stable("pump", 0, 3)
-            vc, vt = driver.state("valve")
+            vc, vt = read_state("valve")
             if vc != vt or not 1 <= vc <= 8:
                 raise ExecutionError("The initial valve position has not been confirmed.")
             stable("valve", vc, 3)
+            valve_port = vc
+            if self.record:
+                try:
+                    self.record.begin(self.status["runId"])
+                except OSError as exc:
+                    armed = self.record.marker.exists()
+                    raise ExecutionError(STORAGE_ERROR) from exc
+            armed = True
             with self.lock:
                 self.check_cancel()
                 self.status["state"] = "running"
@@ -355,7 +521,7 @@ class Runner:
                 self.update(stepId=step["id"], pulseIndex=0, deliveryStage=None)
                 if step["type"] == "wait":
                     self.update(action=step.get("label", "Wait"), phase="wait")
-                    self.wait(step["durationSec"])
+                    hold(step["durationSec"])
                 elif step["type"] == "wash":
                     rinse(step["washPort"], step["wastePort"], int(step["volumeUl"]), step["aspirateFlowUlMin"], step["flowUlMin"], int(step["cycles"]), "wash")
                 else:
@@ -389,20 +555,30 @@ class Runner:
                             if remaining < 0:
                                 self.event("Communication or motion exceeded the target cycle time. No catch-up pulse was sent; the actual average rate may be lower.", latenessSeconds=-remaining, pulseIndex=pulse_index)
                             self.update(action="Between pulses; no refill", phase="pulse_off")
-                            self.wait(max(0, remaining))
+                            hold(max(0, remaining))
                             self.event("Pulse cycle completed", pulseIndex=pulse_index, commandedVolumeUl=amount, elapsedCycleSeconds=self.clock() - cycle_start)
                     else:
                         self.update(action="Continuous delivery to " + label(step["chipPort"]), phase="delivery")
                         move(0, flow, progress)
                     dose_before += step["volumeUl"]
                     displaced_before += step["transitionUl"]
+                if read_state("pump") != (position, position):
+                    raise ExecutionError("The pump position changed while waiting. Further actions were cancelled.")
+                check_valve()
                 self.event("Step completed (position readback)", stepId=step["id"])
             with self.lock:
                 self.check_cancel()
+                if self.record:
+                    try:
+                        self.record.complete()
+                    except OSError as exc:
+                        raise ExecutionError(STORAGE_ERROR) from exc
                 self.status.update(state="completed", action="Protocol completed (position readback). Actual delivery still requires verification.", phase="completed", elapsedSeconds=self.clock() - self.started)
             self.event("Hardware run completed. Actual flow-rate accuracy has not been verified.")
         except Exception as exc:
             cancelled = isinstance(exc, Cancelled)
+            if hasattr(exc, "device"):
+                self.update(faultDevice=exc.device)
             acknowledged = None
             if motion_attempted:
                 try:
@@ -414,5 +590,14 @@ class Runner:
                     acknowledged = False
                     self.event("STOP acknowledgement is unconfirmed. The command was not retried; check the devices.", error=str(stop_error))
             self.update(state="stopped" if cancelled else "fault", action="Further commands were cancelled. Physical stop requires confirmation.", error=str(exc), stopAcknowledged=acknowledged,
-                        physicalStopConfirmed=False, elapsedSeconds=self.clock() - self.started)
-            self.event(str(exc), interrupted=True)
+                        physicalStopConfirmed=False, recoveryRequired=armed, elapsedSeconds=self.clock() - self.started)
+            self.event(str(exc), interrupted=True, faultDevice=self.status.get("faultDevice"))
+        finally:
+            if self.power is not None:
+                try:
+                    self.power.close()
+                except RuntimeError as exc:
+                    self.event(str(exc))
+                self.power = None
+            self.update(sleepProtected=False)
+            self._release()

@@ -13,7 +13,7 @@
 <body>
   <div class="app-shell">
     <header class="app-header">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">μ</span><h1>Microwell Flow</h1><span class="version">v0.1.3</span></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">μ</span><h1>Microwell Flow</h1><span class="version">v0.1.4</span></div>
       <nav class="app-tabs" aria-label="Workspaces">
         <button class="tab active" type="button" data-tab="protocol" aria-current="page">Protocol</button>
         <button class="tab" type="button" data-tab="run">Run</button>
@@ -27,7 +27,7 @@
 
     <section id="active-run-strip" class="active-run-strip" aria-label="Current execution" hidden>
       <div><span id="global-mode" class="mode-label">Simulation</span><strong id="global-run-state" role="status"></strong></div>
-      <div class="run-strip-actions"><button id="view-active-run" type="button">View run</button><button id="stop-simulation" class="danger" type="button" disabled>Stop simulation</button><button id="stop-hardware" class="danger" type="button" disabled>Stop run</button></div>
+      <div class="run-strip-actions"><button id="view-active-run" type="button">View run</button><button id="open-recovery" type="button" hidden>Check devices</button><button id="stop-simulation" class="danger" type="button" disabled>Stop simulation</button><button id="stop-hardware" class="danger" type="button" disabled>Stop run</button></div>
     </section>
     <p id="global-run-alert" class="notice error persistent-alert" role="alert" hidden></p>
     <div id="notice" class="notice" role="status" hidden></div>
@@ -98,6 +98,12 @@
           <div class="run-controls"><span class="mode-label">Hardware</span><button id="refresh-hardware" type="button">Refresh run status</button></div>
           <div class="execution-state"><h3 id="hardware-run-state" class="run-context" role="status">No hardware run loaded</h3><p id="hardware-current-route" class="secondary">Device status has not been checked.</p><p id="hardware-current-phase" class="phase-label">—</p>
             <p class="live-port"><span>Valve port readback</span> <strong id="hardware-active-port">—</strong></p>
+            <div id="readback-status" class="readback-status" hidden>
+              <span>At the last update</span>
+              <span>Pump read age <strong id="pump-age">—</strong></span>
+              <span>Valve read age <strong id="valve-age">—</strong></span>
+              <span id="sleep-protection"></span>
+            </div>
             <div class="run-values"><div><span>New reagent estimate · Protocol total</span><strong id="hardware-volume">—</strong><small>From pump position</small></div><div><span>Elapsed time</span><strong id="hardware-elapsed">—</strong></div><div><span>Target average flow</span><strong id="hardware-average-flow">—</strong></div></div>
             <p id="hardware-displacement" class="secondary small"></p>
           </div>
@@ -112,12 +118,25 @@
         <div class="setup-grid">
           <section aria-labelledby="port-map-heading"><h3 id="port-map-heading">Port map</h3><table class="port-table"><thead><tr><th scope="col">Port</th><th scope="col">Name</th><th scope="col">Role</th></tr></thead><tbody id="port-grid"></tbody></table><p class="secondary small">Names may use any language. Steps keep their physical port IDs.</p><details class="setup-details"><summary>Usable pump capacity</summary><label for="usable-capacity">Usable capacity (µL)</label><input id="usable-capacity" type="number" min="0.001" max="250" step="any" data-edit><p class="secondary small">Maximum 250 µL. Each infusion must fit target + displacement in one fill; no refill within a step. Verify the usable stroke on the device.</p></details></section>
           <section aria-labelledby="connection-heading"><div class="section-heading"><h3 id="connection-heading">Connection</h3><button type="button" id="refresh-ports">List serial ports</button></div><p id="api-status" class="secondary small" role="status">Device access requires the local launcher.</p><datalist id="available-ports"></datalist>
-            <div class="device-forms">
-              <section class="device-form"><div class="section-heading"><h3>Pump</h3><span id="pump-probe-state" class="secondary small">Not checked</span></div><div class="device-fields"><label>Serial port<input id="pump-port" list="available-ports" placeholder="e.g. COM3" autocomplete="off" data-edit></label><label>Address<input id="pump-address" type="number" min="1" max="247" data-edit></label></div><button type="button" id="probe-pump">Read pump status</button></section>
-              <section class="device-form"><div class="section-heading"><h3>Valve</h3><span id="valve-probe-state" class="secondary small">Not checked</span></div><div class="device-fields"><label>Serial port<input id="valve-port" list="available-ports" placeholder="e.g. COM4" autocomplete="off" data-edit></label><label>Address<input id="valve-address" type="number" min="1" max="247" data-edit></label></div><button type="button" id="probe-valve">Read valve status</button></section>
-            </div>
             <fieldset class="bus-selection"><legend>RS485 wiring</legend><label><input type="radio" name="bus-mode" value="isolated"> Separate USB adapters, or one device connected</label><label><input type="radio" name="bus-mode" value="shared"> Shared adapter with different device addresses</label><p id="bus-warning" class="secondary small">Choose the actual wiring before reading devices. Addresses are never changed automatically.</p></fieldset>
-            <details class="setup-details"><summary>Connection details</summary><div class="device-fields"><label for="pump-baud">Pump baud rate<select id="pump-baud" data-edit><option value="9600">9600</option></select></label><label for="valve-baud">Valve baud rate<select id="valve-baud" data-edit><option value="9600">9600</option></select></label></div><p class="secondary small">8N1 · Initial address 128 must be checked on each device separately. Address 127 is not used.</p><dl class="device-facts"><dt>Pump</dt><dd>HC-ZS-2-250-A-P2-1-4-R</dd><dt>Valve</dt><dd>HC-JYF-X1-1.6-8-4-R</dd></dl></details>
+            <div class="pairing-tools" id="pairing-tools">
+              <button type="button" id="pair-usb" class="primary">Pair two USB adapters</button>
+              <p class="small secondary">Leave both serial ports blank to detect two USB adapters, or enter both ports. Pairing only reads device identities.</p>
+            </div>
+            <p id="pairing-result" class="small" role="status" hidden></p>
+            <div class="device-forms">
+              <section class="device-form"><div class="section-heading"><h3>Pump</h3><span id="pump-probe-state" class="secondary small">Not checked</span></div><div class="device-fields"><label>Serial port<input id="pump-port" list="available-ports" placeholder="e.g. COM3" autocomplete="off" data-edit></label><label>Address<input id="pump-address" type="number" min="1" max="247" data-edit></label></div><p id="pump-adapter" class="small secondary adapter-note" hidden></p><button type="button" id="probe-pump">Read pump status</button></section>
+              <section class="device-form"><div class="section-heading"><h3>Valve</h3><span id="valve-probe-state" class="secondary small">Not checked</span></div><div class="device-fields"><label>Serial port<input id="valve-port" list="available-ports" placeholder="e.g. COM4" autocomplete="off" data-edit></label><label>Address<input id="valve-address" type="number" min="1" max="247" data-edit></label></div><p id="valve-adapter" class="small secondary adapter-note" hidden></p><button type="button" id="probe-valve">Read valve status</button></section>
+            </div>
+            <section id="recovery-panel" class="run-checks" aria-labelledby="recovery-title" hidden>
+              <h3 id="recovery-title">Verify before unlocking</h3>
+              <p>Check the pump and valve connections above. If power failed during motion, follow the manufacturer’s reset procedure with a safe outlet first.</p>
+              <label><input id="ack-recovery" type="checkbox"> I verified both devices are stopped, the fluid path is safe and the pump is at zero.</label>
+              <button type="button" id="recover-hardware" class="primary" disabled>Verify and unlock</button>
+              <p class="small">This reads both devices. It does not home the pump or resume the interrupted run.</p>
+              <p id="recovery-feedback" role="alert" hidden></p>
+            </section>
+            <details class="setup-details"><summary>Connection details</summary><div class="device-fields"><label for="pump-baud">Pump baud rate<select id="pump-baud" data-edit><option value="9600">9600</option></select></label><label for="valve-baud">Valve baud rate<select id="valve-baud" data-edit><option value="9600">9600</option></select></label></div><p class="secondary small">8N1 · Check the actual device addresses before pairing. 128 is a placeholder. Address 127 is reserved.</p><dl class="device-facts"><dt>Pump</dt><dd>HC-ZS-2-250-A-P2-1-4-R</dd><dt>Valve</dt><dd>HC-JYF-X1-1.6-8-4-R</dd></dl></details>
             <details class="setup-details"><summary>Diagnostics &amp; manual stop</summary><p class="secondary small">Read status does not home, rotate the valve or pump fluid. STOP acknowledgement alone does not confirm physical stopping.</p><button type="button" id="stop-pump" class="danger">Send one pump STOP</button><p id="diagnostic-summary" class="secondary small" role="status"></p><details><summary>Raw device response</summary><pre id="diagnostic-output">No diagnostic query.</pre></details></details>
           </section>
         </div>

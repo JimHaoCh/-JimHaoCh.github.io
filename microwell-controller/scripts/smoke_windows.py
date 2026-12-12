@@ -77,7 +77,7 @@ def smoke(package_zip, arch, report):
             runtime = package / "runtime/python.exe"
             probe = (
                 "import sys,struct,json,platform,serial,serial.win32,serial.tools.list_ports;"
-                "import app,hardware,modbus,executor,http.server,webbrowser;"
+                "import app,hardware,modbus,executor,power_guard,run_record,http.server,webbrowser;"
                 "print(json.dumps({'python':platform.python_version(),'bits':struct.calcsize('P')*8,"
                 "'pyserial':serial.VERSION,'application':app.VERSION,'app_path':app.__file__,"
                 "'isolated':sys.flags.isolated,'sys_path':sys.path}))"
@@ -124,12 +124,17 @@ def smoke(package_zip, arch, report):
                     http_checks = {}
                     # /api/ports is deliberately not requested: only static
                     # files and info are necessary to prove the packaged UI.
-                    for path in ("/", "/style.css", "/core.js", "/i18n.js", "/app.js", "/api/info"):
+                    for path in ("/", "/style.css", "/core.js", "/i18n.js", "/app.js", "/api/info", "/api/run-status"):
                         with urllib.request.urlopen(origin + path, timeout=10) as response:
                             body = response.read()
                             if response.status != 200 or not body:
                                 raise RuntimeError("Missing HTTP resource: " + path)
                             http_checks[path] = {"status": response.status, "bytes": len(body), "content_type": response.headers.get("Content-Type")}
+                            if path == "/api/run-status":
+                                status = json.loads(body)
+                                if status["state"] != "idle" or status["recoveryRequired"] or status["sleepProtected"]:
+                                    raise RuntimeError("The isolated test service did not start idle.")
+                                http_checks[path]["idle"] = True
                             if path == "/":
                                 markup = body.decode("utf-8")
                                 if any(f'id="lang-{language}"' not in markup for language in ("en", "zh")) or any(

@@ -68,14 +68,25 @@ async function openPage(width = 1366, theme = 'light', options = {}) {
     if (url.pathname === '/api/info') {
       await json({ token: 'browser-fixture-token', hardware_execution_ready: true, hardware_validated: false }); return;
     }
-    if (url.pathname === '/api/ports') { await json({ ports: [] }); return; }
+    if (url.pathname === '/api/ports') { await json({ ports: options.ports || [] }); return; }
+    if (url.pathname === '/api/pair' && options.pairing) {
+      fixture.pairRequest = request.postDataJSON();
+      await json(options.pairing); return;
+    }
+    if (url.pathname === '/api/recover' && fixture.state.recoveryRequired) {
+      fixture.recoveryRequest = request.postDataJSON();
+      fixture.state = { state: 'idle', recoveryRequired: false, physicalStopConfirmed: false, events: [] };
+      await json(fixture.state); return;
+    }
     if (url.pathname === '/api/run') {
       const body = request.postDataJSON(); fixture.project = body.project;
+      fixture.wiring = body.wiring;
       assert.deepEqual(body.acknowledgements, { routing: true, primed: true, pulsed: true });
       if (fixture.loseStart) { await route.abort('failed'); return; }
       fixture.state = { state: 'running', runId: 'browser-fixture-run', phase: 'pulse_off',
         action: 'Between pulses; no refill', stepId: fixture.project.steps[0].id,
         elapsedSeconds: 192, valvePort: 1, pumpPositionUl: 98,
+        pumpAgeSeconds: 0.2, valveAgeSeconds: 0.4, sleepProtected: true, recoveryRequired: false,
         formalVolumeUl: 2, displacedVolumeUl: 20, pulseIndex: 22,
         physicalStopConfirmed: false, projectSnapshot: fixture.project, events: [] };
       await json(fixture.state); return;
@@ -136,9 +147,26 @@ async function configureAndReview(page) {
   await expandFor(page, '#valve-port'); await change(page, '#valve-port', 'COM4');
   const isolated = 'input[name="bus-mode"][value="isolated"]';
   await expandFor(page, isolated); await page.locator(isolated).check();
+  await reviewAndConfirm(page);
+}
+async function reviewAndConfirm(page) {
   await tab(page, 'protocol'); await page.locator('#review-run').click();
   assert(await page.locator('#review-panel').isVisible());
   for (const name of ['routing', 'primed', 'pulsed']) await page.locator('#ack-' + name).check();
+}
+
+// Both adapters report the same product. The valve enumerates first, so the
+// operator has to see the roles returned by the service rather than list order.
+function pairedAdapters() {
+  const adapter = (port, serial, location) => ({
+    port, serial_number: serial, location, vid: 1027, pid: 24577,
+    hardware_id: 'USB VID:PID=0403:6001 SER=' + serial + ' LOCATION=' + location
+  });
+  const valve = adapter('COM8', 'VALVE-B', '1-2.2');
+  const pump = adapter('COM12', 'PUMP-A', '1-2.1');
+  const ports = [valve, pump].map(item => ({ ...item, device: item.port, description: 'USB Serial Port' }));
+  const config = Core.defaultProject().hardware;
+  return { ports, pairing: { pump: { ...config.pump, ...pump }, valve: { ...config.valve, ...valve } } };
 }
 
 (async () => {
@@ -376,6 +404,80 @@ async function configureAndReview(page) {
         assert.equal(fixture.requests.filter(r => r.path === '/api/run').length, 1);
         assert.equal(fixture.requests.filter(r => r.path === '/api/run-stop').length, 1);
         await screenshot(page, 'run-stop-unconfirmed-' + width);
+      } finally { await context.close(); }
+    });
+
+    for (const width of [1366, 320]) await check('USB pairing and valve fault recovery at ' + width, async () => {
+      const adapters = pairedAdapters();
+      const { page, context, fixture } = await openPage(width, 'light', { ...adapters, language: 'default' });
+      const posts = () => fixture.requests.filter(r => r.method === 'POST').map(r => r.path);
+      try {
+        await tab(page, 'setup');
+        assert.deepEqual(posts(), [], 'Setup must not probe devices automatically');
+        await page.locator('#pair-usb').click();
+        await page.waitForFunction(() => MicrowellUI.getProject().hardware.usbPairing);
+        assert.deepEqual(posts(), ['/api/pair']);
+        assert.deepEqual(fixture.pairRequest.ports.slice().sort(), ['COM12', 'COM8']);
+        assert.equal(await page.locator('#pump-port').inputValue(), 'COM12');
+        assert.equal(await page.locator('#valve-port').inputValue(), 'COM8');
+        assert(await page.locator('[name="bus-mode"][value="isolated"]').isChecked());
+        await assertFit(page); await screenshot(page, 'usb-paired-' + width);
+
+        await reviewAndConfirm(page);
+        await page.locator('#run-hardware').click();
+        await page.waitForFunction(() => MicrowellUI.getHardwareStatus()?.state === 'running');
+        assert.equal(fixture.wiring, 'isolated');
+        assert.deepEqual(fixture.project.hardware.usbPairing, adapters.pairing);
+        await tab(page, 'run');
+        assert.match(await page.locator('#pump-age').innerText(), /0\.2\s*秒/);
+        assert.match(await page.locator('#valve-age').innerText(), /0\.4\s*秒/);
+        assert(await page.locator('#sleep-protection').isVisible());
+        await page.locator('#lang-en').click();
+        assert.match(await page.locator('#valve-age').innerText(), /0\.4\s*s/);
+        assert.match(await page.locator('#sleep-protection').innerText(), /idle sleep blocked/i);
+        assert.match(await page.locator('#hardware-active-port').innerText(), /P1/);
+        await assertFit(page);
+
+        // The last reported valve port still says P1. Losing communication must
+        // invalidate the visible readback and keep another hardware run locked.
+        fixture.state = { ...fixture.state, state: 'fault', error: 'The device response timed out or its frame is incomplete.',
+          recoveryRequired: true, sleepProtected: false, valveAgeSeconds: 9, stopAcknowledged: false };
+        await page.waitForFunction(() => MicrowellUI.getHardwareStatus()?.recoveryRequired);
+        assert.match(await page.locator('#hardware-active-port').innerText(), /unconfirmed/i);
+        assert.match(await page.locator('#valve-age').innerText(), /unconfirmed/i);
+        assert(await page.locator('#sleep-protection').isHidden());
+        assert(await page.locator('#pairing-result').evaluate(node => node.hidden), 'Old pairing confirmation must expire');
+        assert.doesNotMatch(await page.locator('body').innerText(), /hardware run submitted/i);
+        assert(await page.locator('#run-hardware').isDisabled());
+        await assertFit(page); await screenshot(page, 'usb-valve-fault-' + width);
+        await page.locator('#lang-zh').click();
+        if (width === 320) {
+          await page.reload();
+          await page.evaluate(() => MicrowellUI.whenReady());
+          assert(await page.locator('#run-hardware').isDisabled(), 'Reload must preserve the recovery lock');
+          assert.deepEqual(await page.evaluate(() => MicrowellUI.getProject().hardware.usbPairing), adapters.pairing);
+        }
+        await page.locator('#open-recovery').click();
+        await page.locator('[name="bus-mode"][value="isolated"]').check();
+        assert(await page.locator('#ack-recovery').isVisible());
+        assert(!(await page.locator('#ack-recovery').isChecked()));
+        assert(await page.locator('#recover-hardware').isDisabled());
+        await assertFit(page);
+        // Keep the sticky status bar at the top of the full-page capture.
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await screenshot(page, 'usb-recovery-' + width);
+        assert.deepEqual(posts(), ['/api/pair', '/api/run']);
+        await page.locator('#ack-recovery').check();
+        await page.locator('#recover-hardware').click();
+        await page.waitForFunction(() => MicrowellUI.getHardwareStatus()?.recoveryRequired === false);
+        assert.equal(fixture.recoveryRequest.confirmed, true);
+        assert.equal(fixture.recoveryRequest.wiring, 'isolated');
+        assert.equal(fixture.recoveryRequest.pump.port, 'COM12');
+        assert.equal(fixture.recoveryRequest.valve.port, 'COM8');
+        assert.deepEqual(fixture.recoveryRequest.usbPairing, adapters.pairing);
+        assert.deepEqual(posts(), ['/api/pair', '/api/run', '/api/recover'], 'Recovery must never replay a run');
+        assert.equal(await page.evaluate(() => MicrowellUI.getHardwareStatus().state), 'idle');
+        assert(await page.locator('#run-hardware').isEnabled());
       } finally { await context.close(); }
     });
 

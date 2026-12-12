@@ -1,4 +1,4 @@
-Microwell Controller v0.1.3 — Windows 可攜版
+Microwell Controller v0.1.4 — Windows 可攜版
 
 啟動
 1. 先將整個 ZIP 解壓縮。不要在 ZIP 預覽視窗中直接執行。
@@ -19,6 +19,13 @@ x86 為 32 位元程式；CI 於 64 位元 Windows 的 WOW64 環境執行，
 介面分為 Protocol（編輯）、Setup（設定）與 Run（監看）；孔名可保留中文。
 新介面沿用既有草稿、JSON 格式、孔位及參數；未確認的停止狀態跨頁保留。
 
+同一 Hub 上的兩支 USB–RS485 轉接器請選獨立接線。確認實際站號與鮑率後，
+在設備設定按「配對兩個 USB 轉接器」。只有兩個 USB 串列埠時可將兩欄留白，
+有其他設備時請指定兩個不同 COM。更換插孔後請重新配對。
+中斷後先人工確認停機、流路與歸零，再按「重新核對並解除鎖定」。
+若運轉中曾斷電，請先確認排液去向並依原廠要求復位。復原不會自動續跑。
+執行事件存於 %LOCALAPPDATA%\MicrowellFlow\runs。
+
 目前提供流程編輯、容量與流率檢查、平均低流率脈衝模擬、腳本匯入匯出，
 以及使用者明確啟動後的實機流程執行、串口診斷與幫浦停止。
 執行器可用，設備實測與流量校正尚未完成。
@@ -31,7 +38,7 @@ x86 為 32 位元程式；CI 於 64 位元 Windows 的 WOW64 環境執行，
 孔位名稱可在介面中自訂。Wash 至廢液只清洗幫浦與閥路徑，
 不會清洗通往晶片的管線；晶片入口置換需另行計算。
 
-Microwell_Controller_v0.1.3.html 為離線編輯／模擬版。
+Microwell_Controller_v0.1.4.html 為離線編輯／模擬版。
 需要串口診斷時請使用 Start_Microwell.cmd 啟動本機介面。
 
 BUILD_INFO.json 記錄版本、架構、來源 commit 及上游 runtime 雜湊。

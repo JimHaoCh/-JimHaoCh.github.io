@@ -20,6 +20,10 @@ class FakeHardware:
         self.calls.append(("ports",))
         return [{"port": "COM4", "description": "fake adapter"}]
 
+    def pair_adapters(self, pump, valve, ports):
+        self.calls.append(("pair", ports))
+        return {"pump": dict(pump, port=ports[1]), "valve": dict(valve, port=ports[0])}
+
     def read_snapshot(self, port, address, device, baudrate):
         self.calls.append(("read", port, address, device, baudrate))
         return {"device": device, "hardware_execution_ready": False, "values": {"reported_address": address}}
@@ -38,6 +42,11 @@ class FakeRunner:
 
     def snapshot(self):
         return dict(self.status)
+
+    def recover(self, config, wiring, confirmed):
+        self.calls.append(("recover", config, wiring, confirmed))
+        self.status.update(state="idle", recoveryRequired=False)
+        return self.snapshot()
 
     def start(self, project, acknowledgements):
         candidate = executor.validate_project(project, acknowledgements)
@@ -106,7 +115,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(info["hardware_execution_ready"])
         self.assertFalse(info["hardware_validated"])
-        self.assertEqual(info["version"], "0.1.3")
+        self.assertEqual(info["version"], "0.1.4")
         self.assertEqual(self.fake.calls, [])
         self.assertEqual(self.runner.calls, [])
 
@@ -121,6 +130,40 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertFalse(data["hardware_execution_ready"])
         self.assertEqual(self.fake.calls, [("read", "COM4", 128, "valve", 9600)])
+
+    def test_usb_pairing_is_explicit_and_unavailable_during_run(self):
+        config = self.run_payload()["project"]["hardware"]
+        payload = dict(pump=config["pump"], valve=config["valve"], ports=["COM5", "COM4"])
+        status, data = self.request("POST", "/api/pair", payload)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["pump"]["port"], "COM4")
+        self.runner.status["state"] = "running"
+        self.assertEqual(self.request("POST", "/api/pair", payload)[0], 409)
+        self.assertEqual(self.fake.calls, [("pair", ["COM5", "COM4"])])
+
+    def test_wiring_constraint_is_enforced_on_server_before_serial(self):
+        payload = self.run_payload()
+        payload["wiring"] = "shared"
+        self.assertEqual(self.request("POST", "/api/run", payload)[0], 400)
+        payload["project"]["hardware"]["valve"].update(port="com4", address=129)
+        payload["wiring"] = "isolated"
+        self.assertEqual(self.request("POST", "/api/run", payload)[0], 400)
+        self.assertEqual(self.fake.calls, [])
+        self.assertEqual(self.runner.calls, [])
+        payload["wiring"] = "shared"
+        self.assertEqual(self.request("POST", "/api/run", payload)[0], 200)
+
+    def test_recovery_uses_checked_connections_and_requires_valid_session(self):
+        config = self.run_payload()["project"]["hardware"]
+        self.runner.status.update(state="fault", recoveryRequired=True)
+        payload = dict(pump=config["pump"], valve=config["valve"], wiring="isolated", confirmed=True)
+        for endpoint in ("/api/recover", "/api/pair"):
+            self.assertEqual(self.request("POST", endpoint, payload, {"X-Microwell-Token": ""})[0], 403)
+            self.assertEqual(self.request("POST", endpoint, dict(payload, commands=[1]))[0], 400)
+        self.assertEqual(self.runner.calls, [])
+        self.assertEqual(self.request("POST", "/api/recover", payload)[1]["state"], "idle")
+        self.assertEqual(self.runner.calls, [("recover", {"pump": config["pump"], "valve": config["valve"]}, "isolated", True)])
+        self.assertEqual(self.fake.calls, [])
 
     def test_stop_ack_is_not_physical_confirmation(self):
         status, data = self.request("POST", "/api/stop", {"port": "COM4", "address": 128})

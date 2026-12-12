@@ -56,7 +56,7 @@ def download_pinned(item, cache):
     if not destination.exists():
         temporary = destination.with_name(destination.name + ".part")
         try:
-            request = urllib.request.Request(url, headers={"User-Agent": "Microwell-Build/0.1.3"})
+            request = urllib.request.Request(url, headers={"User-Agent": "Microwell-Build/0.1.4"})
             with urllib.request.urlopen(request, timeout=60) as response, temporary.open("wb") as output:
                 shutil.copyfileobj(response, output)
             if sha256(temporary) != item["sha256"]:
@@ -163,7 +163,8 @@ def build(arch, output_dir, cache_dir):
         extract_zip(serial_wheel, package / "vendor")
         app_dir = package / "app"
         app_dir.mkdir()
-        for filename in ("app.py", "hardware.py", "modbus.py", "executor.py", "README.md", "README_zh-TW.md", "requirements-hardware.txt"):
+        for filename in ("app.py", "hardware.py", "modbus.py", "executor.py", "power_guard.py", "run_record.py",
+                         "README.md", "README_zh-TW.md", "requirements-hardware.txt"):
             shutil.copy2(ROOT / filename, app_dir / filename)
         for directory in ("web", "docs", "examples"):
             shutil.copytree(ROOT / directory, app_dir / directory,
