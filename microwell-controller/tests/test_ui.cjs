@@ -231,7 +231,7 @@ test('actual pulsed UI holds piston and formal dose steady during off periods', 
   assert.equal(app.$('run-dose').textContent, '1 µL');
   assert.equal(app.$('run-piston').textContent, '99 µL');
   const record = app.getRecord();
-  assert.equal(record.softwareVersion, '0.1.4');
+  assert.equal(record.softwareVersion, '0.1.5');
   assert.equal(record.deliveryPlans[0].deliveryMode, 'pulsed');
   assert.equal(record.deliveryPlans[0].pulse.includesFinalOff, true);
   assert.ok(record.events.some(event => event.kind === 'warning' && /may be unstable/.test(event.message)));

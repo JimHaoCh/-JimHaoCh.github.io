@@ -65,6 +65,70 @@
     };
   }
 
+  function defaultTubing() {
+    return { innerDiameterMm: 0.8, commonCm: null, portsCm: {} };
+  }
+
+  function tubingPerCm(diameterMm) {
+    if (!finite(diameterMm) || diameterMm <= 0) return null;
+    // One centimetre is 10 mm, and 1 mm³ is 1 µL.
+    const perCm = Math.PI * (diameterMm / 2) ** 2 * 10;
+    return finite(perCm) && perCm > 0 ? perCm : null;
+  }
+
+  function segmentVolume(perCm, lengthCm) {
+    if (perCm === null || !finite(lengthCm) || lengthCm < 0) return null;
+    if (lengthCm === 0) return 0;
+    const volume = perCm * lengthCm;
+    return finite(volume) && volume > 0 ? volume : null;
+  }
+
+  function tubingVolumes(tubing, sourceId, outletId) {
+    const perCm = tubingPerCm(tubing?.innerDiameterMm);
+    const ports = tubing?.portsCm;
+    function branch(id) {
+      if (!object(ports) || !(integer(id) || typeof id === 'string') ||
+          !/^[1-8]$/.test(id) || !own(ports, id)) return null;
+      return segmentVolume(perCm, ports[id]);
+    }
+    function sum(a, b) {
+      return a !== null && b !== null && finite(a + b) ? a + b : null;
+    }
+    const source = branch(sourceId);
+    const common = segmentVolume(perCm, tubing?.commonCm);
+    const outlet = branch(outletId);
+    const intake = sum(source, common);
+    const delivery = sum(common, outlet);
+    // The common tube belongs to both phases, but is filled only once in the path total.
+    return { perCm, source, common, outlet, intake, delivery, total: sum(intake, outlet) };
+  }
+
+  function validateTubing(tubing, problem) {
+    if (!object(tubing) || !object(tubing.portsCm) ||
+        Object.keys(tubing.portsCm).some(key => !/^[1-8]$/.test(key))) {
+      problem('TUBING_PORTS', 'Tubing settings must include a port length map for P1–P8.');
+      return;
+    }
+    if (!finite(tubing.innerDiameterMm) || tubing.innerDiameterMm <= 0) {
+      problem('TUBING_DIAMETER', 'Tubing inner diameter must be a positive number in mm.');
+      return;
+    }
+    const lengths = Object.values(tubing.portsCm);
+    if ([tubing.commonCm, ...lengths].some(value => value != null && (!finite(value) || value < 0))) {
+      problem('TUBING_LENGTH', 'Tubing lengths must be nonnegative numbers in cm or blank.');
+      return;
+    }
+    const perCm = tubingPerCm(tubing.innerDiameterMm);
+    const common = segmentVolume(perCm, tubing.commonCm ?? 0);
+    const branches = lengths.map(length => segmentVolume(perCm, length ?? 0));
+    // Check the largest possible route, including ports not used by the current steps.
+    branches.sort((a, b) => b - a);
+    if (common === null || branches.includes(null) ||
+        !finite((branches[0] ?? 0) + common + (branches[1] ?? 0))) {
+      problem('TUBING_RANGE', 'Tubing volume is outside the supported numeric range.');
+    }
+  }
+
   function checkJsonTree(value) {
     const ancestors = new Set();
     let count = 0;
@@ -136,6 +200,7 @@
     }
     const hardware = object(project.hardware) ? project.hardware : {};
     if (!object(project.hardware)) problem('HARDWARE', 'Hardware settings are missing.');
+    if (own(hardware, 'tubing')) validateTubing(hardware.tubing, problem);
     for (const field of ['pumpModel', 'valveModel']) {
       if (typeof hardware[field] !== 'string' || !hardware[field].trim() || hardware[field].length > LIMITS.title) {
         problem('MODEL_NAME', 'Pump and valve model names must be valid text.');
@@ -486,5 +551,5 @@
 
   return Object.freeze({ FORMAT, VERSION, ROLES, BAUDRATES, LIMITS,
     PULSE_BASE_FLOW_UL_MIN, LOW_FLOW_WARNING, newId, portLabel, deliveryAt,
-    defaultProject, validate, hardwareStepIssues, compile, serialize, parse });
+    defaultProject, defaultTubing, tubingVolumes, validateTubing, validate, hardwareStepIssues, compile, serialize, parse });
 });

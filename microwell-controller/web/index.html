@@ -13,9 +13,10 @@
 <body>
   <div class="app-shell">
     <header class="app-header">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">μ</span><h1>Microwell Flow</h1><span class="version">v0.1.4</span></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">μ</span><h1>Microwell Flow</h1><span class="version">v0.1.5</span></div>
       <nav class="app-tabs" aria-label="Workspaces">
         <button class="tab active" type="button" data-tab="protocol" aria-current="page">Protocol</button>
+        <button class="tab" type="button" data-tab="tubing">Tubing</button>
         <button class="tab" type="button" data-tab="run">Run</button>
         <button class="tab" type="button" data-tab="setup">Setup</button>
       </nav>
@@ -111,6 +112,122 @@
           <p id="hardware-error" class="notice error" role="alert" hidden></p>
           <details class="monitor-details"><summary>Events &amp; position details</summary><div class="section-heading"><p class="secondary small">Volumes are position-derived estimates, not flow measurements.</p><button id="export-hardware-log" type="button" disabled>Export hardware log</button></div><pre id="hardware-run-output">Hardware progress uses service readback, not the simulation clock.</pre></details>
         </section>
+      </section>
+
+      <section id="tubing-panel" class="panel" aria-labelledby="tube-title" hidden>
+        <div class="section-heading tube-heading">
+          <div><h2 id="tube-title">Tubing &amp; dead volume</h2><p>Enter measured tubing lengths. Each port keeps its own length in this protocol.</p></div>
+          <div class="history-actions">
+            <button type="button" id="tube-undo" data-edit>Undo</button>
+            <button type="button" id="tube-redo" data-edit>Redo</button>
+            <button type="button" id="tube-back">Back to protocol</button>
+          </div>
+        </div>
+        <div id="tube-no-route" hidden>
+          <p>Assign a reagent and chip inlet, or a wash and waste port, in Setup to view a route.</p>
+          <button type="button" id="tube-setup">Open Setup</button>
+        </div>
+        <div id="tube-layout" class="tube-layout">
+          <section class="tube-editor" aria-label="Tube dimensions">
+            <div class="tube-selectors">
+              <label for="tube-route">Source port<select id="tube-route"></select></label>
+              <label for="tube-destination">Outlet port<select id="tube-destination"></select></label>
+            </div>
+            <div class="tube-diameter">
+              <label for="tube-id">PTFE inner diameter (mm)</label>
+              <input type="number" step="any" min="0" inputmode="decimal" id="tube-id" required data-edit aria-describedby="tube-rate tube-error">
+              <small id="tube-rate"></small>
+            </div>
+            <div class="tube-fields">
+              <div class="tube-grid tube-caption"><span>Segment</span><span>Length (cm)</span><span>Volume (µL)</span></div>
+              <div class="tube-grid leg-a">
+                <label for="tube-source"><b>A</b><span id="tube-source-label">Source line</span></label>
+                <input id="tube-source" type="number" inputmode="decimal" min="0" step="any" placeholder="—" data-edit aria-describedby="tube-error" aria-label="Source line (cm)">
+                <strong id="tube-source-volume"></strong>
+              </div>
+              <div class="tube-grid leg-b">
+                <label for="tube-common"><b>B</b><span id="tube-common-label">Common line</span></label>
+                <input id="tube-common" type="number" inputmode="decimal" min="0" step="any" placeholder="—" data-edit aria-describedby="tube-error" aria-label="Common line (cm)">
+                <strong id="tube-common-volume"></strong>
+              </div>
+              <div class="tube-grid leg-c">
+                <label for="tube-outlet"><b>C</b><span id="tube-outlet-label">Outlet line</span></label>
+                <input id="tube-outlet" type="number" inputmode="decimal" min="0" step="any" placeholder="—" data-edit aria-describedby="tube-error" aria-label="Outlet line (cm)">
+                <strong id="tube-outlet-volume"></strong>
+              </div>
+            </div>
+            <p id="tube-error" class="tube-error" role="alert" hidden></p>
+            <p class="secondary small">Leave unmeasured lines blank. Enter 0 only for a direct connection without tubing.</p>
+            <p class="small" id="tube-saved" role="status"></p>
+          </section>
+          <section class="tube-map" aria-label="Fluid path schematic">
+            <div class="tube-map-header"><h3>Fluid path</h3><span class="small secondary">One valve · Schematic port positions</span></div>
+            <svg aria-hidden="true" class="tube-symbols" width="0" height="0" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <symbol id="tube-bottle-icon" viewBox="0 0 84 64">
+                  <path class="tube-body" d="M34 10h16v9l8 7q3 3 3 7v21q0 5-5 5H28q-5 0-5-5V33q0-4 3-7l8-7Z"/>
+                  <path fill="currentColor" opacity=".24" d="M26 36q8-4 16 0t16 0v18q0 2-2 2H28q-2 0-2-2Z"/>
+                  <path d="M27 36q7-4 15 0t15 0M29 43h6m-6 6h6M46 51V5h19q7 0 7 7v13q0 7 7 7h5"/>
+                  <rect class="tube-cap" x="31" y="10" width="22" height="6" rx="2"/>
+                </symbol>
+                <symbol id="tube-pump-icon" viewBox="0 0 84 64">
+                  <path d="M0 32h13"/><rect class="tube-body" x="13" y="22" width="44" height="20" rx="3"/>
+                  <path fill="currentColor" opacity=".24" d="M16 25h24v14H16Z"/>
+                  <path d="M20 23v6m6-6v3m6-3v6m6-6v3M57 17v30M45 29h29v6H45"/>
+                  <rect class="tube-cap" x="40" y="23" width="5" height="18" rx="1"/>
+                  <rect class="tube-body" x="73" y="21" width="5" height="22" rx="2"/>
+                  <path class="tube-fine" d="M17 49h36m-36-3v6m36-6v6"/>
+                </symbol>
+                <symbol id="tube-valve-icon" viewBox="0 0 84 64">
+                  <circle class="tube-body" cx="42" cy="32" r="26"/>
+                  <circle class="tube-fine" cx="42" cy="32" r="23"/>
+                  <g class="tube-pins"><circle cx="23" cy="32" r="2.6"/><circle cx="29" cy="19" r="2.6"/><circle cx="42" cy="13" r="2.6"/><circle cx="55" cy="19" r="2.6"/><circle cx="61" cy="32" r="2.6"/><circle cx="55" cy="45" r="2.6"/><circle cx="42" cy="51" r="2.6"/><circle cx="29" cy="45" r="2.6"/></g>
+                  <path class="leg-b" d="M42 32L66 22Q72 20 75 26T82 32H84" stroke="currentColor" stroke-width="3"/>
+                  <circle class="leg-b" cx="42" cy="32" r="5" fill="currentColor" stroke="var(--surface)"/>
+                </symbol>
+                <symbol id="tube-chip-icon" viewBox="0 0 84 64">
+                  <rect class="tube-body" x="9" y="10" width="58" height="44" rx="6"/>
+                  <path d="M84 32H47m0-11v22M22 21h25m-25 11h25m-25 11h25"/>
+                  <g class="tube-cap"><circle cx="21" cy="21" r="3"/><circle cx="21" cy="32" r="3"/><circle cx="21" cy="43" r="3"/><circle cx="57" cy="32" r="3"/></g>
+                </symbol>
+                <symbol id="tube-waste-icon" viewBox="0 0 84 64">
+                  <use href="#tube-bottle-icon"/>
+                  <path d="m31 25 6 6m0-6-6 6"/>
+                </symbol>
+              </defs>
+            </svg>
+            <section class="tube-phase">
+              <div class="tube-phase-title"><h3><span>01</span> <span>Aspiration path · A + B</span></h3><strong id="tube-in-volume"></strong></div>
+              <div class="tube-flow">
+                <div class="tube-end"><svg class="tube-icon leg-a" aria-hidden="true" viewBox="0 0 84 64"><use href="#tube-bottle-icon"/></svg><span id="tube-in-source"></span></div>
+                <div class="tube-line leg-a"><span><b>A</b> <span id="tube-in-source-length"></span></span><i aria-hidden="true"></i><strong id="tube-in-source-ul"></strong></div>
+                <div class="tube-end"><svg class="tube-icon leg-a" aria-hidden="true" viewBox="0 0 84 64"><use href="#tube-valve-icon"/><path id="tube-in-arc" stroke-width="2.5"/><g id="tube-in-rotor"><path d="M12 32H38" stroke-width="3"/><circle cx="23" cy="32" r="4" fill="currentColor"/></g></svg><span id="tube-in-valve"></span></div>
+                <div class="tube-line leg-b"><span><b>B</b> <span id="tube-in-common-length"></span></span><i aria-hidden="true"></i><strong id="tube-in-common-ul"></strong></div>
+                <div class="tube-end"><svg class="tube-icon leg-b" aria-hidden="true" viewBox="0 0 84 64"><use href="#tube-pump-icon"/></svg><span>Plunger pump</span></div>
+              </div>
+            </section>
+            <section class="tube-phase">
+              <div class="tube-phase-title"><h3><span>02</span> <span>Dispensing path · B + C</span></h3><strong id="tube-out-volume"></strong></div>
+              <div class="tube-flow tube-reverse">
+                <div class="tube-end"><svg class="tube-icon leg-b" aria-hidden="true" viewBox="0 0 84 64"><use href="#tube-pump-icon"/></svg><span>Plunger pump</span></div>
+                <div class="tube-line leg-b"><span><b>B</b> <span id="tube-out-common-length"></span></span><i aria-hidden="true"></i><strong id="tube-out-common-ul"></strong></div>
+                <div class="tube-end"><svg class="tube-icon leg-c" aria-hidden="true" viewBox="0 0 84 64"><use href="#tube-valve-icon"/><path id="tube-out-arc" stroke-width="2.5"/><g id="tube-out-rotor"><path d="M12 32H38" stroke-width="3"/><circle cx="23" cy="32" r="4" fill="currentColor"/></g></svg><span id="tube-out-valve"></span></div>
+                <div class="tube-line leg-c"><span><b>C</b> <span id="tube-out-dest-length"></span></span><i aria-hidden="true"></i><strong id="tube-out-dest-ul"></strong></div>
+                <div class="tube-end"><div id="tube-chip"><svg class="tube-icon leg-c" aria-hidden="true" viewBox="0 0 84 64"><use href="#tube-chip-icon"/></svg></div><div id="tube-waste" hidden><svg class="tube-icon leg-c" aria-hidden="true" viewBox="0 0 84 64"><use href="#tube-waste-icon"/></svg></div><span id="tube-out-dest"></span></div>
+              </div>
+            </section>
+            <div class="tube-total-box">
+              <div class="tube-phase-title"><h3>Total tubing volume</h3><strong id="tube-total" aria-live="polite"></strong></div>
+              <div class="tube-bar" id="tube-bar" aria-hidden="true" hidden><i class="leg-a" id="tube-bar-a"></i><i class="leg-b" id="tube-bar-b"></i><i class="leg-c" id="tube-bar-c"></i></div>
+              <p class="small">A + B + C · Flow reverses in B. Count that tube once.</p>
+              <p class="small" id="tube-capacity" hidden></p>
+            </div>
+          </section>
+        </div>
+        <div class="tube-note">
+          <p><strong>Geometric estimate only</strong> <span>Excludes fittings, valve passages, residual pump volume and chip channels. Priming and mixing affect the actual displacement. This tool leaves the protocol doses unchanged.</span></p>
+          <details><summary>Volume formula</summary><p>V (µL) = π × [ID (mm) / 2]² × L (cm) × 10</p><p>At 0.8 mm ID, 10 cm of tubing holds 50.27 µL.</p></details>
+        </div>
       </section>
 
       <section id="setup-panel" class="panel" aria-label="Setup" hidden>

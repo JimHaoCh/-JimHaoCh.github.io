@@ -20,7 +20,7 @@ import hardware
 import executor
 from run_record import state_directory
 
-VERSION = "0.1.4"
+VERSION = "0.1.5"
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 BODY_LIMIT = 2_097_152
 STATIC_FILES = {

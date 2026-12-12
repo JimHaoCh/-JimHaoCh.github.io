@@ -10,6 +10,7 @@ const { chromium } = require('playwright');
 const root = path.resolve(process.env.MICROWELL_PROJECT_ROOT || path.join(__dirname, '..'));
 const output = path.resolve(process.env.MICROWELL_BROWSER_OUTPUT || path.join(root, 'dist', 'browser-review'));
 const Core = require(path.join(root, 'web', 'core.js'));
+const workspaces = ['protocol', 'setup', 'tubing', 'run'];
 fs.mkdirSync(output, { recursive: true });
 const report = {
   status: 'running', source_commit: process.env.GITHUB_SHA || null,
@@ -183,7 +184,7 @@ function pairedAdapters() {
         try {
           await screenshot(page, 'protocol-' + width + '-' + theme);
           assert.match(await page.locator('html').getAttribute('lang'), /^en/);
-          assert.equal(await page.locator('[data-tab]').count(), 3);
+          assert.equal(await page.locator('[data-tab]').count(), workspaces.length);
           assert(await page.locator('#protocol-panel').isVisible());
           assert(!(await page.locator('#run-dose').isVisible()), 'Idle protocol must not show simulation values');
           assert(!(await page.locator('#field-transitionUl').isVisible()), 'Secondary displacement input starts collapsed');
@@ -199,9 +200,13 @@ function pairedAdapters() {
           const setup = await assertFit(page);
           assert.equal(await page.locator('[id^="port-name-"]').count(), 8);
           assert(!/[\u3400-\u9fff]/u.test((await page.locator('body').innerText()).replace('繁中','')), 'Unexpected Chinese setup text');
+          await tab(page, 'tubing'); await screenshot(page, 'tubing-' + width + '-' + theme);
+          const tubing = await assertFit(page);
+          assert(await page.locator('#tubing-panel').isVisible());
+          assert.doesNotMatch(await page.locator('#tubing-panel').innerText(), /[\u3400-\u9fff]/u, 'Unexpected Chinese tubing text');
           await tab(page, 'run'); await screenshot(page, 'run-idle-' + width + '-' + theme);
           const run = await assertFit(page);
-          return { protocol, setup, run };
+          return { protocol, setup, tubing, run };
         } finally { await context.close(); }
       });
     }
@@ -244,6 +249,112 @@ function pairedAdapters() {
       }finally{await context.close();}
     });
 
+    for (const width of [1366, 320]) await check('Bilingual tubing volumes and route changes at ' + width, async () => {
+      const { page, context, fixture } = await openPage(width, 'light', { language: 'default' });
+      try {
+        const original = await page.evaluate(() => MicrowellUI.getProject());
+        await tab(page, 'tubing');
+        const panel = page.locator('#tubing-panel'), route = page.locator('#tube-route');
+        const source = page.locator('#tube-source'), common = page.locator('#tube-common');
+        const outlet = page.locator('#tube-outlet'), destination = page.locator('#tube-destination');
+        const total = page.locator('#tube-total');
+        assert(await panel.isVisible());
+        assert.match(await panel.innerText(), /內徑/);
+        assert.equal(await page.locator('#tube-id').inputValue(), '0.8');
+        assert.deepEqual(await route.locator('option').evaluateAll(nodes => nodes.map(n => n.value)),
+          ['2', '3', '4', '5', '6', '7']);
+        assert.equal(await route.inputValue(), '2');
+        assert.equal(await destination.inputValue(), '1');
+        for (const field of [source, common, outlet]) assert.equal(await field.inputValue(), '');
+        await assertFit(page);
+
+        // Lengths in cm, diameter in mm. The shared 5 cm segment contributes
+        // to both directions but only once to the physical tubing total.
+        await source.fill('10'); await common.fill('5'); await outlet.fill('15');
+        for (const [id, expected] of Object.entries({
+          'source-volume': '50.27', 'common-volume': '25.13', 'outlet-volume': '75.40',
+          'in-volume': '75.40', 'out-volume': '100.53', total: '150.80'
+        })) {
+          const result = page.locator('#tube-' + id);
+          assert(await result.isVisible(), id);
+          assert((await result.innerText()).includes(expected), id + ' should show ' + expected + ' µL before blur');
+        }
+        await assertFit(page); await screenshot(page, 'tubing-filled-' + width + '-zh');
+        await page.locator('#lang-en').click();
+        assert.match(await panel.innerText(), /(?:inner|inside) diameter/i);
+        assert.equal(await outlet.inputValue(), '15');
+        assert.match(await total.innerText(), /150\.80/);
+        // The language switch preserves the active editor. Leave the field as
+        // a keyboard user would before selectOption changes the route.
+        await outlet.press('Tab');
+        await assertFit(page); await screenshot(page, 'tubing-filled-' + width + '-en');
+
+        await route.selectOption('3');
+        assert.equal(await destination.inputValue(), '1');
+        assert.equal(await source.inputValue(), '');
+        assert.equal(await common.inputValue(), '5');
+        assert.equal(await outlet.inputValue(), '15');
+        assert.doesNotMatch(await total.innerText(), /150\.80/, 'Do not carry over a previous source total');
+        await source.fill('20');
+        assert.match(await total.innerText(), /201\.06/);
+        await source.press('Tab');
+        await route.selectOption('7');
+        assert.equal(await destination.inputValue(), '8', 'Wash must default to waste');
+        assert(await page.locator('#tube-waste').isVisible());
+        assert(await page.locator('#tube-chip').isHidden());
+        assert.equal(await common.inputValue(), '5');
+        assert.equal(await outlet.inputValue(), '', 'Do not reuse the chip outlet length for waste');
+        await source.fill('102.53'); await outlet.fill('12.3'); await outlet.press('Tab');
+        assert(await page.locator('#tube-capacity').isVisible());
+        await assertFit(page); await screenshot(page, 'tubing-wash-' + width + '-en');
+        // On very narrow displays a wrapped "cm" must stay above the arrow.
+        const collisions = await panel.locator('.tube-line').evaluateAll(lines => lines.filter(line => {
+          const arrow = line.querySelector('i').getBoundingClientRect();
+          return line.querySelector('span').getBoundingClientRect().bottom > arrow.top ||
+            line.querySelector('strong').getBoundingClientRect().top < arrow.bottom;
+        }).map(line => line.innerText));
+        assert.deepEqual(collisions, [], 'Flow arrows must not cross tubing labels');
+        await route.selectOption('2');
+        assert(await page.locator('#tube-capacity').isHidden());
+        assert(await page.locator('#tube-chip').isVisible());
+        assert(await page.locator('#tube-waste').isHidden());
+        assert.equal(await source.inputValue(), '10');
+        assert.equal(await outlet.inputValue(), '15');
+        assert.match(await total.innerText(), /150\.80/);
+        await page.reload(); await page.evaluate(() => MicrowellUI.whenReady());
+        await tab(page, 'tubing');
+        assert.match(await total.innerText(), /150\.80/, 'The saved tubing must survive reload');
+        await common.fill('0');
+        assert.match(await total.innerText(), /125\.66/, 'Zero cm is a known length');
+        await common.fill('');
+        assert.doesNotMatch(await total.innerText(), /\d/, 'A missing length must not be read as zero');
+        await common.fill('-1');
+        assert(await page.locator('#tube-error').isVisible());
+        assert.doesNotMatch(await total.innerText(), /\d/, 'An invalid length must not leave a numeric result');
+        await common.press('Tab');
+        assert.equal(await common.inputValue(), '5', 'Reject a negative length and restore the prior measurement');
+        assert.match(await total.innerText(), /150\.80/);
+        await page.locator('#tube-id').fill('0.4');
+        assert(await page.locator('#tube-error').isHidden());
+        assert.match(await total.innerText(), /37\.70/, 'Halving the diameter must quarter the volume');
+        await page.locator('#tube-id').press('Tab');
+        await page.locator('#tube-undo').click();
+        assert.match(await total.innerText(), /150\.80/);
+        await page.locator('#tube-redo').click();
+        assert.match(await total.innerText(), /37\.70/);
+        await page.locator('#tube-back').click();
+        assert(await page.locator('#protocol-panel').isVisible());
+        await page.locator('.clip-select').nth(1).click();
+        await page.locator('#view-tubing').click();
+        assert.equal(await route.inputValue(), '7');
+        assert.equal(await destination.inputValue(), '8');
+        assert.equal(await source.inputValue(), '102.53');
+        assert.deepEqual(await page.evaluate(() => MicrowellUI.getProject().steps), original.steps,
+          'Calculating tubing volume must not change any protocol dose or displacement');
+        assert.deepEqual(fixture.requests.filter(r => r.method === 'POST'), [], 'Tubing edits must not send control commands');
+      } finally { await context.close(); }
+    });
+
     await check('Long names, short wash and source IDs', async () => {
       const { page, context } = await openPage(320);
       try {
@@ -251,6 +362,10 @@ function pairedAdapters() {
         const name = '樣品 A <img src=x>' + 'X'.repeat(42);
         await change(page, '#port-name-2', name);
         await screenshot(page, 'setup-long-name-320'); await assertFit(page);
+        await tab(page, 'tubing'); await assertFit(page);
+        assert.equal(await page.locator('#tube-route').inputValue(), '2');
+        assert((await page.locator('#tube-route option:checked').innerText()).includes(name));
+        assert.equal(await page.locator('img').count(), 0);
         await tab(page, 'protocol'); await change(page, '#field-flowUlMin', 1);
         assert.equal(await page.locator('#field-sourcePort').inputValue(), '2');
         const project = await page.evaluate(() => MicrowellUI.getProject());
@@ -363,7 +478,7 @@ function pairedAdapters() {
         await page.locator('#run-simulation').click();
         await page.waitForFunction(() => MicrowellUI.getState().running);
         await tab(page, 'run'); await page.locator('#simulation-speed').selectOption('1');
-        for (const name of ['protocol', 'setup', 'run']) {
+        for (const name of workspaces) {
           await tab(page, name); assert(await page.locator('#stop-simulation').isVisible());
           assert(!(await page.locator('#stop-simulation').isDisabled()));
           assert(await page.locator('#active-run-strip').isVisible());
@@ -389,14 +504,14 @@ function pairedAdapters() {
         assert(await page.locator('#hardware-run-output').isVisible());
         assert.match(await page.locator('#hardware-run-output').innerText(), /position/i);
         await positionDetails.locator('summary').click();
-        for (const name of ['protocol', 'setup', 'run']) {
+        for (const name of workspaces) {
           await tab(page, name); assert(await page.locator('#stop-hardware').isVisible());
           assert(!(await page.locator('#stop-hardware').isDisabled()));
           assert(await page.locator('#active-run-strip').isVisible());
         }
         await page.locator('#stop-hardware').click();
         await page.waitForFunction(() => MicrowellUI.getHardwareStatus()?.state === 'stopped');
-        for (const name of ['protocol', 'setup', 'run']) {
+        for (const name of workspaces) {
           await tab(page, name); assert(await page.locator('#global-run-alert').isVisible());
           assert.match(await page.locator('#global-run-alert').innerText(), /stop.*unconfirmed|unconfirmed.*stop/i);
           assert.equal(await page.evaluate(() => MicrowellUI.getHardwareStatus().state), 'stopped');
@@ -486,7 +601,7 @@ function pairedAdapters() {
       try {
         await configureAndReview(page); await page.locator('#run-hardware').click();
         await page.waitForFunction(() => MicrowellUI.getHardwareStatus()?.state === 'unknown');
-        for (const name of ['protocol', 'setup', 'run']) {
+        for (const name of workspaces) {
           await tab(page, name); assert(await page.locator('#global-run-alert').isVisible());
           assert.match(await page.locator('#global-run-alert').innerText(), /unknown/i);
           assert.equal(await page.evaluate(() => MicrowellUI.getState().locked), true);

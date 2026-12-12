@@ -115,7 +115,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(info["hardware_execution_ready"])
         self.assertFalse(info["hardware_validated"])
-        self.assertEqual(info["version"], "0.1.4")
+        self.assertEqual(info["version"], "0.1.5")
         self.assertEqual(self.fake.calls, [])
         self.assertEqual(self.runner.calls, [])
 

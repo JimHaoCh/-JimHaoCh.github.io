@@ -1,4 +1,4 @@
-# Microwell Flow v0.1.4
+# Microwell Flow v0.1.5
 
 A Traditional Chinese / English timeline interface for a 250 µL plunger pump and an eight-port selector valve over USB–RS485. Build a sequential protocol, name each port, simulate delivery, and explicitly start a hardware run through the local service.
 
@@ -6,11 +6,11 @@ A Traditional Chinese / English timeline interface for a 250 µL plunger pump an
 
 ## Start on Windows
 
-Download the matching `Windows_arm64.zip`, `Windows_x64.zip`, or `Windows_x86.zip` from the v0.1.4 test build. Extract the entire ZIP and double-click **Start_Microwell.cmd**. Keep its console open while using the interface. Python and pyserial are included; the USB–RS485 adapter still requires the manufacturer's appropriate Windows driver.
+Download the matching `Windows_arm64.zip`, `Windows_x64.zip`, or `Windows_x86.zip` from the v0.1.5 test build. Extract the entire ZIP and double-click **Start_Microwell.cmd**. Keep its console open while using the interface. Python and pyserial are included; the USB–RS485 adapter still requires the manufacturer's appropriate Windows driver.
 
 The service opens `http://127.0.0.1:8765` in the default browser. Using the same browser and address preserves the existing local draft. Export the protocol as JSON for a portable backup. The x86 package is tested under WOW64 on x64 Windows; it has not been verified on a physical 32-bit Windows installation. The packages are portable ZIPs, not signed installers or single-file executables.
 
-`Microwell_Controller_v0.1.4.html` supports offline editing and simulation. Hardware operations require the local service started by the launcher.
+`Microwell_Controller_v0.1.5.html` supports offline editing and simulation. Hardware operations require the local service started by the launcher.
 
 The first launch uses Traditional Chinese. Use **繁中 / English** in the header to switch in place. Port and protocol names are operator data and keep their original spelling. Live language changes do not send device commands.
 
@@ -45,6 +45,20 @@ Configure each serial port, address and baud rate, then explicitly read device s
 
 For two adapters on a USB hub, choose separate adapters and select **Pair two USB adapters**. Leave both ports blank if exactly two USB serial adapters are present. Otherwise enter the two COM ports. Pairing reads the configured addresses and baud rates and matches one pump and one valve. A saved pairing is checked again on start. If the USB layout changes, pair again. Check cable labels for physically indistinguishable replacements.
 
+### Tubing
+
+Choose a source and its corresponding outlet. Enter the source, common and outlet tube lengths in cm. All three PTFE tubes use one inside diameter in mm, initially 0.8 mm. Leave an unknown length blank. Enter 0 only if the segment is absent. Branch lengths stay with the physical port numbers when you rename them. Workflow JSON retains schema version 1 and supports earlier protocols.
+
+Each tube holds `π × (inside diameter in mm / 2)² × length in cm × 10` µL. The example below uses a 0.8 mm bore and source, common and outlet lengths of 10, 5 and 15 cm, respectively.
+
+| Path | Flow direction or segments counted | Calculated tube volume |
+| --- | --- | ---: |
+| Aspiration | Source → common tube → pump | 75.40 µL |
+| Dispense | Pump → common tube → outlet | 100.53 µL |
+| Physical tubing | Source, common and outlet tubes counted once each | 150.80 µL |
+
+Flow reverses in the common tube. Both paths include it, but the physical total counts it once. The calculation excludes valve cavities, connectors, pump residual volume and the chip. Calibrate line displacement separately. The Tubing page does not change the protocol’s displacement settings or issue device commands.
+
 ### Run
 
 The monitor distinguishes **Simulation** from **Hardware run**. It shows the current step and phase, the new reagent volume estimate, the configured average flow and elapsed time. **Between pulses** is a normal pulse interval. **Events** and diagnostic details can be expanded when needed.
@@ -75,6 +89,8 @@ The current hardware driver permits continuous rates of 60 or 120 µL/min and wh
 Before starting, confirm the tubing, manually primed/air-free lines and initial positions. The executor checks device identity, configuration, error state, pump zero position, stable valve selection, integer quantities and supported rates. The pump and valve have not been physically validated by this software release.
 
 ## Development and evidence
+
+The v0.1.5 test branch is `microwell-tubing-v0.1.5`. The preceding version is available on `microwell-usb-v0.1.4`.
 
 ```sh
 python -m pip install -r requirements-hardware.txt

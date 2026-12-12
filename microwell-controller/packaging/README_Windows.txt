@@ -1,4 +1,4 @@
-Microwell Controller v0.1.4 — Windows portable package
+Microwell Controller v0.1.5 — Windows portable package
 
 1. Extract the complete ZIP. Do not run directly from the ZIP preview.
 2. Double-click Start_Microwell.cmd. The bilingual interface opens in your browser. Use the language switch at the top right.
@@ -11,6 +11,12 @@ Existing custom names and port assignments are not translated or reset.
 
 Protocol: arrange steps, edit source / target volume / average flow, simulate,
 or choose Review & run for hardware preflight and explicit start.
+In Tubing, choose the source and outlet and enter the source, common and outlet
+tube lengths in cm. The shared PTFE bore defaults to 0.8 mm. Leave unknown
+lengths blank. Use 0 for an absent segment. Both flow paths include the common
+tube, but the physical total counts it once. Calibrate displacement separately.
+Tubing calculations never apply a displacement value or issue device commands.
+
 Setup: name the ports and configure USB–RS485 connections.
 For two adapters, verify addresses and baud rates, then choose Pair two USB
 adapters. Leave both COM fields empty only when exactly two USB serial ports
@@ -35,7 +41,7 @@ Defaults: P1 chip; P2–P6 Reagent 1–5; P7 Wash buffer; P8 Waste.
 Target volume means new reagent at the chip inlet. Line displacement is extra.
 Wash to waste cleans the pump/common path; it does not replace chip inlet liquid.
 
-Microwell_Controller_v0.1.4.html is the offline editor/simulator.
+Microwell_Controller_v0.1.5.html is the offline editor/simulator.
 Use Start_Microwell.cmd for hardware access. The program does not automatically
 home, prime, change device addresses or resume interrupted hardware operations.
 

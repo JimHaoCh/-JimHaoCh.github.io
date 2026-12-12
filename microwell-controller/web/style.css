@@ -312,3 +312,102 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   .supply-panel { padding: 10px; }
   .supply-table { font-size: .86rem; }
 }
+
+/* Fixed device locations across both phases. Only the valve position and flow direction change. */
+#tubing-panel { --violet: light-dark(#7444b5, #c9aaff); font-variant-numeric: tabular-nums; }
+.tube-heading { margin-bottom: 18px; }
+.tube-layout { display: grid; grid-template-columns: minmax(325px, 31%) minmax(0, 1fr); gap: 28px; }
+.tube-layout > * { min-width: 0; }
+.tube-editor { display: flex; flex-direction: column; gap: 14px; }
+.tube-selectors { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.tube-editor label { color: var(--muted); font-weight: 550; font-size: 13px; }
+.tube-selectors select { display: block; width: 100%; margin-top: 6px; font-size: 14px; font-weight: 500; color: var(--ink); text-overflow: ellipsis; }
+.tube-diameter { display: grid; grid-template-columns: minmax(0, 1fr) 100px; align-items: center; background: var(--panel); border-radius: 8px; padding: 12px 14px; }
+.tube-diameter input { grid-area: 1/2/3/3; text-align: right; font-weight: 600; }
+#tube-rate { color: var(--blue); font-weight: 600; font-size: 14px; }
+.tube-grid { display: grid; grid-template-columns: minmax(0,1fr) 28% 26%; align-items: center; gap: 8px; text-align: right; padding: 11px 0; border-bottom: 1px solid var(--line); }
+.tube-caption { color: var(--muted); font-size: 12px; padding: 3px 0 8px; }
+.tube-grid > :first-child { text-align: left; }
+.tube-grid label { display: flex; align-items: center; gap: 8px; color: var(--ink); min-width: 0; }
+.tube-grid input { text-align: right; font-weight: 500; }
+.tube-grid strong { overflow-wrap: anywhere; }
+.tube-error { color: var(--red); font-size: 13px; }
+#tube-saved { color: var(--muted); }
+.tube-shortcut { margin-block: 4px 10px; color: var(--blue); }
+#tube-no-route { display: grid; justify-items: start; gap: 12px; }
+.leg-a { color: var(--teal); }
+.leg-b { color: var(--blue); }
+.leg-c { color: var(--violet); }
+.tube-grid b, .tube-line b { font-size: 12px; font-weight: 700; color: inherit; }
+.tube-grid b { display: inline-grid; place-items: center; border: 1px solid; border-radius: 6px; flex: 0 0 23px; height: 23px; }
+.leg-a label b { color: var(--teal); }
+.leg-b label b { color: var(--blue); }
+.leg-c label b { color: var(--violet); }
+.tube-symbols { position: absolute; overflow: hidden; }
+.tube-map { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; align-self: start; }
+.tube-map-header, .tube-phase-title { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.tube-map-header { background: var(--panel); padding: 10px 20px; border-bottom: 1px solid var(--line); }
+.tube-phase { padding: 12px 20px 14px; }
+.tube-phase + .tube-phase { border-top: 1px solid var(--line); }
+.tube-phase h3 span:first-child { font-weight: 600; font-size: 12px; letter-spacing: .08em; margin-right: 7px; color: var(--muted); }
+.tube-phase-title strong { font-size: 17px; }
+.tube-flow { display: grid; grid-template-columns: 18% 23% 18% 23% 18%; justify-items: center; margin-top: 5px; --icon-w: 80px; --icon-h: calc(var(--icon-w) * 64 / 84); }
+.tube-reverse { direction: rtl; }
+.tube-flow > div { direction: ltr; }
+.tube-end { text-align: center; font-size: 13px; font-weight: 550; min-width: 0; width: 100%; overflow-wrap: anywhere; }
+.tube-end > span { display: block; margin-top: 5px; }
+.tube-icon { width: var(--icon-w); height: var(--icon-h); display: block; margin: auto; stroke-width: 2.25; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.tube-body { fill: var(--surface); }
+.tube-fine { stroke-width: 1.5; opacity: .6; }
+.tube-cap { fill: currentColor; }
+.tube-pins { fill: var(--surface); stroke: var(--muted); stroke-width: 1.5; }
+.tube-line { width: 100%; position: relative; display: grid; grid-template-rows: 1fr 1fr; grid-template-columns: minmax(0,1fr); min-width: 0; height: var(--icon-h); gap: 16px; text-align: center; font-size: 13px; line-height: 1.15; overflow-wrap: anywhere; }
+.tube-line > span { align-self: end; }
+.tube-line > strong { align-self: start; }
+.tube-line b { margin-right: 3px; }
+/* End columns occupy 18% of the grid, tube columns 23%. Extend to each icon edge. */
+.tube-line i { position: absolute; height: 3px; background: currentColor; top: calc(50% - 1.5px); inset-inline: calc((var(--icon-w) - 100% * 18 / 23) / 2); }
+.tube-line i::after { content: ''; position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; border-style: solid; border-width: 3px 3px 0 0; transform: translate(-50%, -50%) rotate(45deg); }
+.tube-reverse i::after { transform: translate(-50%, -50%) rotate(225deg); }
+.tube-total-box { background: var(--blue-soft); color: var(--blue); padding: 12px 20px; }
+.tube-total-box strong { font-size: 22px; }
+.tube-bar { margin: 7px 0; display: flex; height: 6px; border-radius: 6px; overflow: hidden; }
+.tube-bar i { background: currentColor; }
+.tube-bar i + i { box-shadow: -1px 0 var(--surface); }
+.tube-total-box p { margin-top: 4px; color: var(--ink); }
+#tube-capacity { padding: 7px 10px; margin-top: 8px; background: var(--amber-soft); color: var(--amber); border-radius: 5px; }
+.tube-note { margin-top: 16px; font-size: 13px; color: var(--muted); }
+.tube-note strong { color: var(--ink); }
+.tube-note summary { display: inline-block; cursor: pointer; color: var(--blue); font-weight: 550; padding: 6px 0; }
+.tube-note summary::before { content: '+ '; }
+.tube-note details[open] summary::before { content: '− '; }
+@media (max-width: 1030px) {
+  .tube-layout { gap: 18px; grid-template-columns: 300px minmax(0, 1fr); }
+  .tube-flow { --icon-w: 66px; }
+  .tube-grid { gap: 5px; }
+}
+@media (max-width: 845px) {
+  .tube-layout { grid-template-columns: 1fr; }
+  .tube-editor { gap: 8px; }
+  .tube-grid { padding: 6px 0; }
+  .tube-diameter { padding: 8px 12px; }
+  .tube-heading { margin-bottom: 12px; }
+  .tube-end { font-size: 12px; }
+}
+@media (max-width: 510px) {
+  .tube-map-header, .tube-phase, .tube-total-box { padding: 10px; }
+  .tube-phase-title strong { font-size: 15px; }
+  .tube-total-box strong { font-size: 18px; }
+  .tube-flow { --icon-w: clamp(40px,14vw,60px); --icon-h: 74px; }
+  .tube-line { font-size: 11px; gap: 16px; }
+  .tube-line b { margin: 0; font-size: 10px; }
+  .tube-end { font-size: 11px; }
+  .tube-end > span { margin-top: 0; width: calc(100% + 14px); margin-inline: -7px; }
+  .tube-caption { font-size: 11px; }
+  .tube-grid label { font-size: 12px; gap: 5px; }
+  .tube-selectors select { padding-inline: 6px; }
+  .tube-grid input { padding-inline: 5px; }
+  .tube-grid strong { font-size: 13px; }
+  .tube-heading button { padding-inline: 7px; font-size: 13px; }
+  .app-tabs .tab { padding-inline: 3px; font-size: 13px; }
+}

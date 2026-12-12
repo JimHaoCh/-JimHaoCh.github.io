@@ -1,4 +1,4 @@
-Microwell Controller v0.1.4 — Windows 可攜版
+Microwell Controller v0.1.5 — Windows 可攜版
 
 啟動
 1. 先將整個 ZIP 解壓縮。不要在 ZIP 預覽視窗中直接執行。
@@ -16,7 +16,11 @@ x86 為 32 位元程式；CI 於 64 位元 Windows 的 WOW64 環境執行，
 未代表已測過所有舊式 32 位元 Windows。CPython 的 Windows 支援範圍
 請見 app/docs/WINDOWS_PACKAGING.md。此包沒有內建 USB–RS485 轉接器驅動。
 
-介面分為 Protocol（編輯）、Setup（設定）與 Run（監看）；孔名可保留中文。
+介面包含流程編輯、設備設定、管路及執行監看，孔名可保留中文。
+在「管路」選來源與出口，填入來源管、共用管、出口管長度（cm）。
+PTFE 共用內徑預設 0.8 mm。未知長度留白，0 表示沒有該段管線。
+吸液與排液各經過共用管一次，實體總量只計一次。置換量需另行校正。
+管路頁僅估算管內容積，不自動修改置換量或操作設備。
 新介面沿用既有草稿、JSON 格式、孔位及參數；未確認的停止狀態跨頁保留。
 
 同一 Hub 上的兩支 USB–RS485 轉接器請選獨立接線。確認實際站號與鮑率後，
@@ -38,7 +42,7 @@ x86 為 32 位元程式；CI 於 64 位元 Windows 的 WOW64 環境執行，
 孔位名稱可在介面中自訂。Wash 至廢液只清洗幫浦與閥路徑，
 不會清洗通往晶片的管線；晶片入口置換需另行計算。
 
-Microwell_Controller_v0.1.4.html 為離線編輯／模擬版。
+Microwell_Controller_v0.1.5.html 為離線編輯／模擬版。
 需要串口診斷時請使用 Start_Microwell.cmd 啟動本機介面。
 
 BUILD_INFO.json 記錄版本、架構、來源 commit 及上游 runtime 雜湊。
