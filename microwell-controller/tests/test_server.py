@@ -72,6 +72,8 @@ class ServerTests(unittest.TestCase):
     def setUpClass(cls):
         cls.directory = tempfile.TemporaryDirectory()
         Path(cls.directory.name, "index.html").write_text("<h1>editor</h1>")
+        for name in ("archive.js", "flowmap.js", "templates.js", "prime.js", "unlisted.js"):
+            Path(cls.directory.name, name).write_text("// " + name)
         cls.fake = FakeHardware()
         cls.runner = FakeRunner()
         cls.server = app.LocalServer(0, cls.directory.name, cls.fake, runner=cls.runner)
@@ -115,7 +117,8 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(info["hardware_execution_ready"])
         self.assertFalse(info["hardware_validated"])
-        self.assertEqual(info["version"], "0.1.5")
+        self.assertEqual(info["version"], "0.1.6")
+        self.assertIn("segmented_priming", info["capabilities"])
         self.assertEqual(self.fake.calls, [])
         self.assertEqual(self.runner.calls, [])
 
@@ -152,6 +155,25 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.runner.calls, [])
         payload["wiring"] = "shared"
         self.assertEqual(self.request("POST", "/api/run", payload)[0], 200)
+
+    def test_prime_uses_existing_run_lock_and_its_own_acknowledgements(self):
+        payload = self.run_payload()
+        payload["wiring"] = "isolated"
+        prime = dict(id="prime-1", type="prime", sourcePort=2, wastePort=8,
+                     volumeUl=540, strokeUl=250, flowUlMin=60)
+        payload["project"]["steps"] = [prime]
+        self.assertEqual(self.request("POST", "/api/run", payload)[0], 400)
+        payload["acknowledgements"] = dict(primeRouting=True, primeZero=True, primeWaste=True)
+        self.assertEqual(self.request("POST", "/api/run", payload, {"X-Microwell-Token": ""})[0], 403)
+        self.assertEqual(self.request("POST", "/api/run", dict(payload, wiring="shared"))[0], 400)
+        self.assertEqual(self.runner.calls, [])
+        status, data = self.request("POST", "/api/run", payload)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["projectSnapshot"]["steps"], [prime])
+        self.assertEqual(self.request("POST", "/api/run", self.run_payload())[0], 409)
+        self.assertEqual(self.request("POST", "/api/run-stop", {})[1]["state"], "stopping")
+        self.assertEqual([call[0] for call in self.runner.calls], ["run", "cancel"])
+        self.assertEqual(self.fake.calls, [])
 
     def test_recovery_uses_checked_connections_and_requires_valid_session(self):
         config = self.run_payload()["project"]["hardware"]
@@ -271,8 +293,12 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.fake.calls, [])
 
     def test_static_paths_are_allowlisted(self):
-        for path in ("/../hardware.py", "/%2e%2e/hardware.py", "/app.py", "/requirements-hardware.txt"):
+        for name in ("archive.js", "flowmap.js", "templates.js", "prime.js"):
+            self.assertEqual(self.request("GET", "/" + name), (200, "// " + name))
+        for path in ("/../hardware.py", "/%2e%2e/hardware.py", "/app.py", "/requirements-hardware.txt", "/unlisted.js"):
             self.assertEqual(self.request("GET", path)[0], 404)
+        self.assertEqual(self.fake.calls, [])
+        self.assertEqual(self.runner.calls, [])
 
     def test_content_type_and_size(self):
         self.assertEqual(self.request("POST", "/api/probe", {}, {"Content-Type": "text/plain"})[0], 415)

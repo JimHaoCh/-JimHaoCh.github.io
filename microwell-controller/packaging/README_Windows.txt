@@ -1,4 +1,4 @@
-Microwell Controller v0.1.5 — Windows portable package
+Microwell Controller v0.1.6 — Windows portable package
 
 1. Extract the complete ZIP. Do not run directly from the ZIP preview.
 2. Double-click Start_Microwell.cmd. The bilingual interface opens in your browser. Use the language switch at the top right.
@@ -11,11 +11,21 @@ Existing custom names and port assignments are not translated or reset.
 
 Protocol: arrange steps, edit source / target volume / average flow, simulate,
 or choose Review & run for hardware preflight and explicit start.
+Use Templates to preview and reuse steps. Your hardware settings stay in place.
 In Tubing, choose the source and outlet and enter the source, common and outlet
 tube lengths in cm. The shared PTFE bore defaults to 0.8 mm. Leave unknown
 lengths blank. Use 0 for an absent segment. Both flow paths include the common
 tube, but the physical total counts it once. Calibrate displacement separately.
 Tubing calculations never apply a displacement value or issue device commands.
+
+For separate priming, open Tubing → Segmented priming. Choose a reagent or
+wash source on P2–P7 and verify P8 is connected to waste. Enter a total or
+choose the rounded-up source and common tube estimate. Set a stroke limit
+within usable capacity (up to 250 µL). Use positive whole µL, up to 100 strokes,
+and 60 or 120 µL/min. Simulate the plan first. A hardware start requires its
+own routing, zero and waste checks. Every stroke discharges to P8. Inspect
+the lines for residual air. Manually prime and verify the P1 chip line before
+starting a protocol. There is no bubble sensor or automatic protocol start.
 
 Setup: name the ports and configure USB–RS485 connections.
 For two adapters, verify addresses and baud rates, then choose Pair two USB
@@ -24,8 +34,11 @@ are present. Otherwise specify both ports. Pair again after changing cables.
 After interruption, verify stop, routing and pump zero before selecting
 Verify and unlock. Check the manufacturer's reset procedure after power loss.
 Event files are stored in %LOCALAPPDATA%\MicrowellFlow\runs.
-Run: monitor phases and position-derived volume estimates; stop controls and
-unresolved status remain visible across workspaces.
+Run shows an animated route and position-derived volume estimates. Stop
+controls and unresolved status remain visible across workspaces.
+History stores up to 30 runs in the same browser and site, with up to 1,000
+events per run. Export summaries or a single run's events to CSV. If storage
+is full, export unsaved records before closing the page.
 
 This package includes the matching Python runtime and pyserial. You do not
 need to install Python or pip. Your USB–RS485 adapter needs its own appropriate
@@ -41,9 +54,9 @@ Defaults: P1 chip; P2–P6 Reagent 1–5; P7 Wash buffer; P8 Waste.
 Target volume means new reagent at the chip inlet. Line displacement is extra.
 Wash to waste cleans the pump/common path; it does not replace chip inlet liquid.
 
-Microwell_Controller_v0.1.5.html is the offline editor/simulator.
-Use Start_Microwell.cmd for hardware access. The program does not automatically
-home, prime, change device addresses or resume interrupted hardware operations.
+Microwell_Controller_v0.1.6.html is the offline editor/simulator.
+Use Start_Microwell.cmd for hardware access. Opening the interface never homes
+the pump, primes lines, changes addresses or resumes interrupted operations.
 
 BUILD_INFO.json identifies the version, CPU, source commit and runtime hashes.
 SHA256SUMS.txt covers package contents. Licences are retained in runtime/vendor.

@@ -20,7 +20,7 @@ import hardware
 import executor
 from run_record import state_directory
 
-VERSION = "0.1.5"
+VERSION = "0.1.6"
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 BODY_LIMIT = 2_097_152
 STATIC_FILES = {
@@ -29,6 +29,10 @@ STATIC_FILES = {
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/i18n.js": ("i18n.js", "application/javascript; charset=utf-8"),
     "/core.js": ("core.js", "application/javascript; charset=utf-8"),
+    "/archive.js": ("archive.js", "application/javascript; charset=utf-8"),
+    "/flowmap.js": ("flowmap.js", "application/javascript; charset=utf-8"),
+    "/templates.js": ("templates.js", "application/javascript; charset=utf-8"),
+    "/prime.js": ("prime.js", "application/javascript; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
 }
 
@@ -99,7 +103,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"mode": "local", "version": VERSION, "token": self.server.token,
                              "hardware_execution_ready": True, "hardware_validated": False,
                              "capabilities": ["editor", "simulation", "serial_read", "pump_stop", "hardware_workflow",
-                                              "pulsed_average", "usb_pairing", "recovery", "dual_monitor"],
+                                              "pulsed_average", "usb_pairing", "recovery", "dual_monitor", "segmented_priming"],
                              "message": "The local execution service is available. Hardware testing and flow calibration have not been completed."})
         elif path == "/api/run-status":
             self._send(200, self.server.runner.snapshot())

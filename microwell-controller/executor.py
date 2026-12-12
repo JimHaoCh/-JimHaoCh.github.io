@@ -23,6 +23,10 @@ MONITOR_INTERVAL = 0.5
 RECOVERY_NOTICE = "A previous hardware run was interrupted. Verify both devices before restarting."
 STORAGE_ERROR = "The recovery record could not be updated. Check local storage."
 WARNING = "Below 60 µL/min, delivery is pulsed and may be unstable. The set rate is a time average."
+PRIME_WARNING = "Priming uses P8 only for discharge. Check P1 manually before infusion."
+PRIME_COMPLETE = "Priming strokes completed. Check for air and prime P1 manually before infusion."
+PRIME_ACKS = {"primeRouting", "primeZero", "primeWaste"}
+PRIME_FIELDS = {"id", "type", "sourcePort", "wastePort", "volumeUl", "strokeUl", "flowUlMin"}
 
 
 class ExecutionError(Exception):
@@ -75,12 +79,49 @@ def validate_connection(config, wiring=None):
         raise ValueError("Pump and valve on a shared bus must use different addresses and the same baud rate.")
 
 
+def _validate_prime(step, ports, capacity):
+    def whole(value, minimum, maximum):
+        return type(value) in (int, float) and minimum <= value <= maximum and value == int(value)
+
+    if set(step) != PRIME_FIELDS:
+        raise ValueError("The priming step has missing or unexpected fields.")
+    if not step["id"].strip() or len(step["id"]) > 128:
+        raise ValueError("A step ID is invalid or duplicated.")
+    source = step["sourcePort"]
+    if (not whole(source, 2, 7) or ports[source]["role"] not in ("reagent", "wash")
+            or step["wastePort"] != 8 or ports[8]["role"] != "waste"):
+        raise ValueError("Use a reagent or wash source at P2–P7 and waste at P8 for priming.")
+    if not whole(step["strokeUl"], 1, capacity):
+        raise ValueError("Priming stroke must be a positive whole number of µL within usable capacity.")
+    stroke = int(step["strokeUl"])
+    if not whole(step["volumeUl"], 1, 100 * stroke):
+        raise ValueError("Priming total must be a positive whole number of µL within 100 strokes.")
+    if step["flowUlMin"] not in (60, 120):
+        raise ValueError("Priming rate must be 60 or 120 µL/min.")
+
+
+def _prime_strokes(step):
+    """Derive the exact stroke sequence from the validated totals on the server."""
+    total, stroke = int(step["volumeUl"]), int(step["strokeUl"])
+    return tuple(min(stroke, total - offset) for offset in range(0, total, stroke))
+
+
 def validate_project(project, acknowledgements):
     """Server-side validation; never accepts client-supplied hardware commands."""
-    if not isinstance(acknowledgements, dict) or any(acknowledgements.get(k) is not True for k in ("routing", "primed", "pulsed")):
-        raise ValueError("Confirm all three conditions: port routing and outlets, zero position and line priming, and pulsed delivery with line displacement.")
     if not isinstance(project, dict) or project.get("format") != "microwell-workflow" or type(project.get("version")) is not int or project["version"] != 1:
         raise ValueError("This protocol format is not supported.")
+    steps = project.get("steps")
+    if not isinstance(steps, list) or not 1 <= len(steps) <= 500:
+        raise ValueError("A protocol must contain 1–500 steps.")
+    if any(isinstance(step, dict) and step.get("type") == "prime" for step in steps):
+        if len(steps) != 1:
+            raise ValueError("Run priming separately from the protocol.")
+        if (not isinstance(acknowledgements, dict) or set(acknowledgements) != PRIME_ACKS
+                or any(value is not True for value in acknowledgements.values())):
+            raise ValueError("Confirm the priming route, pump zero position and waste outlet before starting.")
+    elif (not isinstance(acknowledgements, dict) or not PRIME_ACKS.isdisjoint(acknowledgements)
+          or any(acknowledgements.get(k) is not True for k in ("routing", "primed", "pulsed"))):
+        raise ValueError("Confirm all three conditions: port routing and outlets, zero position and line priming, and pulsed delivery with line displacement.")
     config = project.get("hardware")
     if not isinstance(config, dict) or config.get("capacityUl") != 250:
         raise ValueError("Only this 250 µL device configuration is supported.")
@@ -94,7 +135,7 @@ def validate_project(project, acknowledgements):
         if not isinstance(entry, dict):
             raise ValueError("The port data format is invalid.")
         pid = number(entry.get("id"), "Port ID", 1, 8, whole=True)
-        if pid in ports or entry.get("role") not in {"reagent", "wash", "chip", "waste", "unused"}:
+        if pid in ports or entry.get("role") not in ("reagent", "wash", "chip", "waste", "unused"):
             raise ValueError("A port ID is duplicated or its role is invalid.")
         name = entry.get("name")
         if not isinstance(name, str) or len(name) > 64:
@@ -106,9 +147,6 @@ def validate_project(project, acknowledgements):
                 raise ValueError("Every active port must have a unique name.")
             names.add(key)
         ports[pid] = entry
-    steps = project.get("steps")
-    if not isinstance(steps, list) or not 1 <= len(steps) <= 500:
-        raise ValueError("A protocol must contain 1–500 steps.")
     ids, expanded = set(), 0
 
     def ref(step, key, role):
@@ -123,7 +161,10 @@ def validate_project(project, acknowledgements):
         if not isinstance(step, dict) or not isinstance(step.get("id"), str) or not step["id"] or step["id"] in ids:
             raise ValueError("A step ID is invalid or duplicated.")
         ids.add(step["id"])
-        if step.get("type") == "infuse":
+        if step.get("type") == "prime":
+            _validate_prime(step, ports, capacity)
+            expanded += 4 * len(_prime_strokes(step))
+        elif step.get("type") == "infuse":
             ref(step, "sourcePort", "reagent"); ref(step, "chipPort", "chip")
             dose = volume(step.get("volumeUl"), "Target volume")
             transition = volume(step.get("transitionUl"), "Line displacement", True)
@@ -235,6 +276,7 @@ class Runner:
     @staticmethod
     def idle_status():
         return {"state": "idle", "events": [], "physicalStopConfirmed": False,
+                "motion": None, "motionPort": None,
                 "recoveryRequired": False, "sleepProtected": False}
 
     def snapshot(self):
@@ -320,6 +362,8 @@ class Runner:
 
     def start(self, project, acknowledgements):
         candidate = validate_project(project, acknowledgements)
+        first = candidate["steps"][0]
+        strokes = _prime_strokes(first) if first["type"] == "prime" else ()
         with self.lock:
             self._require_inactive()
             if self.status.get("recoveryRequired") or (self.record and self.record.marker.exists()):
@@ -331,11 +375,14 @@ class Runner:
             self.status = {"state": "preflight", "runId": str(uuid.uuid4()), "stepId": None,
                            "action": "Checking devices and initial positions", "phase": "preflight", "elapsedSeconds": 0,
                            "valvePort": None, "pumpPositionUl": None, "formalVolumeUl": 0,
-                           "displacedVolumeUl": 0, "pulseIndex": 0, "warning": WARNING,
+                           "motion": None, "motionPort": None,
+                           "displacedVolumeUl": 0, "pulseIndex": 0, "warning": PRIME_WARNING if strokes else WARNING,
                            "error": None, "stopAcknowledged": None, "physicalStopConfirmed": False,
                            "recoveryRequired": False, "sleepProtected": False,
                            "projectSnapshot": candidate, "events": [], "mode": "hardware-position-derived"}
-            self.thread = threading.Thread(target=self._execute, args=(candidate,), daemon=True)
+            if strokes:
+                self.status.update(primeIndex=1, primeCount=len(strokes), primeStrokeUl=strokes[0], primeDischargedUl=0)
+            self.thread = threading.Thread(target=self._execute, args=(candidate, strokes), daemon=True)
             try:
                 self.thread.start()
             except Exception as exc:
@@ -348,7 +395,7 @@ class Runner:
         with self.lock:
             if self.status["state"] in ACTIVE:
                 self.cancel.set()
-                self.status["state"] = "stopping"
+                self.status.update(state="stopping", motion=None, motionPort=None)
                 self.status["action"] = "Stop requested; awaiting the STOP result"
             return deepcopy(self.status)
 
@@ -377,7 +424,7 @@ class Runner:
         if self.cancel.wait(max(0, seconds)):
             self.check_cancel()
 
-    def _execute(self, project):
+    def _execute(self, project, prime_strokes):
         driver = None
         motion_attempted = False
         armed = False
@@ -447,18 +494,26 @@ class Runner:
                     raise ExecutionError(device + " did not report the target position before the timeout. Further actions were cancelled.")
                 self.wait(0.06)
 
+        def describe_motion(motion, port, **values):
+            # Report the command being verified, never infer flow from a port
+            # readback. A concurrent stop must not re-enable the route display.
+            with self.lock:
+                self.check_cancel()
+                self.status.update(motion=motion, motionPort=port, **values)
+
         def select(pid):
             nonlocal valve_port
             self.check_cancel()
             # Pump may not be moved during a valve transition.
             stable("pump", position, 3)
-            self.update(action="Select " + label(pid), phase="select")
+            describe_motion("select", pid, action="Select " + label(pid), phase="prime" if prime_strokes else "select")
             current, target = read_state("valve")
             self.check_cancel()
             if current != pid or target != pid:
                 driver.select(pid, check_cancel=self.check_cancel)
             stable("valve", pid, 8)
             valve_port = pid
+            self.update(motion=None, motionPort=None)
             self.event("Valve position readback matched: " + label(pid), portId=pid)
 
         def move(target, rate, progress=None):
@@ -469,20 +524,40 @@ class Runner:
             if current != position or pending != position:
                 raise ExecutionError("Pump position does not match the expected position. The next move was not started.")
             check_valve()
+            describe_motion("aspirate" if target > position else "dispense", valve_port)
             motion_attempted = True  # A failed write may nevertheless have reached the device.
             driver.move(target, rate, check_cancel=self.check_cancel)
             stable("pump", target, abs(target - position) / rate * 60 + 8, progress, monitor_valve=True)
             position = target
+            self.update(motion=None, motionPort=None)
+
+        def transfer(source, waste, volume, intake, output, phase):
+            select(source)
+            self.update(action="Aspirate from " + label(source), phase=phase)
+            move(volume, intake)
+            select(waste)
+            self.update(action="Dispense to " + label(waste), phase=phase)
+            move(0, output)
 
         def rinse(source, waste, volume, intake, output, cycles, phase):
             for cycle in range(cycles):
-                select(source)
-                self.update(action="Aspirate from " + label(source), phase=phase)
-                move(volume, intake)
-                select(waste)
-                self.update(action="Dispense to " + label(waste), phase=phase)
-                move(0, output)
+                transfer(source, waste, volume, intake, output, phase)
                 self.event(f"{phase} cycle {cycle + 1} completed", volumeUl=volume, portId=waste)
+
+        def prime(step):
+            source, waste, rate = int(step["sourcePort"]), int(step["wastePort"]), step["flowUlMin"]
+            discharged = 0
+            for index, amount in enumerate(prime_strokes, start=1):
+                self.check_cancel()
+                self.update(phase="prime", primeIndex=index, primeStrokeUl=amount)
+                transfer(source, waste, amount, rate, rate, "prime")
+                # Count only complete, position-confirmed returns to zero.
+                # The liquid/air fraction cannot be inferred from displacement.
+                discharged += amount
+                self.update(primeDischargedUl=discharged)
+                self.event("Priming stroke completed (position readback).", stepId=step["id"], phase="prime",
+                           sourcePort=source, portId=waste, volumeUl=amount, primeIndex=index,
+                           primeCount=len(prime_strokes), primeStrokeUl=amount, primeDischargedUl=discharged)
 
         try:
             self._acquire()
@@ -519,7 +594,9 @@ class Runner:
             for step in project["steps"]:
                 self.check_cancel()
                 self.update(stepId=step["id"], pulseIndex=0, deliveryStage=None)
-                if step["type"] == "wait":
+                if step["type"] == "prime":
+                    prime(step)
+                elif step["type"] == "wait":
                     self.update(action=step.get("label", "Wait"), phase="wait")
                     hold(step["durationSec"])
                 elif step["type"] == "wash":
@@ -573,9 +650,11 @@ class Runner:
                         self.record.complete()
                     except OSError as exc:
                         raise ExecutionError(STORAGE_ERROR) from exc
-                self.status.update(state="completed", action="Protocol completed (position readback). Actual delivery still requires verification.", phase="completed", elapsedSeconds=self.clock() - self.started)
-            self.event("Hardware run completed. Actual flow-rate accuracy has not been verified.")
+                action = PRIME_COMPLETE if prime_strokes else "Protocol completed (position readback). Actual delivery still requires verification."
+                self.status.update(state="completed", action=action, phase="completed", elapsedSeconds=self.clock() - self.started)
+            self.event(PRIME_COMPLETE if prime_strokes else "Hardware run completed. Actual flow-rate accuracy has not been verified.")
         except Exception as exc:
+            self.update(motion=None, motionPort=None)
             cancelled = isinstance(exc, Cancelled)
             if hasattr(exc, "device"):
                 self.update(faultDevice=exc.device)

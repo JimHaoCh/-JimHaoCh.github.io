@@ -1,4 +1,4 @@
-# Microwell Flow v0.1.5
+# Microwell Flow v0.1.6
 
 A Traditional Chinese / English timeline interface for a 250 µL plunger pump and an eight-port selector valve over USB–RS485. Build a sequential protocol, name each port, simulate delivery, and explicitly start a hardware run through the local service.
 
@@ -6,11 +6,11 @@ A Traditional Chinese / English timeline interface for a 250 µL plunger pump an
 
 ## Start on Windows
 
-Download the matching `Windows_arm64.zip`, `Windows_x64.zip`, or `Windows_x86.zip` from the v0.1.5 test build. Extract the entire ZIP and double-click **Start_Microwell.cmd**. Keep its console open while using the interface. Python and pyserial are included; the USB–RS485 adapter still requires the manufacturer's appropriate Windows driver.
+Download the matching `Windows_arm64.zip`, `Windows_x64.zip`, or `Windows_x86.zip` from the v0.1.6 test build. Extract the entire ZIP and double-click **Start_Microwell.cmd**. Keep its console open while using the interface. Python and pyserial are included; the USB–RS485 adapter still requires the manufacturer's appropriate Windows driver.
 
 The service opens `http://127.0.0.1:8765` in the default browser. Using the same browser and address preserves the existing local draft. Export the protocol as JSON for a portable backup. The x86 package is tested under WOW64 on x64 Windows; it has not been verified on a physical 32-bit Windows installation. The packages are portable ZIPs, not signed installers or single-file executables.
 
-`Microwell_Controller_v0.1.5.html` supports offline editing and simulation. Hardware operations require the local service started by the launcher.
+`Microwell_Controller_v0.1.6.html` supports offline editing and simulation. Hardware operations require the local service started by the launcher.
 
 The first launch uses Traditional Chinese. Use **繁中 / English** in the header to switch in place. Port and protocol names are operator data and keep their original spelling. Live language changes do not send device commands.
 
@@ -20,9 +20,11 @@ The first launch uses Traditional Chinese. Use **繁中 / English** in the heade
 
 Add **Infuse**, **Wash to waste**, or **Wait** steps. Select a step to edit it; reorder by dragging or by **Move earlier / Move later**. Copy, delete, undo, redo, import and export remain available.
 
+Open **Templates** to preview a single infusion, two reagents with a wait, or a wash to waste. You can also save your own steps as a local template. **Replace timeline** applies the selected steps and leaves hardware settings intact. Use **Undo** to restore the previous timeline. Check the assigned ports, volumes and flow rates before starting a new run.
+
 For an infusion, the primary fields are **Source**, **Target volume (µL)**, and **Average flow rate (µL/min)**. Target volume means new reagent at the chip inlet; it excludes line displacement. The visible volume summary includes both quantities and checks their sum against the usable pump capacity. **Delivery details** contains line displacement, pulse volume, aspiration rate and reagent conditioning. No refill or automatic split is allowed within an infusion step.
 
-Step cards show the draw and discharge ports. On narrow displays the selected card contains its own settings. Hardware-only rate and volume restrictions appear alongside the field while typing. The review shows planned draw and direct discharge by port, including conditioning and repeated washes. Reserve additional liquid for manual priming and reservoir residual volume.
+Step cards show the draw and discharge ports. On narrow displays the selected card contains its own settings. Hardware-only rate and volume restrictions appear alongside the field while typing. The review shows planned draw and direct discharge by port, including conditioning and repeated washes. Account separately for priming and reservoir residual volume.
 
 The thin timeline uses estimated duration. Step cards remain large enough to select even when a wash is much shorter than an infusion. Timing includes modeled filling, delivery, pulse intervals and waits; it excludes valve and communication overhead.
 
@@ -57,11 +59,22 @@ Each tube holds `π × (inside diameter in mm / 2)² × length in cm × 10` µL.
 | Dispense | Pump → common tube → outlet | 100.53 µL |
 | Physical tubing | Source, common and outlet tubes counted once each | 150.80 µL |
 
-Flow reverses in the common tube. Both paths include it, but the physical total counts it once. The calculation excludes valve cavities, connectors, pump residual volume and the chip. Calibrate line displacement separately. The Tubing page does not change the protocol’s displacement settings or issue device commands.
+Flow reverses in the common tube. Both paths include it, but the physical total counts it once. The calculation excludes valve cavities, connectors, pump residual volume and the chip. Calibrate line displacement separately. Editing lengths does not change the protocol’s displacement settings or issue device commands.
+
+#### Segmented priming to waste
+
+Use this separate operation to draw from one reagent or wash port and discharge to P8. **P1 is outside this path. Manually prime and check the chip inlet line before starting the protocol.**
+
+1. Select a reagent or wash source on P2–P7. Verify P8 is assigned to waste and physically connected to a suitable waste container.
+2. In **Segmented priming**, enter a total or explicitly use the source and common tube volume (A + B), rounded up to a whole µL. The estimate excludes the chip line and is only a starting point. The total and stroke limit must be positive whole µL. The stroke limit must fit the usable pump capacity (at most 250 µL). Select 60 or 120 µL/min for both directions. The planner permits up to 100 strokes.
+3. Check the planned strokes and simulate first. For example, a total of 540 µL at a limit of 250 µL gives 250 + 250 + 40 µL. Each stroke draws from the selected source, switches to P8 and returns the plunger to zero. The last stroke uses only the remainder.
+4. For hardware, confirm routing, pump zero and the waste outlet, then start priming explicitly. The sequence ends at the last discharge. Inspect the lines for residual air before a separate protocol review and start.
+
+These figures describe nominal plunger travel. The system cannot detect bubbles or establish the amount of liquid expelled when air is present. Flow reverses in the common tube. If no stroke exceeds its internal volume, repeated short strokes can leave air in that tube. Check the common tube and pump as well as the selected source. Priming adds no target dose or displacement and never splits an infusion.
 
 ### Run
 
-The monitor distinguishes **Simulation** from **Hardware run**. It shows the current step and phase, the new reagent volume estimate, the configured average flow and elapsed time. **Between pulses** is a normal pulse interval. **Events** and diagnostic details can be expanded when needed.
+The monitor distinguishes **Simulation** from **Hardware run**. Its flow diagram illustrates the current operation. Check the valve readback and pump position separately on hardware. The display shows the current step and phase, the new reagent volume estimate, the configured average flow and elapsed time. **Between pulses** is a normal pulse interval. **Events** and diagnostic details can be expanded when needed.
 
 Stop controls and unresolved hardware status remain visible when changing workspaces. **Stop requested**, **STOP acknowledged**, and **Physical stop unconfirmed** describe different levels of evidence. An acknowledgement is not proof of mechanical stopping. A lost command acknowledgement is not retried automatically, and a disconnected or interrupted run is not automatically resumed.
 
@@ -71,9 +84,15 @@ After an interruption, verify physical stop, safe routing, fluid already deliver
 
 An interruption marker persists across service restarts in the same Windows profile under `%LOCALAPPDATA%\MicrowellFlow`. Its `runs` subfolder stores event logs as JSONL. The live view retains up to 1,000 events.
 
+### History and CSV export
+
+The same browser and site address can retain up to 30 completed, interrupted or failed runs, with up to the last 1,000 available events per run. Filter by simulation or hardware and by priming or protocol. Search by name, run ID or local date (`YYYY-MM-DD`). If storage is full, export unsaved records before closing the page. Existing records are retained.
+
+The summary CSV includes all available runs, regardless of filters. The event CSV contains the selected run’s retained events. CSV files use UTF-8 with a byte order mark, English column names and UTC timestamps. Use JSON for reusable protocols. CSV is for review only. For hardware traces beyond the displayed events, check the Windows JSONL files.
+
 ## Liquid-handling terms
 
-- **Line priming:** initial filling and removal of air, performed with confirmed equipment procedures. No automatic priming command is provided.
+- **Line priming:** initial filling and removal of air. Segmented priming is a separate, operator-started routine. Check the lines manually, including P1.
 - **Line displacement:** the extra delivery before counting the requested new reagent at the chip inlet. Its value requires calibration for the actual tubing and reagent exchange.
 - **Wash to waste:** wash buffer passes through the pump/common path to the waste port. This does not replace the liquid in the chip inlet line or all unselected branches.
 - **Reagent conditioning:** the selected reagent rinses the common path to waste before the infusion fill.
@@ -86,11 +105,11 @@ Below 60 µL/min, finite-volume movements are executed at 60 µL/min with interv
 
 The current hardware driver permits continuous rates of 60 or 120 µL/min and whole-microlitre volumes. Other settings that are valid for simulation may be rejected by hardware preflight; the application does not silently round values. Each infusion fill, including displacement, must fit the usable capacity, which cannot exceed 250 µL.
 
-Before starting, confirm the tubing, manually primed/air-free lines and initial positions. The executor checks device identity, configuration, error state, pump zero position, stable valve selection, integer quantities and supported rates. The pump and valve have not been physically validated by this software release.
+Before starting an infusion protocol, confirm the tubing, primed and air-free lines and initial positions. The executor checks device identity, configuration, error state, pump zero position, stable valve selection, integer quantities and supported rates. The pump and valve have not been physically validated by this software release.
 
 ## Development and evidence
 
-The v0.1.5 test branch is `microwell-tubing-v0.1.5`. The preceding version is available on `microwell-usb-v0.1.4`.
+The v0.1.6 test branch is `microwell-prime-v0.1.6`. The preceding version is available on `microwell-tubing-v0.1.5`.
 
 ```sh
 python -m pip install -r requirements-hardware.txt

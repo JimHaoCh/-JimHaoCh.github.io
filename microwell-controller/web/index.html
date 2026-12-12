@@ -8,16 +8,21 @@
   <link rel="stylesheet" href="style.css">
   <script src="i18n.js" defer></script>
   <script src="core.js" defer></script>
+  <script src="archive.js" defer></script>
+  <script src="flowmap.js" defer></script>
+  <script src="templates.js" defer></script>
+  <script src="prime.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
   <div class="app-shell">
     <header class="app-header">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">μ</span><h1>Microwell Flow</h1><span class="version">v0.1.5</span></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">μ</span><h1>Microwell Flow</h1><span class="version">v0.1.6</span></div>
       <nav class="app-tabs" aria-label="Workspaces">
         <button class="tab active" type="button" data-tab="protocol" aria-current="page">Protocol</button>
         <button class="tab" type="button" data-tab="tubing">Tubing</button>
         <button class="tab" type="button" data-tab="run">Run</button>
+        <button class="tab" type="button" data-tab="history">History</button>
         <button class="tab" type="button" data-tab="setup">Setup</button>
       </nav>
       <div class="language-switch" role="group" aria-label="Interface language">
@@ -40,9 +45,31 @@
           <div class="toolbar-actions">
             <details class="command-menu"><summary>File</summary><div class="command-items"><button type="button" id="new-project" data-edit>New protocol</button><button type="button" id="open-project" data-edit>Import JSON</button><button type="button" id="save-project">Export JSON</button></div></details>
             <input type="file" id="file-input" accept=".json,application/json" hidden>
+            <button type="button" id="open-templates" data-edit>Templates</button>
             <button type="button" id="run-simulation">Simulate</button><button type="button" id="review-run" class="primary">Review &amp; run</button>
           </div>
         </div>
+        <section id="template-panel" class="templates" aria-labelledby="template-title" hidden>
+          <div class="section-heading"><div><h2 id="template-title">Protocol templates</h2>
+            <p>Replace the timeline only. Current port names, tubing and USB settings stay in place.</p></div>
+            <button type="button" id="template-close">Close templates</button>
+          </div>
+          <div class="template-grid">
+            <div>
+              <label for="template-select">Preview a template</label>
+              <select id="template-select"></select>
+              <p class="small secondary" id="template-note"></p>
+              <div class="template-actions"><button type="button" id="template-apply" class="primary" data-edit>Replace timeline</button>
+                <button type="button" id="template-delete" data-edit hidden>Delete template</button>
+              </div>
+              <div class="template-save"><label for="template-name">Save current steps in this browser</label>
+                <div><input id="template-name" maxlength="64" data-edit placeholder="Template name"><button type="button" id="template-save" data-edit>Save template</button></div>
+              </div>
+            </div>
+            <div><h3 id="template-count"></h3><ol id="template-preview"></ol></div>
+          </div>
+          <p id="template-status" role="status" hidden></p>
+        </section>
         <div class="workspace">
           <section class="timeline-workspace" aria-label="Sequential protocol">
             <div class="section-heading"><div><h2>Timeline</h2><p>One pump · Sequential steps</p></div><div class="history-actions"><button type="button" id="undo" data-edit>Undo</button><button type="button" id="redo" data-edit>Redo</button></div></div>
@@ -78,7 +105,7 @@
         <p id="review-connection" class="secondary"></p>
         <fieldset class="run-checks"><legend>Confirm before each start</legend>
           <label><input id="ack-routing" type="checkbox"> Port names match the physical tubing, chip inlet and waste outlet.</label>
-          <label><input id="ack-primed" type="checkbox"> The pump is at zero; the lines are primed and free of air.</label>
+          <label><input id="ack-primed" type="checkbox"> The pump is at zero. I manually primed and checked the chip inlet line (normally P1) and verified the other lines are free of air.</label>
           <label><input id="ack-pulsed" type="checkbox"> I have reviewed line displacement and accepted that pulsed delivery may be unstable.</label>
         </fieldset>
         <div class="review-actions"><button id="run-hardware" class="primary" type="button">Start hardware run</button><button id="review-setup" type="button">Open Setup</button></div>
@@ -87,11 +114,46 @@
 
       <section id="run-panel" class="panel" aria-label="Run monitor" hidden>
         <div class="section-heading run-heading"><div><h2>Run monitor</h2><p id="monitor-description">Simulation and hardware readings are shown separately.</p></div><div class="monitor-tabs" aria-label="Run records"><button id="show-simulation" type="button" aria-pressed="true">Simulation</button><button id="show-hardware" type="button" aria-pressed="false">Hardware</button></div></div>
+        <section id="flow-map" aria-label="Current fluid path" hidden>
+          <div class="flow-caption">
+            <h3 id="flow-activity"></h3>
+            <strong id="flow-prime" hidden></strong>
+            <span class="small secondary" id="flow-note"></span>
+          </div>
+          <div class="flow-graphic">
+            <svg class="tube-icon flow-source" aria-hidden="true" viewBox="0 0 84 64">
+              <use id="flow-device" href="#tube-bottle-icon"/>
+            </svg>
+            <span class="flow-track" aria-hidden="true"></span>
+            <svg class="tube-icon" aria-hidden="true" viewBox="0 0 84 64">
+              <use href="#tube-valve-icon"/>
+              <path id="flow-arc" stroke-width="2.5"/>
+              <g id="flow-rotor"><path d="M12 32H38" stroke-width="3"/><circle cx="23" cy="32" r="4" fill="currentColor"/></g>
+            </svg>
+            <span class="flow-track flow-common" aria-hidden="true"></span>
+            <svg class="tube-icon flow-common" aria-hidden="true" viewBox="0 0 108 64">
+              <path d="M0 32H11"/>
+              <rect class="tube-body" x="11" y="20" width="45" height="24" rx="3"/>
+              <rect id="flow-fill" x="13" y="22" width="0" height="20" stroke="none" fill="currentColor" opacity=".28"/>
+              <path d="M21 21v6m8-6v3m8-3v6m8-6v3M56 15v34"/>
+              <g id="flow-plunger">
+                <path d="M17 29h46v6H17"/>
+                <rect class="tube-cap" x="13" y="21" width="4" height="22" rx="1"/>
+                <rect class="tube-body" x="63" y="21" width="5" height="22" rx="1"/>
+              </g>
+            </svg>
+          </div>
+          <div class="flow-labels">
+            <span id="flow-endpoint"></span>
+            <span id="flow-valve-label"></span>
+            <span id="flow-pump-label"></span>
+          </div>
+        </section>
         <section id="simulation-monitor" aria-label="Simulation monitor">
-          <div class="run-controls"><label class="speed-label">Playback speed <select id="simulation-speed"><option value="1">1×</option><option value="10">10×</option><option value="60" selected>60×</option><option value="600">600×</option></select></label><button type="button" id="pause-simulation" disabled>Pause after step</button></div>
+          <div class="run-controls"><label class="speed-label">Playback speed <select id="simulation-speed"><option value="1">1×</option><option value="10">10×</option><option value="60" selected>60×</option><option value="600">600×</option></select></label><button type="button" id="pause-simulation" disabled>Pause after step</button><button type="button" id="return-prime" hidden>Return to priming settings</button></div>
           <div class="execution-state"><span class="mode-label">Simulation</span><h3 id="run-state" role="status">No simulation started</h3><p id="run-current" class="secondary">Edit a protocol, then select Simulate.</p>
             <p class="live-port"><span>Modeled valve port</span> <strong id="sim-active-port">—</strong></p>
-            <div class="run-values"><div><span>Simulated new reagent total</span><strong id="run-dose">0 µL</strong></div><div><span>Simulation time</span><strong id="run-clock">00:00</strong></div><div><span>Target average flow</span><strong id="run-average-flow">—</strong></div></div>
+            <div class="run-values"><div><span id="sim-dose-title">Simulated new reagent total</span><strong id="run-dose">0 µL</strong></div><div><span>Simulation time</span><strong id="run-clock">00:00</strong></div><div><span>Target average flow</span><strong id="run-average-flow">—</strong></div></div>
           </div>
           <details class="monitor-details"><summary>Position details &amp; events</summary><div class="detail-values"><span>Simulated valve <b id="run-valve">Not selected</b></span><span>Simulated pump content <b id="run-piston">0 µL</b></span><span>Model instantaneous flow <b id="run-instant-flow">0 µL/min</b></span></div><div class="section-heading"><p class="secondary small">Names are captured when the run starts.</p><button type="button" id="export-log" disabled>Export simulation log</button></div><ol id="log-list"><li class="secondary">No simulation events.</li></ol></details>
         </section>
@@ -105,7 +167,7 @@
               <span>Valve read age <strong id="valve-age">—</strong></span>
               <span id="sleep-protection"></span>
             </div>
-            <div class="run-values"><div><span>New reagent estimate · Protocol total</span><strong id="hardware-volume">—</strong><small>From pump position</small></div><div><span>Elapsed time</span><strong id="hardware-elapsed">—</strong></div><div><span>Target average flow</span><strong id="hardware-average-flow">—</strong></div></div>
+            <div class="run-values"><div><span id="hardware-dose-title">New reagent estimate · Protocol total</span><strong id="hardware-volume">—</strong><small>From pump position</small></div><div><span>Elapsed time</span><strong id="hardware-elapsed">—</strong></div><div><span>Target average flow</span><strong id="hardware-average-flow">—</strong></div></div>
             <p id="hardware-displacement" class="secondary small"></p>
           </div>
           <p id="hardware-warning" class="pulse-warning" hidden></p>
@@ -114,13 +176,58 @@
         </section>
       </section>
 
-      <section id="tubing-panel" class="panel" aria-labelledby="tube-title" hidden>
+      <section id="history-panel" class="panel" aria-labelledby="history-title" hidden>
+        <div class="section-heading">
+          <div><h2 id="history-title">Run history</h2><p>Completed, stopped and failed runs saved in this browser.</p></div>
+          <button type="button" id="history-export-all" disabled>Export all summaries (CSV)</button>
+        </div>
+        <p id="history-warning" class="pulse-warning" role="status" hidden></p>
+        <div class="archive-filters">
+          <input type="search" id="history-search" placeholder="Protocol name, run ID or date" aria-label="Search runs">
+          <select id="history-mode" aria-label="Filter by mode"><option value="all">All modes</option><option value="simulation">Simulation</option><option value="hardware">Hardware</option></select>
+          <select id="history-task" aria-label="Filter by task"><option value="all">All tasks</option><option value="protocol">Protocol run</option><option value="prime">Line priming</option></select>
+        </div>
+        <p class="secondary small" id="history-count" role="status"></p>
+        <div class="archive-layout">
+          <div id="history-list" aria-label="Run list"></div>
+          <section id="history-detail" aria-labelledby="history-name" hidden>
+            <div class="section-heading">
+              <div><h3 id="history-name"></h3><p id="history-id"></p></div>
+              <button type="button" id="history-export-events">Export run events (CSV)</button>
+            </div>
+            <dl id="history-facts"></dl>
+            <p id="history-note" class="secondary small"></p>
+            <p id="history-error" hidden></p>
+            <div class="section-heading archive-event-heading">
+              <h3 id="history-event-count"></h3>
+              <div class="history-actions">
+                <button type="button" id="history-earlier">Earlier</button>
+                <button type="button" id="history-later">Later</button>
+              </div>
+            </div>
+            <p id="history-truncated" class="pulse-warning" hidden>Only part of the original event log is available. The CSV includes every event retained here.</p>
+            <ol id="history-events" aria-label="Run events"></ol>
+            <div class="history-actions archive-delete">
+              <button type="button" id="history-remove">Delete this record</button>
+              <div id="history-confirm-box" hidden>
+                <p>Delete the selected record from this browser? This cannot be undone.</p>
+                <button type="button" id="history-cancel">Keep record</button>
+                <button type="button" class="danger" id="history-confirm">Confirm deletion</button>
+              </div>
+            </div>
+          </section>
+        </div>
+        <p class="archive-retention small secondary">Up to 30 runs and the latest 1,000 events per run. Export before clearing browser data. CSV files use English column names and UTC timestamps.</p>
+      </section>
+      <section id="tubing-panel" class="panel" aria-label="Tubing" hidden>
+        <div id="tube-measure">
         <div class="section-heading tube-heading">
           <div><h2 id="tube-title">Tubing &amp; dead volume</h2><p>Enter measured tubing lengths. Each port keeps its own length in this protocol.</p></div>
           <div class="history-actions">
             <button type="button" id="tube-undo" data-edit>Undo</button>
             <button type="button" id="tube-redo" data-edit>Redo</button>
             <button type="button" id="tube-back">Back to protocol</button>
+            <button type="button" class="primary" id="tube-prime-open">Segmented priming</button>
           </div>
         </div>
         <div id="tube-no-route" hidden>
@@ -228,6 +335,72 @@
           <p><strong>Geometric estimate only</strong> <span>Excludes fittings, valve passages, residual pump volume and chip channels. Priming and mixing affect the actual displacement. This tool leaves the protocol doses unchanged.</span></p>
           <details><summary>Volume formula</summary><p>V (µL) = π × [ID (mm) / 2]² × L (cm) × 10</p><p>At 0.8 mm ID, 10 cm of tubing holds 50.27 µL.</p></details>
         </div>
+        </div>
+        <section id="prime-panel" aria-labelledby="prime-title" hidden>
+          <div class="section-heading tube-heading">
+            <div><h2 id="prime-title">Segmented priming</h2><p>Prime one source at a time. This job ends at P8 and never starts the protocol.</p></div>
+            <button type="button" id="prime-back">Back to tubing</button>
+          </div>
+          <div class="prime-layout">
+            <section class="prime-input">
+              <h3>1 · Set piston travel</h3>
+              <label for="prime-source">Source port<select id="prime-source" data-edit></select></label>
+              <div class="prime-ref">
+                <div><span>Source + common line</span><strong id="prime-geometry"></strong></div>
+                <p class="small" id="prime-dimensions"></p>
+                <button type="button" id="prime-copy" data-edit>Use estimate rounded up to 1 µL</button>
+              </div>
+              <label for="prime-total">Total draw (µL)<input id="prime-total" type="number" min="1" step="1" inputmode="numeric" data-edit aria-describedby="prime-error"></label>
+              <div class="prime-pair">
+                <label for="prime-limit">Stroke limit (µL)<input id="prime-limit" type="number" min="1" step="1" inputmode="numeric" data-edit aria-describedby="prime-error"></label>
+                <label for="prime-rate">Rate (µL/min)<select id="prime-rate" data-edit><option value="60">60</option><option value="120">120</option></select></label>
+              </div>
+              <p class="small secondary" id="prime-max"></p>
+              <p id="prime-error" role="alert" hidden></p>
+            </section>
+            <section class="prime-plan">
+              <h3>2 · Check direction and strokes</h3>
+              <div class="prime-diagram" aria-label="Priming sequence">
+                <div class="prime-draw">
+                  <strong>Draw from source</strong>
+                  <div class="prime-icons" aria-hidden="true"><svg class="tube-icon" viewBox="0 0 84 64"><use href="#tube-bottle-icon"/></svg><i>→</i><svg class="tube-icon" viewBox="0 0 84 64"><use href="#tube-valve-icon"/><path id="tube-draw-arc" stroke-width="2.5"/><g id="tube-draw-rotor"><path d="M12 32H38" stroke-width="3"/><circle cx="23" cy="32" r="4" fill="currentColor"/></g></svg><i>→</i><svg class="tube-icon" viewBox="0 0 84 64"><use href="#tube-pump-icon"/></svg></div>
+                  <span id="prime-draw-name"></span>
+                </div>
+                <div class="prime-purge">
+                  <strong>Discharge to waste</strong>
+                  <div class="prime-icons" aria-hidden="true"><svg class="tube-icon" viewBox="0 0 84 64"><use href="#tube-pump-icon"/></svg><i>→</i><svg class="tube-icon" viewBox="0 0 84 64"><use href="#tube-valve-icon"/><path id="tube-purge-arc" stroke-width="2.5"/><g id="tube-purge-rotor"><path d="M12 32H38" stroke-width="3"/><circle cx="23" cy="32" r="4" fill="currentColor"/></g></svg><i>→</i><svg class="tube-icon" viewBox="0 0 84 64"><use href="#tube-waste-icon"/></svg></div>
+                  <span id="prime-waste-name"></span>
+                </div>
+                <div class="prime-manual">
+                  <strong>Check P1 manually</strong>
+                  <div class="prime-icons" aria-hidden="true"><svg viewBox="0 0 48 48" class="tube-icon"><circle cx="24" cy="24" r="17"/><path d="M24 14v12m0 6v1" stroke-width="3"/></svg><svg class="tube-icon" viewBox="0 0 84 64"><use href="#tube-chip-icon"/></svg></div>
+                  <span>Chip inlet excluded</span>
+                </div>
+              </div>
+              <div class="prime-sequence">
+                <div class="section-heading"><strong id="prime-summary" aria-live="polite"></strong><span class="secondary small" id="prime-time"></span></div>
+                <ol id="prime-strokes" aria-label="Planned strokes"></ol>
+                <p class="small secondary" id="prime-once">Each segment draws the indicated volume and returns the piston to zero at P8.</p>
+                <p id="prime-advice" class="small" hidden></p>
+              </div>
+              <p class="prime-caution">Piston travel cannot confirm air removal. Flow reverses in the common line. Check the source, common line and pump for bubbles, then prime P1 separately by hand.</p>
+              <div class="prime-actions">
+                <button type="button" class="primary" id="prime-simulate">Simulate priming</button>
+                <span id="prime-offline" class="secondary small">Offline file: hardware execution requires Start_Microwell.cmd.</span>
+              </div>
+            </section>
+          </div>
+          <section id="prime-hardware" class="prime-hardware" hidden>
+            <h3>3 · Confirm before hardware priming</h3>
+            <fieldset class="run-checks">
+              <legend class="sr-only">Priming checks</legend>
+              <label><input type="checkbox" id="prime-ack-route"> I verified the source port and the selected stroke volumes.</label>
+              <label><input type="checkbox" id="prime-ack-zero"> The pump is at zero and ready for motion.</label>
+              <label><input type="checkbox" id="prime-ack-waste"> P8 leads to an open waste container with sufficient space. P1 is excluded.</label>
+            </fieldset>
+            <div class="prime-actions"><button type="button" id="prime-start" disabled>Start hardware priming</button><button type="button" id="prime-setup">Open Setup</button><span class="small secondary" id="prime-status"></span></div>
+          </section>
+        </section>
       </section>
 
       <section id="setup-panel" class="panel" aria-label="Setup" hidden>

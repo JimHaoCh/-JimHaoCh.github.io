@@ -124,7 +124,8 @@ def smoke(package_zip, arch, report):
                     http_checks = {}
                     # /api/ports is deliberately not requested: only static
                     # files and info are necessary to prove the packaged UI.
-                    for path in ("/", "/style.css", "/core.js", "/i18n.js", "/app.js", "/api/info", "/api/run-status"):
+                    scripts = ("i18n.js", "core.js", "archive.js", "flowmap.js", "templates.js", "prime.js", "app.js")
+                    for path in ("/", "/style.css", *("/" + name for name in scripts), "/api/info", "/api/run-status"):
                         with urllib.request.urlopen(origin + path, timeout=10) as response:
                             body = response.read()
                             if response.status != 200 or not body:
@@ -138,14 +139,18 @@ def smoke(package_zip, arch, report):
                             if path == "/":
                                 markup = body.decode("utf-8")
                                 if any(f'id="lang-{language}"' not in markup for language in ("en", "zh")) or any(
-                                    f'id="{panel}-panel"' not in markup for panel in ("protocol", "run", "setup")
+                                    f'id="{panel}-panel"' not in markup for panel in ("protocol", "tubing", "run", "setup", "history")
                                 ):
                                     raise ValueError("Packaged UI is missing the language selector or a workspace")
+                                if tuple(re.findall(r'<script\s+src="([^"]+)"', markup)) != scripts:
+                                    raise ValueError("Packaged UI has missing or misordered scripts")
                                 http_checks[path]["bilingual_workspaces"] = True
                             if path == "/api/info":
                                 api_info = json.loads(body)
                                 if api_info["version"] != info["version"] or api_info["hardware_execution_ready"] is not True or api_info["hardware_validated"] is not False:
                                     raise ValueError("Packaged server reports an unexpected version or execution mode")
+                                if "segmented_priming" not in api_info["capabilities"]:
+                                    raise ValueError("Packaged server is missing the priming capability")
                     result["checks"]["launcher_http"] = http_checks
                     result["checks"]["non_ascii_relocated_path"] = "passed"
                 finally:

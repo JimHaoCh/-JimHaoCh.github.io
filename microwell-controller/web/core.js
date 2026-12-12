@@ -182,7 +182,13 @@
     return issues;
   }
 
+  // Priming is a separate job. The public protocol APIs must never accept it
+  // as a timeline step, even when an imported file contains only that step.
   function validate(project) {
+    return validateJob(project, false);
+  }
+
+  function validateJob(project, primeOnly) {
     const errors = [];
     const warnings = [];
     const problem = (code, message, context) => errors.push(Object.assign({ code, message }, context || {}));
@@ -292,7 +298,28 @@
         problem('STEP_ID', 'Step IDs must be nonempty, unique, and at most 128 characters.', context);
       } else ids.add(step.id);
       warnings.push(...hardwareStepIssues(step));
-      if (step.type === 'infuse') {
+      if (primeOnly) {
+        const keys = ['id', 'type', 'sourcePort', 'wastePort', 'volumeUl', 'strokeUl', 'flowUlMin'];
+        if (steps.length !== 1 || step.type !== 'prime' || Object.keys(step).length !== keys.length ||
+            !keys.every(key => own(step, key))) {
+          problem('PRIME_FIELDS', 'The priming step has missing or unexpected fields.', context);
+          return;
+        }
+        if (!integer(step.sourcePort) || step.sourcePort < 2 || step.sourcePort > 7 ||
+            !['reagent', 'wash'].includes(ports.get(step.sourcePort)?.role) ||
+            step.wastePort !== 8 || ports.get(8)?.role !== 'waste') {
+          problem('PRIME_ROUTE', 'Use a reagent or wash source at P2–P7 and waste at P8 for priming.', context);
+        }
+        if (!integer(step.strokeUl) || step.strokeUl < 1 || !finite(hardware.usableCapacityUl) ||
+            step.strokeUl > hardware.usableCapacityUl) {
+          problem('PRIME_STROKE', 'Priming stroke must be a positive whole number of µL within usable capacity.', context);
+        } else if (!integer(step.volumeUl) || step.volumeUl < 1 || step.volumeUl > step.strokeUl * LIMITS.cycles) {
+          problem('PRIME_VOLUME', 'Priming total must be a positive whole number of µL within 100 strokes.', context);
+        }
+        if (step.flowUlMin !== 60 && step.flowUlMin !== 120) {
+          problem('PRIME_RATE', 'Priming rate must be 60 or 120 µL/min.', context);
+        }
+      } else if (step.type === 'infuse') {
         ref(step, 'sourcePort', 'reagent', context);
         ref(step, 'chipPort', 'chip', context);
         quantity(step.volumeUl, 'Target volume', context, false);
@@ -351,12 +378,13 @@
     warning('HARDWARE_UNVERIFIED', 'Hardware operation requires fluid-path calibration. Pulse timing, valve completion criteria, and delivered volume must be verified on the physical devices.');
     warning('TIME_ESTIMATE', 'Estimated time includes aspiration, delivery, waits, and the final pulse interval. It excludes valve switching, position confirmation, acceleration, and communication delays.');
     warning('INITIAL_STATE', 'Simulation starts with 0 µL in the pump. Line priming, air removal, and fluid state require separate confirmation.');
+    if (primeOnly) warning('PRIME_TRAVEL', 'Priming volumes describe piston travel. Check for air manually, including the P1 chip line.');
     if (steps.some(step => object(step) && step.type === 'infuse')) warning('TRANSITION_UNCALIBRATED', 'Line displacement and new reagent arrival at the chip inlet require calibration with the actual tubing. Default values are examples.');
     return { errors, warnings };
   }
 
-  function assertValid(project) {
-    const report = validate(project);
+  function assertValid(project, primeOnly = false) {
+    const report = validateJob(project, primeOnly);
     if (report.errors.length) {
       const error = new Error(report.errors.map(item => item.message).join('\n'));
       error.name = 'WorkflowValidationError';
@@ -458,9 +486,21 @@
   }
 
   function compile(project) {
-    const report = assertValid(project);
+    return buildPlan(project, assertValid(project));
+  }
+
+  function compilePrime(project, step) {
+    // Use the configured ports and hardware without copying the draft timeline
+    // into the job. A draft may be empty or contain unfinished experimental steps.
+    const job = { format: project?.format, version: project?.version, name: project?.name,
+      hardware: project?.hardware, ports: project?.ports, steps: [step] };
+    return buildPlan(job, assertValid(job, true));
+  }
+
+  function buildPlan(project, report) {
     const projectSnapshot = deepFreeze(copy(project));
     const actions = [];
+    const strokes = [];
     const perPortConsumption = {};
     for (let id = 1; id <= 8; id++) perPortConsumption[id] = 0;
     let totalSeconds = 0;
@@ -489,7 +529,22 @@
         label: 'Dispense to ' + portLabel(projectSnapshot, portId) + ': ' + volumeUl + ' µL' }, extra || {}));
     }
     projectSnapshot.steps.forEach(step => {
-      if (step.type === 'infuse') {
+      if (step.type === 'prime') {
+        const primeCount = Math.ceil(step.volumeUl / step.strokeUl);
+        for (let primeIndex = 1; primeIndex <= primeCount; primeIndex++) {
+          const primeStrokeUl = Math.min(step.strokeUl, step.volumeUl - (primeIndex - 1) * step.strokeUl);
+          strokes.push(primeStrokeUl);
+          const start = actions.length;
+          select(step, step.sourcePort, 'prime');
+          aspirate(step, step.sourcePort, primeStrokeUl, step.flowUlMin, 'prime');
+          select(step, step.wastePort, 'prime');
+          dispense(step, step.wastePort, primeStrokeUl, step.flowUlMin, 'prime');
+          totalWasteUl += primeStrokeUl;
+          for (let i = start; i < actions.length; i++) {
+            Object.assign(actions[i], { primeIndex, primeCount, primeStrokeUl });
+          }
+        }
+      } else if (step.type === 'infuse') {
         for (let cycle = 0; cycle < step.conditioningCycles; cycle++) {
           select(step, step.sourcePort, 'conditioning');
           aspirate(step, step.sourcePort, step.conditioningUl, step.aspirateFlowUlMin, 'conditioning');
@@ -529,7 +584,10 @@
       }
     });
     if (!Number.isFinite(totalSeconds)) throw new Error('The estimated total duration exceeds the supported numeric range.');
+    // Air and fluid can both move during priming. Consumption and waste then
+    // represent nominal plunger displacement, not measured liquid volumes.
     return { actions, totalSeconds, totalDoseUl, totalTransitionUl, totalWasteUl,
+      ...(strokes.length ? { strokes, volumeBasis: 'nominal-piston' } : {}),
       perPortConsumption, projectSnapshot, warnings: report.warnings, excludesValveTime: true };
   }
 
@@ -551,5 +609,5 @@
 
   return Object.freeze({ FORMAT, VERSION, ROLES, BAUDRATES, LIMITS,
     PULSE_BASE_FLOW_UL_MIN, LOW_FLOW_WARNING, newId, portLabel, deliveryAt,
-    defaultProject, defaultTubing, tubingVolumes, validateTubing, validate, hardwareStepIssues, compile, serialize, parse });
+    defaultProject, defaultTubing, tubingVolumes, validateTubing, validate, hardwareStepIssues, compile, compilePrime, serialize, parse });
 });

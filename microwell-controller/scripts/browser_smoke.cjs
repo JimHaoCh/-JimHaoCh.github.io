@@ -10,7 +10,7 @@ const { chromium } = require('playwright');
 const root = path.resolve(process.env.MICROWELL_PROJECT_ROOT || path.join(__dirname, '..'));
 const output = path.resolve(process.env.MICROWELL_BROWSER_OUTPUT || path.join(root, 'dist', 'browser-review'));
 const Core = require(path.join(root, 'web', 'core.js'));
-const workspaces = ['protocol', 'setup', 'tubing', 'run'];
+const workspaces = ['protocol', 'setup', 'tubing', 'run', 'history'];
 fs.mkdirSync(output, { recursive: true });
 const report = {
   status: 'running', source_commit: process.env.GITHUB_SHA || null,
@@ -21,7 +21,10 @@ const report = {
 const server = http.createServer((req, res) => {
   const pathname = new URL(req.url, 'http://localhost').pathname;
   const files = { '/': ['index.html', 'text/html'], '/index.html': ['index.html', 'text/html'],
-    '/i18n.js': ['i18n.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/core.js': ['core.js', 'text/javascript'], '/app.js': ['app.js', 'text/javascript'] };
+    '/i18n.js': ['i18n.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/core.js': ['core.js', 'text/javascript'],
+    '/archive.js': ['archive.js', 'text/javascript'], '/flowmap.js': ['flowmap.js', 'text/javascript'],
+    '/templates.js': ['templates.js', 'text/javascript'], '/prime.js': ['prime.js', 'text/javascript'],
+    '/app.js': ['app.js', 'text/javascript'] };
   if (pathname === '/favicon.ico') { res.writeHead(204); res.end(); return; }
   if (!files[pathname]) { res.writeHead(404); res.end('Static fixture server: no backend available'); return; }
   const [name, type] = files[pathname];
@@ -67,7 +70,8 @@ async function openPage(width = 1366, theme = 'light', options = {}) {
       await json(fixture.state); return;
     }
     if (url.pathname === '/api/info') {
-      await json({ token: 'browser-fixture-token', hardware_execution_ready: true, hardware_validated: false }); return;
+      await json({ token: 'browser-fixture-token', hardware_execution_ready: true, hardware_validated: false,
+        capabilities: options.oldService ? [] : ['segmented_priming'] }); return;
     }
     if (url.pathname === '/api/ports') { await json({ ports: options.ports || [] }); return; }
     if (url.pathname === '/api/pair' && options.pairing) {
@@ -82,7 +86,11 @@ async function openPage(width = 1366, theme = 'light', options = {}) {
     if (url.pathname === '/api/run') {
       const body = request.postDataJSON(); fixture.project = body.project;
       fixture.wiring = body.wiring;
-      assert.deepEqual(body.acknowledgements, { routing: true, primed: true, pulsed: true });
+      const step = fixture.project.steps[0];
+      const prime = step.type === 'prime';
+      assert.deepEqual(body.acknowledgements, prime
+        ? { primeRouting: true, primeZero: true, primeWaste: true }
+        : { routing: true, primed: true, pulsed: true });
       if (fixture.loseStart) { await route.abort('failed'); return; }
       fixture.state = { state: 'running', runId: 'browser-fixture-run', phase: 'pulse_off',
         action: 'Between pulses; no refill', stepId: fixture.project.steps[0].id,
@@ -90,6 +98,14 @@ async function openPage(width = 1366, theme = 'light', options = {}) {
         pumpAgeSeconds: 0.2, valveAgeSeconds: 0.4, sleepProtected: true, recoveryRequired: false,
         formalVolumeUl: 2, displacedVolumeUl: 20, pulseIndex: 22,
         physicalStopConfirmed: false, projectSnapshot: fixture.project, events: [] };
+      if (prime) Object.assign(fixture.state, {
+        runId: 'browser-fixture-prime', phase: 'prime', motion: 'aspirate', motionPort: step.sourcePort,
+        action: 'Aspirate from P' + step.sourcePort, elapsedSeconds: 4, valvePort: step.sourcePort, pumpPositionUl: 8,
+        formalVolumeUl: 0, displacedVolumeUl: 0, pulseIndex: 0,
+        primeIndex: 1, primeCount: Math.ceil(step.volumeUl / step.strokeUl),
+        primeStrokeUl: Math.min(step.volumeUl, step.strokeUl), primeDischargedUl: 0,
+        events: [{ time: '00:00:00', message: 'Hardware run started.' }]
+      });
       await json(fixture.state); return;
     }
     if (url.pathname === '/api/run-stop') {
@@ -142,18 +158,64 @@ async function assertFit(page) {
   assert.equal(layout.unlabelled.length, 0, 'Unlabelled visible inputs: ' + layout.unlabelled.join(', '));
   return layout;
 }
-async function configureAndReview(page) {
+async function configureAdapters(page) {
   await tab(page, 'setup');
   await expandFor(page, '#pump-port'); await change(page, '#pump-port', 'COM3');
   await expandFor(page, '#valve-port'); await change(page, '#valve-port', 'COM4');
   const isolated = 'input[name="bus-mode"][value="isolated"]';
   await expandFor(page, isolated); await page.locator(isolated).check();
+}
+async function configureAndReview(page) {
+  await configureAdapters(page);
   await reviewAndConfirm(page);
 }
 async function reviewAndConfirm(page) {
   await tab(page, 'protocol'); await page.locator('#review-run').click();
   assert(await page.locator('#review-panel').isVisible());
   for (const name of ['routing', 'primed', 'pulsed']) await page.locator('#ack-' + name).check();
+}
+
+async function openPrime(page) {
+  await tab(page, 'tubing');
+  if (!await page.locator('#prime-source').isVisible()) await page.locator('#tube-prime-open').click();
+  await page.locator('#prime-source').waitFor();
+}
+async function checkRunViewport(page) {
+  // Starting from controls far down a small screen used to leave the entire
+  // path diagram scrolled underneath the sticky stop strip.
+  const bounds = await page.evaluate(() => {
+    const path = document.getElementById('flow-map').getBoundingClientRect();
+    const strip = document.getElementById('active-run-strip').getBoundingClientRect();
+    return { top:path.top, bottom:path.bottom, stripBottom:strip.bottom, height:innerHeight };
+  });
+  assert(bounds.top >= bounds.stripBottom - 1 && bounds.bottom <= bounds.height + 1,
+    'Flow diagram must be visible on entry: ' + JSON.stringify(bounds));
+}
+async function enterPrimeSettings(page) {
+  await page.locator('#prime-source').selectOption('5');
+  await page.locator('#prime-limit').fill('230');
+  await page.locator('#prime-rate').selectOption('120');
+  await page.locator('#prime-total').fill('503');
+  await page.locator('#prime-total').press('Tab');
+}
+async function confirmPrime(page) {
+  const start = page.locator('#prime-start');
+  for (const id of ['route', 'zero', 'waste']) {
+    assert(await start.isDisabled(), 'Incomplete priming confirmations must prevent hardware start');
+    const box = page.locator('#prime-ack-' + id);
+    await expandFor(page, '#prime-ack-' + id);
+    assert(!await box.isChecked(), 'Each priming task needs fresh confirmations');
+    await box.check();
+  }
+}
+async function csvDownload(page, selector, filename) {
+  const [download] = await Promise.all([page.waitForEvent('download'), page.locator(selector).click()]);
+  assert.match(download.suggestedFilename(), filename);
+  const bytes = fs.readFileSync(await download.path());
+  assert.equal(bytes.subarray(0, 3).toString('hex'), 'efbbbf', 'Excel needs the UTF-8 BOM');
+  const csv = bytes.subarray(3).toString('utf8');
+  assert.doesNotMatch(csv, /browser-fixture-token|COM3|COM4/, 'CSV must exclude device credentials and identifiers');
+  return csv;
 }
 
 // Both adapters report the same product. The valve enumerates first, so the
@@ -206,7 +268,11 @@ function pairedAdapters() {
           assert.doesNotMatch(await page.locator('#tubing-panel').innerText(), /[\u3400-\u9fff]/u, 'Unexpected Chinese tubing text');
           await tab(page, 'run'); await screenshot(page, 'run-idle-' + width + '-' + theme);
           const run = await assertFit(page);
-          return { protocol, setup, tubing, run };
+          await tab(page, 'history'); await screenshot(page, 'history-empty-' + width + '-' + theme);
+          const history = await assertFit(page);
+          assert(await page.locator('#history-panel').isVisible());
+          assert.doesNotMatch(await page.locator('#history-panel').innerText(), /[\u3400-\u9fff]/u, 'Unexpected Chinese history text');
+          return { protocol, setup, tubing, run, history };
         } finally { await context.close(); }
       });
     }
@@ -355,6 +421,220 @@ function pairedAdapters() {
       } finally { await context.close(); }
     });
 
+    for (const width of [1366, 320]) await check('Independent segmented priming simulation and CSV at ' + width, async () => {
+      const { page, context, fixture } = await openPage(width, 'light', { language: 'default' });
+      try {
+        await tab(page, 'tubing');
+        for (const [id, cm] of [['source',48],['common',5],['outlet',44]]) {
+          await page.locator('#tube-' + id).fill(String(cm));
+          await page.locator('#tube-' + id).press('Tab');
+        }
+        const original = await page.evaluate(() => MicrowellUI.getProject());
+        await page.locator('#tube-prime-open').click();
+        const source = page.locator('#prime-source'), total = page.locator('#prime-total');
+        const limit = page.locator('#prime-limit'), simulate = page.locator('#prime-simulate');
+        assert.deepEqual(await source.locator('option').evaluateAll(options => options.map(o => o.value)),
+          ['2','3','4','5','6','7'], 'P1 and P8 cannot be selected as sources for priming');
+        assert.equal(await total.inputValue(), '', 'The geometric estimate is not an operator-approved volume');
+        assert.match(await page.locator('#prime-geometry').innerText(), /266\.41/);
+        await page.locator('#prime-copy').click();
+        assert.equal(await total.inputValue(), '267', 'Copy only A + B, excluding the P1 chip line');
+        const volumes = () => page.locator('#prime-strokes strong').allTextContents();
+        assert.deepEqual(await volumes(), ['250 µL','17 µL']);
+        await assertFit(page); await screenshot(page, 'prime-estimate-' + width + '-zh');
+        await source.selectOption('5');
+        assert.equal(await total.inputValue(), '', 'Do not reuse another source’s volume');
+        assert(await page.locator('#prime-copy').isDisabled(), 'Missing tube lengths cannot be treated as zero');
+        await enterPrimeSettings(page);
+        assert.deepEqual(await volumes(), ['230 µL','230 µL','43 µL']);
+        assert.match(await page.locator('#tubing-panel').innerText(), /排氣/);
+        await assertFit(page); await screenshot(page, 'prime-' + width + '-zh');
+        await page.locator('#lang-en').click();
+        assert.equal(await source.inputValue(), '5');
+        assert.equal(await total.inputValue(), '503');
+        assert.equal(await limit.inputValue(), '230');
+        assert.match(await page.locator('#tubing-panel').innerText(), /priming|prime/i);
+        await assertFit(page); await screenshot(page, 'prime-' + width + '-en');
+
+        for (const invalid of ['0', '-1', '10.5', '23001']) {
+          await total.fill(invalid); await total.press('Tab');
+          assert(await simulate.isDisabled(), 'Invalid total ' + invalid + ' must not start a run');
+        }
+        await total.fill('503');
+        await limit.fill('251'); await limit.press('Tab');
+        assert(await simulate.isDisabled(), 'A stroke must fit the available pump capacity');
+        await limit.fill('230'); await limit.press('Tab');
+        await page.locator('#prime-back').click();
+        assert(await page.locator('#tube-route').isVisible());
+
+        // Run at 1x until the first aspiration has been inspected. Speed up
+        // only afterwards to avoid a race with the visual checks in CI.
+        await tab(page, 'run');
+        await page.locator('#simulation-speed').selectOption('1');
+        await openPrime(page); await enterPrimeSettings(page);
+        await confirmPrime(page);
+        await simulate.click();
+        await page.locator('#run-panel').waitFor();
+        await page.locator('#flow-map[data-motion="aspirate"]').waitFor();
+        assert.match(await page.locator('#flow-endpoint').innerText(), /P5\b/);
+        assert(await page.locator('#flow-prime').isVisible());
+        assert(await page.locator('#stop-simulation').isVisible());
+        await checkRunViewport(page);
+        await assertFit(page); await screenshot(page, 'prime-sim-aspirate-' + width);
+        await page.locator('#simulation-speed').selectOption('600');
+        await page.waitForFunction(() => MicrowellUI.getRunRecord()?.status === 'completed');
+        const log = await page.evaluate(() => MicrowellUI.getRunRecord());
+        assert.equal(log.formalVolumeUl, 0);
+        assert.equal(log.primeDischargedUl, 503);
+        assert.deepEqual(log.events.filter(e => e.kind === 'action_complete' && e.actionType === 'dispense')
+          .map(e => [e.primeIndex, e.volumeUl]), [[1,230],[2,230],[3,43]]);
+        assert.deepEqual(log.projectSnapshot.steps.map(s => s.type), ['prime']);
+        const events = log.events.filter(e => e.kind === 'action_start').map(e => [e.actionType, e.portId]);
+        const one = [['select',5], ['aspirate',5], ['select',8], ['dispense',8]];
+        assert.deepEqual(events, [...one, ...one, ...one], 'The three strokes must end at P8 without an infusion');
+        assert.deepEqual(await page.evaluate(() => MicrowellUI.getProject()), original);
+        await page.locator('#return-prime').click();
+        assert.equal(await source.inputValue(), '5');
+        assert.equal(await total.inputValue(), '503');
+        assert.equal(await limit.inputValue(), '230');
+        assert.equal(await page.locator('#prime-rate').inputValue(), '120');
+        assert.deepEqual(await volumes(), ['230 µL','230 µL','43 µL']);
+        assert(await page.locator('#prime-start').isDisabled());
+        for (const id of ['route','zero','waste']) {
+          assert(!await page.locator('#prime-ack-' + id).isChecked(), 'Returning to priming requires fresh confirmations');
+        }
+        await page.locator('#lang-zh').click();
+        await tab(page, 'history');
+        assert.equal(await page.locator('#history-list button').count(), 1);
+        await assertFit(page); await screenshot(page, 'history-prime-' + width + '-zh');
+        await page.reload(); await page.evaluate(() => MicrowellUI.whenReady());
+        await tab(page, 'history'); await page.locator('#lang-en').click();
+        await page.locator('#history-task').selectOption('protocol');
+        assert.equal(await page.locator('#history-list button').count(), 0);
+        await page.locator('#history-task').selectOption('prime');
+        assert.equal(await page.locator('#history-list button').count(), 1);
+        await assertFit(page); await screenshot(page, 'history-prime-' + width + '-en');
+        const all = await csvDownload(page, '#history-export-all', /^microwell-history\.csv$/);
+        assert(all.includes(log.id) && all.includes('"simulation","prime","completed"'));
+        const details = await csvDownload(page, '#history-export-events', /^microwell-events-.*\.csv$/);
+        assert(details.includes(log.id) && details.includes('action_start'));
+        assert.deepEqual(fixture.requests.filter(r => r.method === 'POST'), []);
+      } finally { await context.close(); }
+    });
+
+    for (const width of [1366, 320]) await check('Mocked priming never submits the normal protocol at ' + width, async () => {
+      const { page, context, fixture } = await openPage(width, 'light', { language: 'default' });
+      const commands = () => fixture.requests.filter(r => r.method === 'POST').map(r => r.path);
+      try {
+        await configureAdapters(page);
+        const original = await page.evaluate(() => MicrowellUI.getProject());
+        await openPrime(page); await enterPrimeSettings(page); await confirmPrime(page);
+        await page.locator('#prime-limit').fill('220');
+        assert(await page.locator('#prime-start').isDisabled(), 'Changing a reviewed stroke limit invalidates the confirmations');
+        await page.locator('#prime-limit').fill('230'); await page.locator('#prime-limit').press('Tab');
+        await confirmPrime(page);
+        assert.deepEqual(commands(), [], 'Entering the plan and acknowledging the route cannot start motion');
+        await page.locator('#prime-start').click();
+        await page.locator('#flow-map[data-motion="aspirate"]').waitFor();
+        assert.deepEqual(commands(), ['/api/run']);
+        assert.equal(fixture.wiring, 'isolated');
+        assert.equal(fixture.project.steps.length, 1);
+        const { id, ...step } = fixture.project.steps[0];
+        assert(id);
+        assert.deepEqual(step, { type:'prime', sourcePort:5, wastePort:8, volumeUl:503, strokeUl:230, flowUlMin:120 });
+        assert.match(await page.locator('#flow-endpoint').innerText(), /P5\b/);
+        assert(await page.locator('#stop-hardware').isVisible());
+        await checkRunViewport(page);
+        await assertFit(page); await screenshot(page, 'prime-hardware-intake-' + width + '-zh');
+
+        // A requested port and a confirmed port are separate readings. Never
+        // draw an active waste discharge while the source is still selected.
+        fixture.state = { ...fixture.state, motion:'dispense', motionPort:8, valvePort:5 };
+        await page.waitForFunction(() => MicrowellUI.getHardwareStatus()?.motion === 'dispense');
+        assert(!['aspirate','dispense'].includes(await page.locator('#flow-map').getAttribute('data-motion')));
+        fixture.state = { ...fixture.state, valvePort:8, primeIndex:3, primeStrokeUl:43, primeDischargedUl:460,
+          action:'Dispense to P8', elapsedSeconds:490, pumpPositionUl:35 };
+        await page.locator('#flow-map[data-motion="dispense"]').waitFor();
+        assert.match(await page.locator('#flow-endpoint').innerText(), /P8\b/);
+        assert.match(await page.locator('#flow-prime').innerText(), /43/);
+        await page.locator('#lang-en').click();
+        await assertFit(page); await screenshot(page, 'prime-hardware-outlet-' + width + '-en');
+        fixture.state = { ...fixture.state, state:'completed', phase:'completed', motion:null, motionPort:null,
+          elapsedSeconds:503, pumpPositionUl:0, primeDischargedUl:503, sleepProtected:false,
+          action:'Priming strokes completed. Check for air and prime P1 manually before infusion.' };
+        await page.waitForFunction(() => MicrowellUI.getHardwareStatus()?.state === 'completed');
+        assert.deepEqual(await page.evaluate(() => MicrowellUI.getProject()), original);
+        assert(!['aspirate','dispense'].includes(await page.locator('#flow-map').getAttribute('data-motion')));
+        await tab(page, 'history');
+        await page.locator('#history-mode').selectOption('hardware');
+        await page.locator('#history-task').selectOption('prime');
+        assert.equal(await page.locator('#history-list button').count(), 1);
+        await tab(page, 'protocol'); await page.locator('#review-run').click();
+        assert(!await page.locator('#ack-primed').isChecked(), 'P1 must be checked independently');
+        assert.match(await page.locator('label:has(#ack-primed)').innerText(), /P1\b/);
+        assert.deepEqual(commands(), ['/api/run'], 'The operator must explicitly start the protocol after priming');
+      } finally { await context.close(); }
+    });
+
+    await check('Legacy service cannot receive segmented priming', async () => {
+      const { page, context, fixture } = await openPage(1366, 'light', { oldService:true });
+      try {
+        await configureAdapters(page); await openPrime(page);
+        await enterPrimeSettings(page); await confirmPrime(page);
+        const start = page.locator('#prime-start');
+        if (await start.isEnabled()) {
+          await start.click();
+          await page.locator('#notice.error').waitFor();
+          assert.match(await page.locator('#notice').innerText(), /priming|service|version/i);
+        }
+        assert(fixture.requests.some(r => r.path === '/api/info'), 'The service capability must be checked');
+        assert.deepEqual(fixture.requests.filter(r => r.method === 'POST'), []);
+      } finally { await context.close(); }
+    });
+
+    for (const width of [1366, 320]) await check('Local templates preserve physical settings at ' + width, async () => {
+      const { page, context, fixture } = await openPage(width, 'light', { language: 'default' });
+      try {
+        await configureAdapters(page);
+        await tab(page, 'tubing');
+        await page.locator('#tube-source').fill('25'); await page.locator('#tube-source').press('Tab');
+        await tab(page, 'protocol');
+        await change(page, '#field-volumeUl', 114);
+        const before = await page.evaluate(() => MicrowellUI.getProject());
+        await page.locator('#open-templates').click();
+        const panel = page.locator('#template-panel'), select = page.locator('#template-select');
+        assert(await panel.isVisible());
+        const label = '範本 α <img src=x>';
+        await page.locator('#template-name').fill(label);
+        await page.locator('#template-save').click();
+        const saved = await select.locator('option').evaluateAll((opts, text) => opts.find(o => o.textContent.includes(text))?.value, label);
+        assert(saved, 'A saved template must be selectable by its own name');
+        assert.equal(await panel.locator('img').count(), 0);
+        await select.selectOption('single');
+        assert.deepEqual(await page.evaluate(() => MicrowellUI.getProject()), before, 'Preview must leave the workflow unchanged');
+        await assertFit(page); await screenshot(page, 'templates-' + width + '-zh');
+        await page.locator('#lang-en').click();
+        await assertFit(page); await screenshot(page, 'templates-' + width + '-en');
+        await page.locator('#template-apply').click();
+        const single = await page.evaluate(() => MicrowellUI.getProject());
+        assert.equal(single.steps.length, 1);
+        assert.deepEqual(single.hardware, before.hardware);
+        assert.deepEqual(single.ports, before.ports);
+        if (await panel.isVisible()) await page.locator('#template-close').click();
+        await page.locator('#undo').click();
+        assert.deepEqual(await page.evaluate(() => MicrowellUI.getProject()), before);
+        await page.reload(); await page.evaluate(() => MicrowellUI.whenReady());
+        await page.locator('#open-templates').click();
+        await select.selectOption(saved);
+        assert.equal(await select.inputValue(), saved);
+        await page.locator('#template-apply').click();
+        const restored = await page.evaluate(() => MicrowellUI.getProject());
+        assert.deepEqual(restored.steps.map(({ id, ...step }) => step), before.steps.map(({ id, ...step }) => step));
+        assert.deepEqual(restored.hardware, before.hardware);
+        assert.deepEqual(fixture.requests.filter(r => r.method === 'POST'), []);
+      } finally { await context.close(); }
+    });
+
     await check('Long names, short wash and source IDs', async () => {
       const { page, context } = await openPage(320);
       try {
@@ -498,6 +778,7 @@ function pairedAdapters() {
         await tab(page, 'run'); await screenshot(page, 'run-hardware-' + width); await assertFit(page);
         assert.match(await page.locator('#global-run-state').innerText(), /hardware run|pulse/i);
         assert.match(await page.locator('#hardware-current-phase').innerText(), /between pulses/i);
+        assert.equal(await page.locator('#flow-map').getAttribute('data-motion'), 'pulse_off');
         assert(await page.locator('#hardware-monitor').getByText('From pump position', { exact: true }).isVisible());
         const positionDetails = page.locator('#hardware-monitor details.monitor-details');
         await positionDetails.locator('summary').click();
@@ -511,6 +792,7 @@ function pairedAdapters() {
         }
         await page.locator('#stop-hardware').click();
         await page.waitForFunction(() => MicrowellUI.getHardwareStatus()?.state === 'stopped');
+        assert.equal(await page.locator('#flow-map').getAttribute('data-motion'), 'stopped');
         for (const name of workspaces) {
           await tab(page, name); assert(await page.locator('#global-run-alert').isVisible());
           assert.match(await page.locator('#global-run-alert').innerText(), /stop.*unconfirmed|unconfirmed.*stop/i);
@@ -558,6 +840,7 @@ function pairedAdapters() {
         fixture.state = { ...fixture.state, state: 'fault', error: 'The device response timed out or its frame is incomplete.',
           recoveryRequired: true, sleepProtected: false, valveAgeSeconds: 9, stopAcknowledged: false };
         await page.waitForFunction(() => MicrowellUI.getHardwareStatus()?.recoveryRequired);
+        assert.equal(await page.locator('#flow-map').getAttribute('data-motion'), 'fault');
         assert.match(await page.locator('#hardware-active-port').innerText(), /unconfirmed/i);
         assert.match(await page.locator('#valve-age').innerText(), /unconfirmed/i);
         assert(await page.locator('#sleep-protection').isHidden());
