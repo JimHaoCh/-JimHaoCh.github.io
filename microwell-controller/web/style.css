@@ -559,3 +559,35 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   #history-events li { grid-template-columns: 66px minmax(0,1fr); font-size: 12px; }
   #history-list { max-height: 180px; }
 }
+
+/* Keep experiment context visible without moving protocol editing to a new tab. */
+.project-toolbar { margin-bottom:14px; }
+.experiment { margin:0 0 20px; background:var(--panel); border:1px solid var(--line); border-radius:9px; }
+.experiment > summary { display:flex; align-items:center; gap:12px; padding:10px 14px; cursor:pointer; flex-wrap:wrap; font-weight:600; }
+.experiment > summary::before { content:""; width:6px; height:6px; border:solid var(--blue); border-width:0 2px 2px 0; transform:rotate(-45deg); }
+.experiment[open] > summary::before { transform:rotate(45deg); }
+.experiment > summary strong { color:var(--blue); font-weight:600; min-width:0; font-variant-numeric:tabular-nums; }
+.experiment > summary .secondary { margin-inline-start:auto; font-weight:400; }
+.experiment[open] > summary .secondary { display:none; }
+.experiment-grid { padding:4px 14px 12px; display:grid; grid-template-columns:1.25fr 1fr 1fr 1.6fr; gap:12px; }
+.experiment-grid label { display:grid; gap:4px; min-width:0; font-size:13px; }
+.experiment-grid input { width:100%; font-size:14px; }
+.experiment-actions,.checkpoint-card,.archive-status { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.experiment-actions { padding:0 14px 12px; font-size:13px; }
+.run-experiment { margin:0 0 10px; color:var(--blue); font-size:13px; font-weight:600; }
+.checkpoint-card,.route-review { border:1px solid color-mix(in srgb,var(--amber) 40%,var(--line)); border-radius:9px; margin:12px 0; padding:14px 16px; background:var(--amber-soft); color:var(--amber); }
+.checkpoint-card>div { flex:1 1 240px; min-width:0; }
+.checkpoint-card p { color:var(--ink); font-size:16px; margin-top:3px; white-space:pre-wrap; }
+.route-review ul { margin:4px 0 0; padding-inline-start:18px; font-size:13px; }
+.clip[data-kind=checkpoint] .clip-order { color:var(--amber); }
+.clip[data-kind=checkpoint].selected { box-shadow:inset 0 3px 0 var(--amber); }
+#overview-segments .time-segment.checkpoint { background:var(--amber); }
+.archive-status { border-top:1px solid var(--line); margin:12px 0 4px; padding:10px 0 0; font-size:13px; color:var(--muted); }
+.archive-status.incomplete { color:var(--red); }
+@media(max-width:840px) { .experiment-grid {grid-template-columns:repeat(2,minmax(0,1fr));} }
+@media(max-width:500px) { .experiment-grid {grid-template-columns:1fr;} .experiment>summary { gap:8px; } .experiment>summary strong { flex-basis:100%; order:1; } }
+
+#history-list .archive-reference { overflow-wrap: anywhere; min-width: 0; color: var(--blue); }
+#history-facts .archive-notes { grid-column: 1 / -1; }
+#history-facts .archive-notes dd { white-space: pre-wrap; font-weight: 400; }
+#history-facts .archive-incomplete dd { color: var(--red); }

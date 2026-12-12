@@ -1,4 +1,4 @@
-/* Read-only experiment archive. Do not retain complete projects or device settings. */
+/* Read-only experiment archive. Never persist complete projects or device settings here. */
 (function () {
   'use strict';
   const UI = window.MicrowellI18n;
@@ -13,11 +13,26 @@
   const statusLabels = {completed:'Completed', stopped:'Stopped', interrupted:'Stopped', fault:'Fault'};
   const modes = {simulation:'Simulation', hardware:'Hardware'};
   const tasks = {protocol:'Protocol run', prime:'Line priming'};
+  const archiveStates = {complete:'Archive complete', incomplete:'Archive incomplete', unavailable:'Archive unavailable', pending:'Archive pending'};
+  const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
   const runKey = row => row.mode + '/' + row.id;
   const own = (dict, value) => Object.prototype.hasOwnProperty.call(dict, value);
-  let download, showNotice;
+  let download, showNotice, exportHardwareArchive;
   let saved = [], pending = [], selected = null, eventEnd = 0, unavailable = false, overflow = false;
   const ignored = new Set();
+  // Full simulation snapshots stay in this tab only. Bound the cache while keeping the latest run.
+  const simulationLogs = new Map();
+  function cacheSimulation(id, raw) {
+    const json = JSON.stringify(raw);
+    simulationLogs.set(id, json);
+    let size = 0;
+    for (const entry of simulationLogs.values()) size += entry.length;
+    while (simulationLogs.size > 1 && (simulationLogs.size > limit || size > 12000000)) {
+      const first = simulationLogs.keys().next().value;
+      size -= simulationLogs.get(first).length;
+      simulationLogs.delete(first);
+    }
+  }
 
   function element(tag, label, cls) {
     const node = document.createElement(tag);
@@ -41,19 +56,28 @@
   const eventNumbers = Object.keys(eventFields);
   function summarize(raw, mode, status, id) {
     const snapshot = raw.projectSnapshot || {};
+    const metadata = snapshot.experiment;
+    const experiment = metadata && text(metadata.id) ? {id:metadata.id, chipId:text(metadata.chipId),
+      operator:text(metadata.operator), notes:text(metadata.notes)} : undefined;
     const steps = Array.isArray(snapshot.steps) ? snapshot.steps : [];
+    const checkpoints = new Map(steps.filter(step => step.type === 'checkpoint').map(step => [step.id, text(step.label)]));
     const prime = steps[0]?.type === 'prime' ? steps[0] : null;
     const log = Array.isArray(raw.events) ? raw.events : [];
     const events = log.slice(-eventLimit).map(item => {
       const e = {at:date(item.wallTime || item.time), seconds:number(item.simulationSeconds ?? item.elapsedSeconds),
         kind:text(item.kind), stepId:text(item.stepId), actionId:text(item.actionId),
         actionType:text(item.actionType), message:text(item.message)};
+      if (e.actionType === 'checkpoint' || e.kind === 'checkpoint_waiting' || e.kind === 'checkpoint_confirmed') {
+        e.actionType = 'checkpoint';
+        e.label = text(item.label) || checkpoints.get(e.stepId) || '';
+      }
       for (const k of eventNumbers) if (Number.isFinite(item[k])) e[k] = item[k];
       return e;
     });
     const end = events[events.length - 1];
     const port = id => 'P' + id + ' · ' + text(snapshot.ports?.find(p => p.id === id)?.name);
-    return {id, mode, status, name:text(snapshot.name), task:prime ? 'prime' : 'protocol',
+    return {id, mode, status, experiment, name:text(snapshot.name), task:prime ? 'prime' : 'protocol',
+      archiveState:mode === 'hardware' && own(archiveStates, text(raw.archiveState)) ? raw.archiveState : undefined,
       at:date(raw.completedAt || raw.interruptedAt) || end?.at || new Date().toISOString(),
       seconds:number(raw.elapsedSeconds ?? end?.seconds), steps:steps.length,
       formal:prime ? null : number(raw.formalVolumeUl), displacement:prime ? null : number(raw.displacedVolumeUl),
@@ -106,6 +130,7 @@
       if (saved.some(r => runKey(r) === match)) return;
       if (pending.length < limit) {
         pending.unshift(summarize(raw, mode, status, id));
+        if (mode === 'simulation') cacheSimulation(id, raw);
         flush();
       } else {
         overflow = true;
@@ -130,22 +155,50 @@
   }
   const summaryHeader = ['run_id','mode','task','status','protocol','recorded_utc','elapsed_s','steps_planned',
     'new_reagent_estimate_uL','displacement_estimate_uL','prime_route','prime_planned_uL','prime_stroke_limit_uL',
-    'prime_rate_uL_min','prime_completed_strokes_uL','events_kept','events_truncated','error'];
+    'prime_rate_uL_min','prime_completed_strokes_uL','events_kept','events_truncated','error',
+    'experiment_id','chip_id','operator','experiment_notes','archive_state'];
   function summary(row) {
     return [row.id,row.mode,row.task,row.status,row.name,row.at,row.seconds,row.steps,row.formal,
       row.displacement,row.route,row.primeTotal,row.primeStroke,row.primeRate,row.discharged,
-      row.events.length,row.truncated,row.error];
+      row.events.length,row.truncated,row.error,row.experiment?.id,row.experiment?.chipId,
+      row.experiment?.operator,row.experiment?.notes,row.archiveState];
   }
   function exportEvents() {
     if (!selected) return;
     const header = [...summaryHeader,'event_utc','event_elapsed_s','event_kind','step_id','action_id','action_type',
-      ...Object.values(eventFields),'message'];
+      ...Object.values(eventFields),'message','checkpoint_label'];
     const lead = summary(selected);
     const data = selected.events.map(e => [...lead,e.at,e.seconds,e.kind,e.stepId,e.actionId,e.actionType,
-      ...eventNumbers.map(k => e[k]), e.message]);
+      ...eventNumbers.map(k => e[k]), e.message, e.label]);
     if (!data.length) data.push([...lead, ...Array(header.length - lead.length).fill('')]);
     const safe = selected.id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0,80);
     csv('microwell-events-' + safe + '.csv', [header,...data]);
+  }
+  function exportSource(row) {
+    if (row.mode === 'simulation' && simulationLogs.has(row.id)) return 'simulation';
+    if (row.mode === 'hardware' && uuid.test(row.id) && location.protocol !== 'file:' &&
+        ['complete','incomplete'].includes(row.archiveState) && typeof exportHardwareArchive === 'function') return 'hardware';
+    return 'browser';
+  }
+  async function exportJson() {
+    const row = selected;
+    if (!row || $('export-json').disabled) return;
+    $('export-json').disabled = true;
+    try {
+      const source = exportSource(row);
+      if (source === 'hardware') {
+        await exportHardwareArchive(row.id);
+      } else {
+        const safe = row.id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0,80);
+        const body = source === 'simulation' ? simulationLogs.get(row.id)
+          : JSON.stringify({format:'microwell-browser-history',version:1,record:row},null,2);
+        download('microwell-' + source + '-' + safe + '.json',body,'application/json;charset=utf-8');
+      }
+    } catch (_) {
+      showNotice('Could not export JSON. Check the selected record and download settings.', true);
+    } finally {
+      $('export-json').disabled = false;
+    }
   }
   function warn(message) {
     put('warning', message);
@@ -168,6 +221,7 @@
       }
     }
     ignored.add(id);
+    if (selected.mode === 'simulation') simulationLogs.delete(selected.id);
     flush();
     render();
   }
@@ -184,8 +238,11 @@
       const li = element('li');
       const completed = e.kind === 'action_complete';
       const description = completed ? e.message.replace(/ · Simulation action completed$/, '') : e.message;
-      const action = e.actionType === 'wait' ? UI.raw(description) : UI.system(description.split(' · Pulsed average ')[0]);
-      const label = completed ? UI.message('{0} · {1}',action,UI.system('Simulation action completed')) : action;
+      const checkpoint = e.actionType === 'checkpoint';
+      const custom = e.actionType === 'wait' || (checkpoint && (completed || e.kind === 'action_start'));
+      const action = custom ? UI.raw(description) : UI.system(description.split(' · Pulsed average ')[0]);
+      let label = completed ? UI.message('{0} · {1}',action,UI.system('Simulation action completed')) : action;
+      if (checkpoint && !custom && text(e.label)) label = UI.message('{0} · {1}',label,UI.raw(e.label));
       li.append(element('time',UI.raw(unit(e.seconds,'s'))), element('span',label));
       $('events').append(li);
     }
@@ -205,16 +262,25 @@
     put('name', UI.raw(row.name));
     put('id', UI.raw(row.id));
     $('facts').replaceChildren();
-    function fact(label, value) {
-      const item = element('div');
+    function fact(label, value, cls) {
+      const item = element('div', null, cls);
       item.append(element('dt',label),element('dd',value));
       $('facts').append(item);
     }
     const sim = row.mode === 'simulation';
+    const exp = row.experiment;
+    if (exp?.id) {
+      fact('Experiment ID', UI.raw(exp.id));
+      fact('Chip ID', UI.raw(exp.chipId || '—'));
+      fact('Operator', UI.raw(exp.operator || '—'));
+    }
     fact('Run mode', UI.message('{0} · {1}',UI.system(modes[row.mode]),UI.system(tasks[row.task])));
     fact('Run result', statusLabels[row.status]);
     fact('Recorded locally', UI.raw(localTime(row.at)));
     fact(sim ? 'Simulated duration' : 'Hardware duration', UI.raw(unit(row.seconds,'s')));
+    if (!sim && own(archiveStates, text(row.archiveState))) {
+      fact('Local device archive', archiveStates[row.archiveState], row.archiveState === 'complete' ? '' : 'archive-incomplete');
+    }
     if (row.task === 'prime') {
       fact('Priming route', UI.raw(row.route));
       fact('Prime stroke limit', UI.raw(unit(row.primeStroke,'µL')));
@@ -228,6 +294,14 @@
       put('note',sim ? 'Simulation values follow the model. No device commands were sent.' :
         'Hardware volumes are position estimates. Verify physical state separately.');
     }
+    if (text(exp?.notes)) fact('Experiment notes', UI.raw(exp.notes), 'archive-notes');
+    const source = exportSource(row);
+    put('export-json', {simulation:'Simulation log (JSON)',hardware:'Device archive (JSON)',browser:'Browser record (JSON)'}[source]);
+    $('note').append(UI.text(' '), UI.text({
+      simulation:'The simulation log includes device settings. Export while available in this tab.',
+      hardware:'The archive includes device settings. Verify the exported archive state before analysis.',
+      browser:'This JSON contains only the retained browser history.'
+    }[source]));
     $('error').hidden = !row.error;
     put('error',UI.report(text(row.error)));
     eventEnd = row.events.length;
@@ -241,7 +315,8 @@
     const query = $('search').value.trim().toLowerCase();
     const matches = rows.filter(row => (mode === 'all' || row.mode === mode) &&
       (task === 'all' || row.task === task) &&
-      (row.name + ' ' + row.id + ' ' + localTime(row.at)).toLowerCase().includes(query));
+      [row.name, row.id, localTime(row.at), text(row.experiment?.id), text(row.experiment?.chipId)]
+        .some(value => value.toLowerCase().includes(query)));
     warn(overflow ? 'Storage limit reached. Export the latest log from the run monitor.' :
       unavailable ? 'The run history could not be read. Existing storage was left unchanged.' :
       saved.length >= limit ? 'History is full. Export any unsaved events before closing this page. Delete a saved record to free space.' :
@@ -260,7 +335,14 @@
       result.dataset.status = row.status;
       heading.append(element('span',modes[row.mode],'mode-label'),result);
       bottom.append(element('span',tasks[row.task]), element('time',UI.raw(localTime(row.at))));
-      button.append(heading,element('strong',UI.raw(row.name)),bottom);
+      button.append(heading,element('strong',UI.raw(row.name)));
+      if (text(row.experiment?.id)) {
+        const ref = element('span',null,'small archive-reference');
+        ref.append(element('span',UI.raw(row.experiment.id)));
+        if (text(row.experiment.chipId)) ref.append(element('span',UI.message('Chip {0}',UI.raw(row.experiment.chipId))));
+        button.append(ref);
+      }
+      button.append(bottom);
       if (pending.includes(row)) button.append(element('span','Not saved','small'));
       button.addEventListener('click', () => showRecord(row));
       $('list').append(button);
@@ -271,6 +353,7 @@
   function init(options) {
     download = options.download;
     showNotice = options.showNotice;
+    exportHardwareArchive = options.exportHardwareArchive;
     $('search').addEventListener('input', render);
     for (const id of ['mode','task']) $(id).addEventListener('change',render);
     $('earlier').addEventListener('click', () => {
@@ -283,6 +366,7 @@
     });
     $('export-all').addEventListener('click', () => csv('microwell-history.csv', [summaryHeader,...entries().map(summary)]));
     $('export-events').addEventListener('click', exportEvents);
+    $('export-json').addEventListener('click', exportJson);
     $('remove').addEventListener('click', () => askDelete(true));
     $('cancel').addEventListener('click', () => askDelete(false));
     $('confirm').addEventListener('click',removeSelected);

@@ -33,15 +33,87 @@
   let mutationInProgress=false, inspectorStep=null, inspectorType=null, renderedPorts=[];
   const detailsOpen=new Set(), deviceProbe={pump:null,valve:null};
   let hardwareStatus=null,hardwareTimer=null,hardwareStarting=false,hardwareDiscovering=false,hardwareStopRequested=false,hardwareFollow=false,hardwareEpoch=0;
+  let runInteractionEpoch=null, checkpointPress=null;
   const HARDWARE_STATES=['idle','preflight','running','stopping','completed','stopped','fault'];
   if(!Core){$('notice').hidden=false;UI.put($('notice'),'core.js is missing. Keep the complete program folder together, then open index.html.');$('notice').classList.add('error');return;}
-  project=Core.defaultProject();
+  project=Core.defaultProject();project.experiment=freshExperiment();
   // Only a newly created example takes names from the current language.
   // A restored draft or imported project's strings are experiment data.
   project.name=UI.display(project.name);
   for(const port of project.ports) port.name=UI.display(port.name);
   try{const saved=localStorage.getItem(STORAGE_KEY);if(saved){project=Core.parse(saved);UI.put($('save-status'),'Restored the previous draft from this browser.');}}catch(error){UI.put($('save-status'),'Draft was not restored: '+error.message);$('save-status').classList.add('error');}
   selectedId=project.steps.length?project.steps[0].id:null;
+
+  // One experiment may include multiple independent priming and protocol runs.
+  // Legacy drafts stay unchanged until edited, exported or run.
+  function freshExperiment(operator=''){
+    const d=new Date(),two=n=>String(n).padStart(2,'0');
+    const date=d.getFullYear()+two(d.getMonth()+1)+two(d.getDate());
+    return {id:'EXP-'+date+'-'+uid().replace(/-/g,'').slice(-8).toUpperCase(),chipId:'',operator,notes:''};
+  }
+  let suggestedExperiment=freshExperiment();
+  function currentExperiment(){return project.experiment||suggestedExperiment;}
+  function experimentText(exp){
+    return exp.chipId ? msg('Experiment {0} · Chip {1}',UI.raw(exp.id),UI.raw(exp.chipId)) :
+      msg('Experiment {0}',UI.raw(exp.id));
+  }
+  function renderExperiment(){
+    const exp=currentExperiment();
+    for(const key of ['id','chipId','operator','notes'])$('experiment-'+key).value=exp[key];
+    UI.put($('experiment-summary'),exp.chipId?msg('{0} · Chip {1}',UI.raw(exp.id),UI.raw(exp.chipId)):UI.raw(exp.id));
+    $('prime-experiment').hidden=false;
+    UI.put($('prime-experiment'),experimentText(exp));
+  }
+  function renderRunExperiment(){
+    const record=monitorMode==='hardware'?hardwareStatus:lastRecord;
+    const exp=record?.projectSnapshot?.experiment;
+    $('run-experiment').hidden=!exp;
+    if(exp)UI.put($('run-experiment'),experimentText(exp));
+  }
+  function renderRouteNotes(){
+    const notes=$('route-notes'),lastSource=new Map();
+    clear(notes);
+    // Waste-only operations never reset the last source routed to the chip.
+    const toWaste=project.steps.some(s=>s.type==='wash'||(s.type==='infuse'&&s.conditioningUl>0&&s.conditioningCycles>0));
+    if(toWaste&&project.steps.some(s=>s.type==='infuse')){
+      notes.append(el('li','Wash and conditioning discharge to waste. Neither clears the chip inlet line.'));
+    }
+    project.steps.forEach((step,i)=>{
+      if(step.type!=='infuse')return;
+      const previous=lastSource.get(step.chipPort);
+      lastSource.set(step.chipPort,step.sourcePort);
+      if(previous===undefined||previous===step.sourcePort)return;
+      const line=Core.tubingVolumes(project.hardware.tubing,step.sourcePort,step.chipPort).outlet;
+      const text=msg('Step {0} · P{1} changes from P{2} to P{3}. Planned displacement {4} µL.',
+        i+1,step.chipPort,previous,step.sourcePort,fmt(step.transitionUl));
+      const row=el('li',text);
+      if(line!==null)row.append(UI.text(msg(' Chip inlet tubing ≈ {0} µL (geometry only).',fmt(line))));
+      if(!step.transitionUl)row.append(UI.text(' Zero displacement. Check for residual liquid before starting.'));
+      notes.append(row);
+    });
+    $('route-review').hidden=!notes.children.length;
+  }
+  function showArchiveState(data){
+    const state=data?.archiveState, messages={
+      complete:'Run record saved · Flow has not been measured.',
+      pending:'Recording hardware events…',
+      incomplete:'Incomplete run record. Check saved events before proceeding.',
+      unavailable:'No local archive available for this run.'
+    };
+    $('archive-status').hidden=!messages[state]||!data.runId;
+    $('archive-status').classList.toggle('incomplete',state==='incomplete');
+    UI.put($('archive-message'),messages[state]||'');
+    $('export-archive').hidden=!data?.runId||!['complete','incomplete'].includes(state)||location.protocol==='file:';
+  }
+  async function exportHardwareArchive(runId){
+    if(!runId||location.protocol==='file:')return;
+    try{
+      const data=await fetchApi('/api/run-archive',{runId});
+      if(data.format!=='microwell-run-archive'||data.runId!==runId||!Array.isArray(data.events))throw new Error();
+      download('microwell-archive-'+filename(runId)+'.json',JSON.stringify(data,null,2));
+      if(data.archiveState!=='complete')showNotice('This archive is incomplete. Keep the original files for review.',true);
+    }catch{showNotice('Could not download this device archive. Check the original computer and local service.',true);}
+  }
 
   function hardwareActive(){return hardwareStarting||Boolean(hardwareStatus&&['preflight','running','stopping','unknown'].includes(hardwareStatus.state));}
   function recoveryRequired(){return hardwareStatus?.recoveryRequired===true;}
@@ -54,9 +126,10 @@
     if(step.type==='wash')return msg('Wash · {0}',portName(step.washPort,source));
     return UI.raw(step.label||'');
   }
+  const stepType = step => ({infuse:'Infuse',wash:'Wash to waste',wait:'Wait',checkpoint:'Checkpoint'})[step.type];
   function routeDescription(step,source){
     if(step.type==='prime')return msg('Priming · {0} → {1}',portName(step.sourcePort,source),portName(8,source));
-    const route=step.type==='wait'?step.label:step.type==='wash'
+    const route=['wait','checkpoint'].includes(step.type)?step.label:step.type==='wash'
       ? portName(step.washPort,source)+' → '+portName(step.wastePort,source)
       : portName(step.sourcePort,source)+' → '+portName(step.chipPort,source);
     return msg('Step {0} of {1} · {2}',source.steps.indexOf(step)+1,source.steps.length,route);
@@ -64,7 +137,7 @@
   function showNotice(message,error=false){UI.put($('notice'),error&&message&&typeof message==='string'?UI.report(message):message);$('notice').classList.toggle('error',error);$('notice').hidden=!message;}
   function saveDraft(){
     if(readValidation().errors.length){unsaved=true;UI.put($('save-status'),'The draft has missing or conflicting settings and was not saved. The previous valid draft is retained.');$('save-status').classList.add('error');return;}
-    try{localStorage.setItem(STORAGE_KEY,JSON.stringify(project));unsaved=false;UI.put($('save-status'),'Draft saved in this browser · '+new Date().toLocaleTimeString('en-US'));$('save-status').classList.remove('error');}catch(error){unsaved=true;UI.put($('save-status'),'This browser could not save the draft. Use File → Export JSON to keep a backup.');$('save-status').classList.add('error');}
+    try{localStorage.setItem(STORAGE_KEY,JSON.stringify({...project,experiment:currentExperiment()}));unsaved=false;UI.put($('save-status'),'Draft saved in this browser · '+new Date().toLocaleTimeString('en-US'));$('save-status').classList.remove('error');}catch(error){unsaved=true;UI.put($('save-status'),'This browser could not save the draft. Use File → Export JSON to keep a backup.');$('save-status').classList.add('error');}
   }
   function remember(){undoStack.push(JSON.stringify(project));if(undoStack.length>80)undoStack.shift();redoStack=[];}
   function mutate(fn){
@@ -226,6 +299,7 @@
   }
 
   function renderMonitorMode(){
+    renderRunExperiment();
     $('simulation-monitor').hidden=monitorMode!=='simulation';$('hardware-monitor').hidden=monitorMode!=='hardware';
     renderFlow();
     $('show-simulation').setAttribute('aria-pressed',String(monitorMode==='simulation'));$('show-hardware').setAttribute('aria-pressed',String(monitorMode==='hardware'));
@@ -293,15 +367,19 @@
   function renderReview(){
     const box=$('review-summary');clear(box);const compiled=compiledOrNull();
     renderSupply(compiled);
+    renderRouteNotes();
     const limits=hardwareLimits(),limitNote=$('review-hardware-limits');
     limitNote.hidden=!limits.length;
     UI.put(limitNote,UI.lines(limits.map(issue=>msg('Step {0} · {1}',project.steps.findIndex(step=>step.id===issue.stepId)+1,UI.system(issue.message)))));
-    box.append(el('h3',UI.raw(project.name)));
+    box.append(el('h3',UI.raw(project.name)),el('p',experimentText(currentExperiment()),'run-experiment'));
     if(compiled)box.append(el('p',project.steps.length+' steps · '+fmt(compiled.totalDoseUl)+' µL new reagent · Estimated '+clock(compiled.totalSeconds),'secondary'));
+    if(project.steps.some(step=>step.type==='checkpoint')){
+      box.append(el('p','Manual checkpoints require confirmation. Time spent at checkpoints is excluded from estimates.','secondary small'));
+    }
     const list=el('ol');
     for(const step of project.steps){
       const item=el('li');item.append(el('strong',step.type==='infuse'?msg('Infuse · {0} → {1}',portName(step.sourcePort),portName(step.chipPort)):step.type==='wash'?msg('Wash · {0} → {1}',portName(step.washPort),portName(step.wastePort)):UI.raw(step.label||'Wait')));
-      item.append(el('p',step.type==='infuse'?fmt(step.volumeUl)+' µL target + '+fmt(step.transitionUl)+' µL displacement · '+fmt(step.flowUlMin)+' µL/min average':step.type==='wash'?fmt(step.volumeUl)+' µL × '+step.cycles+' cycles':clock(step.durationSec),'secondary small'));list.append(item);
+      item.append(el('p',step.type==='infuse'?fmt(step.volumeUl)+' µL target + '+fmt(step.transitionUl)+' µL displacement · '+fmt(step.flowUlMin)+' µL/min average':step.type==='wash'?fmt(step.volumeUl)+' µL × '+step.cycles+' cycles':step.type==='checkpoint'?'Manual confirmation required':clock(step.durationSec),'secondary small'));list.append(item);
     }
     box.append(list);$('review-warning').hidden=!project.steps.some(isPulsed);
     UI.put($('review-connection'),recoveryRequired()?'Recovery is required before starting another run.':location.protocol==='file:'?'Offline file: hardware execution requires Start_Microwell.cmd.':
@@ -334,6 +412,7 @@
   function addReadout(parent,label,value){const row=el('div',null,'readout');row.append(el('span',label),el('strong',value));parent.append(row);}
 
   function renderAll(){
+    renderExperiment();
     $('project-name').value=project.name;
     $('usable-capacity').value=project.hardware.usableCapacityUl===null?'':project.hardware.usableCapacityUl;
     renderPorts();renderClips();renderInspector();renderOverview();renderSummary();renderDevices();renderLocks();if(activeTab==='review')renderReview();
@@ -355,8 +434,9 @@
     $('duplicate-step').disabled=editingLocked||index<0;$('delete-step').disabled=editingLocked||index<0;
     $('open-project').disabled=editingLocked;$('file-input').disabled=editingLocked;
     $('run-simulation').disabled=editingLocked;$('review-run').disabled=editingLocked;
-    $('pause-simulation').disabled=!run||(!run.running&&!run.paused);
-    UI.put($('pause-simulation'),run&&run.paused?'Resume simulation':run&&run.pauseRequested?'Pause after step requested':'Pause after step');
+    $('pause-simulation').disabled=!run||Boolean(run.checkpoint)||(!run.running&&!run.paused);
+    $('sim-confirm-checkpoint').disabled=!run?.checkpoint;
+    UI.put($('pause-simulation'),run?.checkpoint?'Manual confirmation required':run&&run.paused?'Resume simulation':run&&run.pauseRequested?'Pause after step requested':'Pause after step');
     $('stop-simulation').disabled=!run||(!run.running&&!run.paused);
     $('export-log').disabled=!lastRecord;
     $('probe-pump').disabled=offline||editingLocked;
@@ -369,7 +449,11 @@
     $('ack-recovery').disabled=offline||editingLocked;
     $('recover-hardware').disabled=offline||editingLocked||!recoveryRequired()||!$('ack-recovery').checked;
     $('stop-hardware').disabled=apiBusy||!hardwareActive()||hardwareStopRequested;
-    $('refresh-hardware').disabled=offline||apiBusy||hardwareDiscovering;
+    $('refresh-hardware').disabled=offline||apiBusy||hardwareDiscovering||runInteractionEpoch===hardwareEpoch;
+    const pending=hardwareCheckpoint();
+    $('hw-checkpoint').hidden=!pending;
+    UI.put($('hw-checkpoint-label'),UI.raw(pending?.label||''));
+    $('hw-confirm-checkpoint').disabled=!pending||offline||apiBusy||hardwareDiscovering||runInteractionEpoch===hardwareEpoch;
     $('export-hardware-log').disabled=!hardwareStatus||hardwareStatus.state==='idle';
     for(const id of ['routing','primed','pulsed'])$('ack-'+id).disabled=editingLocked||recoveryRequired();
     for(const device of ['pump','valve'])for(const field of ['port','address','baud'])$(device+'-'+field).disabled=busy||apiBusy;
@@ -393,7 +477,7 @@
       row.append(number,nameCell,roleCell);grid.append(row);
     }
   }
-  function approximateStepTime(step){if(step.type==='wait')return step.durationSec;let value=0;if(step.type==='infuse'){value=(step.volumeUl+step.transitionUl)/step.flowUlMin*60+(step.volumeUl+step.transitionUl)/step.aspirateFlowUlMin*60;value+=(step.conditioningUl||0)*(step.conditioningCycles||0)/step.aspirateFlowUlMin*120;}else value=step.cycles*step.volumeUl*(1/step.flowUlMin+1/step.aspirateFlowUlMin)*60;return value;}
+  function approximateStepTime(step){if(step.type==='checkpoint')return 0;if(step.type==='wait')return step.durationSec;let value=0;if(step.type==='infuse'){value=(step.volumeUl+step.transitionUl)/step.flowUlMin*60+(step.volumeUl+step.transitionUl)/step.aspirateFlowUlMin*60;value+=(step.conditioningUl||0)*(step.conditioningCycles||0)/step.aspirateFlowUlMin*120;}else value=step.cycles*step.volumeUl*(1/step.flowUlMin+1/step.aspirateFlowUlMin)*60;return value;}
   function positionInspector(){
     const card=narrow&&narrow.matches?document.querySelector('.clip.selected'):null;
     const parent=card||workspace;
@@ -417,8 +501,8 @@
       // Replacing it between pointer-down and pointer-up consumes that click.
       const button=stable?card.querySelector('.clip-select'):el('button',null,'clip-select');clear(button);
       button.type='button';button.setAttribute('aria-pressed',String(stepId===selectedId));
-      const order=el('span',String(index+1)+' · '+(step.type==='infuse'?'Infuse':step.type==='wash'?'Wash to waste':'Wait'),'clip-order');
-      const title=step.type==='wait'?UI.raw(step.label):step.type==='infuse'
+      const order=el('span',msg('{0} · {1}',index+1,UI.system(stepType(step))),'clip-order');
+      const title=['wait','checkpoint'].includes(step.type)?UI.raw(step.label):step.type==='infuse'
         ? portName(step.sourcePort)+' → '+portName(step.chipPort)
         : portName(step.washPort)+' → '+portName(step.wastePort);
       button.append(order,el('h3',title));
@@ -429,7 +513,7 @@
       }else if(step.type==='wash'){
         button.append(el('span',fmt(step.volumeUl)+' µL × '+step.cycles+' cycle'+(step.cycles===1?'':'s'),'clip-volume'));
       }else button.append(el('span','Pump remains still','clip-route'));
-      const state=stable?card.querySelector('.clip-state'):el('div',null,'clip-state');UI.put(state,clock(approximateStepTime(step))+' estimated');
+      const state=stable?card.querySelector('.clip-state'):el('div',null,'clip-state');UI.put(state,step.type==='checkpoint'?'Until confirmed':clock(approximateStepTime(step))+' estimated');
       if(!stable){
         button.addEventListener('click',()=>selectStep(stepId));card.append(button,state);
         // Event handlers resolve the current project by ID, not a retained step object.
@@ -491,12 +575,17 @@
     UI.put(hint,message);
   }
 
+  function checkpointHelp(readout){
+    addReadout(readout,'Duration','Until confirmed');
+    readout.append(el('p','The pump and valve stay in position. Confirm in the run monitor to continue. This pause is excluded from estimates.'));
+  }
+
   function renderInspector(){
     const fields=$('inspector-fields'),readout=$('inspector-readout'),step=project.steps.find(s=>s.id===selectedId);
     if(step&&step===inspectorStep&&step.type===inspectorType){refreshInspectorValues(step);return;}
     inspectorStep=step||null;inspectorType=step?step.type:null;clear(fields);clear(readout);
     if(!step){UI.put($('inspector-title'),'Select a step');UI.put($('step-type-badge'),'');fields.append(el('p','Add or select a step in the timeline.','secondary small'));return;}
-    UI.put($('inspector-title'),step.type==='wait'?UI.raw(step.label):stepTitle(step));UI.put($('step-type-badge'),step.type==='infuse'?'Infuse':step.type==='wash'?'Wash to waste':'Wait');
+    UI.put($('inspector-title'),stepTitle(step));UI.put($('step-type-badge'),stepType(step));
     if(step.type==='infuse'){
       const chipPorts=project.ports.filter(port=>port.role==='chip');
       fields.append(el('p',stepRoute(step),'step-destination'));
@@ -529,17 +618,28 @@
       readout.append(el('p','Cleans the pump and common path to waste. Does not replace liquid in the chip inlet line.'));
       readout.append(tubeShortcut());
     }else{
-      const box=el('div',null,'field'),lab=el('label','Step name'),input=el('input');lab.htmlFor='wait-label';input.id='wait-label';input.value=step.label||'';input.maxLength=120;input.dataset.edit='';input.addEventListener('change',()=>mutate(()=>{step.label=input.value.trim();}));box.append(lab,input);fields.append(box);numericField(fields,step,'durationSec','Wait duration (s)',0.001);addReadout(readout,'Duration',clock(step.durationSec));readout.append(el('p','For reaction time or observation. Does not trigger a camera or external device.'));
+      const manual=step.type==='checkpoint';
+      const box=el('div',null,'field'), lab=el('label',manual?'Checkpoint instruction':'Step name'), input=el('input');
+      input.id=manual?'checkpoint-label':'wait-label';
+      lab.htmlFor=input.id;input.value=step.label||'';input.maxLength=120;input.dataset.edit='';
+      input.addEventListener('change',()=>mutate(()=>{step.label=input.value.trim();}));
+      box.append(lab,input);fields.append(box);
+      if(manual)checkpointHelp(readout);
+      else{
+        numericField(fields,step,'durationSec','Wait duration (s)',0.001);
+        addReadout(readout,'Duration',clock(step.durationSec));
+        readout.append(el('p','For reaction time or observation. Does not trigger a camera or external device.'));
+      }
     }
     for(const input of fields.querySelectorAll('input[type="number"]')){const key=input.id.slice(6);updateFieldHint(input,step,key,step[key]);}
   }
   function refreshInspectorValues(step){
     const fields=$('inspector-fields'),readout=$('inspector-readout');
-    UI.put($('inspector-title'),step.type==='wait'?UI.raw(step.label):stepTitle(step));
-    UI.put($('step-type-badge'),step.type==='infuse'?'Infuse':step.type==='wash'?'Wash to waste':'Wait');
+    UI.put($('inspector-title'),stepTitle(step));
+    UI.put($('step-type-badge'),stepType(step));
     const roles={sourcePort:['reagent'],chipPort:['chip'],washPort:['wash'],wastePort:['waste']};
     for(const control of fields.querySelectorAll('input,select')){
-      if(control.id==='wait-label'){control.value=step.label||'';continue;}
+      if(control.id==='wait-label'||control.id==='checkpoint-label'){control.value=step.label||'';continue;}
       const key=control.id.slice('field-'.length);
       if(roles[key]){
         for(const option of control.querySelectorAll('option')){
@@ -575,6 +675,8 @@
         UI.put(fields.querySelector('.step-destination'),stepRoute(step));
         addReadout(readout,'Total wash volume',fmt(step.volumeUl*step.cycles)+' µL');addReadout(readout,'Estimated time',clock(approximateStepTime(step)));
         readout.append(el('p','Cleans the pump and common path to waste. Does not replace liquid in the chip inlet line.'));
+      }else if(step.type==='checkpoint'){
+        checkpointHelp(readout);
       }else{
         addReadout(readout,'Duration',clock(step.durationSec));
         readout.append(el('p','For reaction time or observation. Does not trigger a camera or external device.'));
@@ -599,10 +701,17 @@
   function renderOverview(){
     const segments=$('overview-segments'),ruler=$('timeline-ruler');clear(segments);clear(ruler);const compiled=compiledOrNull(),total=compiled?compiled.totalSeconds:0;
     for(let i=0;i<=4;i++)ruler.append(el('span',clock(total*i/4)));
-    if(!compiled||total<=0)return;
+    if(!compiled)return;
     const labels=[];
     for(const step of project.steps){
       const seconds=compiled.actions.filter(action=>action.stepId===step.id).reduce((n,action)=>n+action.durationSec,0);
+      if(step.type==='checkpoint'){
+        const marker=el('span',null,'time-segment checkpoint');
+        marker.style.flex='0 0 4px';marker.classList.toggle('selected',step.id===selectedId);
+        marker.setAttribute('aria-hidden','true');segments.append(marker);
+        labels.push(msg('{0}: {1}',stepTitle(step),UI.system('Until confirmed')));
+        continue;
+      }
       if(!(seconds>0))continue;
       const segment=el('span',null,'time-segment '+step.type);segment.style.flex=String(seconds)+' 1 0';segment.classList.toggle('selected',step.id===selectedId);segment.setAttribute('aria-hidden','true');segments.append(segment);
       labels.push(msg('{0}: {1}',stepTitle(step),clock(seconds)));
@@ -611,7 +720,7 @@
   }
   function renderSummary(){
     const target=$('plan-summary');clear(target);const compiled=compiledOrNull();if(!compiled){target.append(el('span','Parameters need attention. Check the protocol.'));return;}
-    for(const [label,value] of [['Target volume',fmt(compiled.totalDoseUl)+' µL'],['Line displacement',fmt(compiled.totalTransitionUl)+' µL'],['To waste',fmt(compiled.totalWasteUl)+' µL'],['Estimated time',clock(compiled.totalSeconds)]]){const group=el('span',label);group.append(el('strong',value));target.append(group);}
+    for(const [label,value] of [['Target volume',fmt(compiled.totalDoseUl)+' µL'],['Line displacement',fmt(compiled.totalTransitionUl)+' µL'],['To waste',fmt(compiled.totalWasteUl)+' µL'],[project.steps.some(s=>s.type==='checkpoint')?'Time excl. checkpoints':'Estimated time',clock(compiled.totalSeconds)]]){const group=el('span',label);group.append(el('strong',value));target.append(group);}
   }
   function renderValidation(){
     const result=readValidation();$('validation-box').hidden=false;$('validation-box').classList.toggle('has-errors',result.errors.length>0);UI.put($('validation-title'),result.errors.length?result.errors.length+' issue'+(result.errors.length===1?'':'s')+' to correct':hardwareLimits().length?'Hardware settings need correction · simulation available':'Offline protocol check passed');
@@ -628,12 +737,12 @@
     if(!result.errors.length&&!result.warnings.length)list.append(el('li','Ready for offline simulation.'));return result;
   }
 
-  function addStep(type){mutate(()=>{const first=role=>{const p=project.ports.find(p=>p.role===role);return p?p.id:1;};let step={id:uid(),type};if(type==='infuse')Object.assign(step,{sourcePort:first('reagent'),chipPort:first('chip'),volumeUl:100,transitionUl:20,flowUlMin:10,pulseVolumeUl:1,aspirateFlowUlMin:120,conditioningUl:0,conditioningCycles:0,wastePort:first('waste')});else if(type==='wash')Object.assign(step,{washPort:first('wash'),wastePort:first('waste'),volumeUl:100,cycles:1,flowUlMin:120,aspirateFlowUlMin:120});else Object.assign(step,{durationSec:60,label:UI.display('Reaction wait')});const index=project.steps.findIndex(s=>s.id===selectedId);project.steps.splice(index<0?project.steps.length:index+1,0,step);selectedId=step.id;});}
+  function addStep(type){mutate(()=>{const first=role=>{const p=project.ports.find(p=>p.role===role);return p?p.id:1;};let step={id:uid(),type};if(type==='infuse')Object.assign(step,{sourcePort:first('reagent'),chipPort:first('chip'),volumeUl:100,transitionUl:20,flowUlMin:10,pulseVolumeUl:1,aspirateFlowUlMin:120,conditioningUl:0,conditioningCycles:0,wastePort:first('waste')});else if(type==='wash')Object.assign(step,{washPort:first('wash'),wastePort:first('waste'),volumeUl:100,cycles:1,flowUlMin:120,aspirateFlowUlMin:120});else if(type==='checkpoint')step.label=UI.display('Verify the fluid path');else Object.assign(step,{durationSec:60,label:UI.display('Reaction wait')});const index=project.steps.findIndex(s=>s.id===selectedId);project.steps.splice(index<0?project.steps.length:index+1,0,step);selectedId=step.id;});}
   function moveStep(delta){const index=project.steps.findIndex(s=>s.id===selectedId),other=index+delta;if(index<0||other<0||other>=project.steps.length)return;mutate(()=>{[project.steps[index],project.steps[other]]=[project.steps[other],project.steps[index]];});}
   function download(name,content,mime='application/json;charset=utf-8'){const blob=new Blob([content],{type:mime}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   function filename(base){return String(base||'microwell-workflow').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').slice(0,80);}
-  function exportProject(){try{download(filename(project.name)+'.json',Core.serialize(project));unsaved=false;showNotice('Protocol exported with port names, roles, and step settings.');}catch(error){showNotice('Could not export the protocol: '+error.message,true);inspected=true;renderValidation();}}
-  async function importProject(file){if(!file||locked()||apiBusy)return;if(file.size>2*1024*1024){showNotice('The protocol file exceeds 2 MiB and was not imported.',true);return;}try{const loaded=Core.parse(await file.text());if(locked()||apiBusy){showNotice('A run or diagnostic operation started while the file was being read. The import was not applied; the current protocol is retained.');return;}remember();clearDeviceChecks();project=loaded;selectedId=project.steps.length?project.steps[0].id:null;inspected=false;run=null;saveDraft();renderAll();renderRunState();showNotice('Protocol imported. No hardware run was started.');}catch(error){showNotice('Import failed. The previous protocol is retained: '+error.message,true);}finally{$('file-input').value='';}}
+  function exportProject(){try{download(filename(project.name)+'.json',Core.serialize({...project,experiment:currentExperiment()}));unsaved=false;showNotice('Protocol exported with port names, roles, and step settings.');}catch(error){showNotice('Could not export the protocol: '+error.message,true);inspected=true;renderValidation();}}
+  async function importProject(file){if(!file||locked()||apiBusy)return;if(file.size>2*1024*1024){showNotice('The protocol file exceeds 2 MiB and was not imported.',true);return;}try{const loaded=Core.parse(await file.text());if(locked()||apiBusy){showNotice('A run or diagnostic operation started while the file was being read. The import was not applied; the current protocol is retained.');return;}remember();clearDeviceChecks();project=loaded;if(!project.experiment)project.experiment=freshExperiment();selectedId=project.steps.length?project.steps[0].id:null;inspected=false;run=null;saveDraft();renderAll();renderRunState();showNotice('Protocol imported. No hardware run was started.');}catch(error){showNotice('Import failed. The previous protocol is retained: '+error.message,true);}finally{$('file-input').value='';}}
 
   function logEvent(kind,message,extra={},action=null){if(!lastRecord)return;
     let displayMessage=message;
@@ -658,15 +767,18 @@
     }
     if(!compiled.actions.length){showNotice('The protocol has no steps to simulate.',true);return;}
     if(animationId)cancelAnimationFrame(animationId);
-    lastRecord={format:'microwell-simulation-log',version:1,softwareVersion:'0.1.6',id:uid(),startedAt:new Date().toISOString(),status:'running',mode:'simulation',projectSnapshot:clone(compiled.projectSnapshot||project),timeBasis:'Modeled action time includes pulse intervals and excludes communication, valve switching, and position confirmation.',warnings:clone(compiled.warnings||[]),deliveryPlans:compiled.actions.filter(action=>action.phase==='delivery'&&action.type==='dispense').map(action=>({stepId:action.stepId,deliveryMode:action.deliveryMode||'continuous',averageFlowUlMin:action.flowUlMin,pulse:action.pulse?clone(action.pulse):null})),events:[]};
+    saveDraft();
+    lastRecord={format:'microwell-simulation-log',version:1,softwareVersion:'0.1.7',id:uid(),startedAt:new Date().toISOString(),status:'running',mode:'simulation',projectSnapshot:clone(compiled.projectSnapshot||project),timeBasis:'Modeled action time includes pulse intervals and excludes communication, valve switching, and position confirmation.',warnings:clone(compiled.warnings||[]),deliveryPlans:compiled.actions.filter(action=>action.phase==='delivery'&&action.type==='dispense').map(action=>({stepId:action.stepId,deliveryMode:action.deliveryMode||'continuous',averageFlowUlMin:action.flowUlMin,pulse:action.pulse?clone(action.pulse):null})),events:[]};
+    if(!lastRecord.projectSnapshot.experiment)lastRecord.projectSnapshot.experiment=clone(currentExperiment());
     if(compiled.strokes)lastRecord.primeDischargedUl=0;
+    if(compiled.actions.some(a=>a.type==='checkpoint'))lastRecord.timeBasis+=' Manual confirmation time is excluded.';
     run={compiled,index:0,elapsedAction:0,elapsed:0,piston:0,valve:null,dose:0,completedSteps:[],running:true,paused:false,pauseRequested:false,lastTimestamp:performance.now(),actionStarted:false};monitorMode='simulation';chooseTab('run');
     showNotice('Simulation started. No control commands are sent to physical devices.');logEvent('start','Offline simulation started. Initial pump volume and fluid-path state are modeled.');if(compiled.actions.some(action=>action.deliveryMode==='pulsed'))logEvent('warning',LOW_FLOW_WARNING,{code:'PULSED_LOW_FLOW'});renderLocks();renderClips();renderRunState();animationId=requestAnimationFrame(tick);
   }
   function actionLabel(action){
     const snapshot=run.compiled.projectSnapshot;
     const port=portName(action.portId,snapshot);
-    if(action.type==='wait')return UI.raw(action.label);
+    if(action.type==='wait'||action.type==='checkpoint')return UI.raw(action.label);
     if(action.type==='select')return msg('Select {0}',port);
     if(action.type==='aspirate')return msg('Aspirate {0} µL from {1}',fmt(action.volumeUl),port);
     if(action.phase!=='delivery')return msg('Dispense {0} µL to {1}',fmt(action.volumeUl),port);
@@ -676,7 +788,7 @@
     return msg('{0} · {1}',label,msg('Pulse timing: {0} µL/min average, {1} µL/min while on, {2} s on / {3} s off',
       fmt(action.flowUlMin),fmt(pulse.baseFlowUlMin),fmt(pulse.onSeconds),fmt(pulse.offSeconds)));
   }
-  function beginAction(action){run.actionStarted=true;run.actionStartPiston=run.piston;run.actionStartDose=run.dose;if(action.type==='select')run.valve=action.portId;let label=action.label;if(action.deliveryMode==='pulsed')label+=' · Pulsed average '+fmt(action.flowUlMin)+' µL/min; on-rate '+fmt(action.pulse.baseFlowUlMin)+' µL/min; '+fmt(action.pulse.onSeconds)+' s on / '+fmt(action.pulse.offSeconds)+' s off';logEvent('action_start',label,{stepId:action.stepId,actionId:action.id,actionType:action.type,primeIndex:action.primeIndex,volumeUl:action.volumeUl,flowUlMin:action.flowUlMin,portId:action.portId,portName:portName(action.portId,lastRecord.projectSnapshot),deliveryMode:action.deliveryMode||null,pulse:action.pulse?clone(action.pulse):null},action);}
+  function beginAction(action){run.actionStarted=true;run.actionStartPiston=run.piston;run.actionStartDose=run.dose;if(action.type==='select')run.valve=action.portId;let label=action.label;if(action.deliveryMode==='pulsed')label+=' · Pulsed average '+fmt(action.flowUlMin)+' µL/min; on-rate '+fmt(action.pulse.baseFlowUlMin)+' µL/min; '+fmt(action.pulse.onSeconds)+' s on / '+fmt(action.pulse.offSeconds)+' s off';logEvent('action_start',label,{stepId:action.stepId,actionId:action.id,actionType:action.type,primeIndex:action.primeIndex,volumeUl:action.volumeUl,flowUlMin:action.flowUlMin,portId:action.portId,portName:action.portId==null?null:portName(action.portId,lastRecord.projectSnapshot),deliveryMode:action.deliveryMode||null,pulse:action.pulse?clone(action.pulse):null},action);}
   function advanceAction(action,seconds){
     const before=run.elapsedAction;run.elapsedAction+=seconds;run.elapsed+=seconds;
     const progress=Core.deliveryAt(action,run.elapsedAction);
@@ -695,16 +807,45 @@
     if(run.index>=run.compiled.actions.length){run.running=false;lastRecord.status='completed';lastRecord.completedAt=new Date().toISOString();lastRecord.formalVolumeUl=run.dose;logEvent('complete','Offline simulation completed.');showNotice('');recordTerminal(lastRecord);renderClips();renderLocks();return;}
     if(stepFinished&&run.pauseRequested){run.running=false;run.paused=true;run.pauseRequested=false;lastRecord.status='paused';logEvent('paused','Simulation paused after the step completed.');renderClips();renderLocks();}
   }
+  function confirmSimulationCheckpoint(event){
+    if(event.detail>1||monitorMode!=='simulation'||!run?.checkpoint||!run.paused||hardwareActive())return;
+    const action=run.compiled.actions[run.index];
+    if(action?.type!=='checkpoint'||!run.actionStarted)return;
+    run.checkpoint=false;run.paused=false;run.running=true;lastRecord.status='running';
+    // The next frame starts a fresh clock. Never use wall time spent waiting as playback time.
+    run.lastTimestamp=performance.now();
+    logEvent('checkpoint_confirmed','Checkpoint confirmed.',{
+      stepId:action.stepId,actionId:action.id,actionType:action.type,label:action.label
+    });
+    finishAction(action);
+    renderLocks();renderRunState();
+    if(run.running)animationId=requestAnimationFrame(tick);
+  }
   function tick(timestamp){
     animationId=null;if(!run||!run.running)return;
     let remaining=Math.max(0,(timestamp-run.lastTimestamp)/1000)*Number($('simulation-speed').value);run.lastTimestamp=timestamp;let iterations=0;
-    while(run.running&&run.index<run.compiled.actions.length&&iterations++<10000){const action=run.compiled.actions[run.index];if(!run.actionStarted)beginAction(action);const left=Math.max(0,action.durationSec-run.elapsedAction);if(left===0){advanceAction(action,0);finishAction(action);continue;}if(remaining<=0)break;const portion=Math.min(left,remaining);advanceAction(action,portion);remaining-=portion;if(run.elapsedAction>=action.durationSec-1e-9){finishAction(action);}else break;}
+    while(run.running&&run.index<run.compiled.actions.length&&iterations++<10000){
+      const action=run.compiled.actions[run.index];
+      if(!run.actionStarted)beginAction(action);
+      // Manual gates precede zero-duration handling, including at the end of a protocol.
+      if(action.type==='checkpoint'){
+        run.checkpoint=true;run.paused=true;run.running=false;run.pauseRequested=false;
+        lastRecord.status='paused';renderLocks();break;
+      }
+      const left=Math.max(0,action.durationSec-run.elapsedAction);
+      if(left===0){advanceAction(action,0);finishAction(action);continue;}
+      if(remaining<=0)break;
+      const portion=Math.min(left,remaining);advanceAction(action,portion);remaining-=portion;
+      if(run.elapsedAction>=action.durationSec-1e-9)finishAction(action);else break;
+    }
     renderRunState();if(run.running)animationId=requestAnimationFrame(tick);
   }
   function renderRunState(){
     renderFlow();
     const priming=Boolean(run?.compiled.strokes);
-    $('pause-simulation').hidden=priming;
+    $('pause-simulation').hidden=priming||Boolean(run?.checkpoint);
+    $('sim-checkpoint').hidden=!run?.checkpoint;
+    UI.put($('sim-checkpoint-label'),run?.checkpoint?UI.raw(run.compiled.actions[run.index].label):'');
     $('return-prime').hidden=!priming||run.running||run.paused;
     UI.put($('sim-dose-title'),priming?'Completed strokes to P8':'Simulated new reagent total');
     if(!run){
@@ -713,7 +854,7 @@
     const action=run.compiled.actions[run.index],status=lastRecord.status,source=lastRecord.projectSnapshot;
     const step=action?source.steps.find(item=>item.id===action.stepId):null;
     const progress=action?Core.deliveryAt(action,run.elapsedAction):null;
-    let phase=action?(action.type==='select'?'Switching valve':action.type==='aspirate'?'Filling':action.type==='wait'?'Waiting':'Delivering'):'Simulation';
+    let phase=action?(action.type==='select'?'Switching valve':action.type==='aspirate'?'Filling':action.type==='wait'?'Waiting':action.type==='checkpoint'?'Checkpoint':'Delivering'):'Simulation';
     let detail=step?routeDescription(step,source):'';
     if(action&&action.phase==='delivery'&&action.type==='dispense'&&run.running){
       detail=msg('{0} · {1}',detail,UI.system(progress.deliveredUl<(action.transitionUl||0)?'Line displacement; target volume not yet counted':'New reagent delivery'));
@@ -721,7 +862,8 @@
     }
     if(status==='completed'){phase='Simulation completed';detail='All steps completed. Values are theoretical simulation results.';}
     if(status==='interrupted'){phase='Simulation interrupted';detail='The current step was not completed. No automatic resume or catch-up.';}
-    if(run.paused){phase='Paused after step';detail='The next step has not started. Resume simulation to continue.';}
+    if(run.checkpoint){phase='Manual confirmation required';}
+    else if(run.paused){phase='Paused after step';detail='The next step has not started. Resume simulation to continue.';}
     else if(run.pauseRequested)phase=msg('{0} · Pause after step requested',UI.system(phase));
     if(priming&&status==='completed')detail='Priming simulation ended. No pump moved. Check P1 manually before any hardware infusion.';
     UI.put($('sim-active-port'),run.valve===null?'Not selected':portName(run.valve,source));
@@ -729,12 +871,13 @@
     UI.put($('run-valve'),run.valve===null?'Not selected':portName(run.valve,source));UI.put($('run-piston'),fmt(run.piston)+' µL');UI.put($('run-dose'),fmt(priming?lastRecord.primeDischargedUl:run.dose)+' µL');UI.put($('run-instant-flow'),fmt(run.running&&progress?progress.instantFlowUlMin:0)+' µL/min');
     UI.put($('run-average-flow'),step&&step.type==='infuse'?fmt(step.flowUlMin)+' µL/min':'—');
     if(priming)UI.put($('run-average-flow'),fmt(source.steps[0].flowUlMin)+' µL/min');
-    $('playhead').hidden=priming;$('playhead').style.left=Math.max(0,Math.min(100,100*run.elapsed/run.compiled.totalSeconds))+'%';
+    $('playhead').hidden=priming||!run.compiled.totalSeconds;
+    $('playhead').style.left=(run.compiled.totalSeconds?Math.max(0,Math.min(100,100*run.elapsed/run.compiled.totalSeconds)):0)+'%';
     document.querySelectorAll('.clip').forEach(node=>{node.classList.toggle('current',Boolean(action&&action.stepId===node.dataset.id&&locked()));node.classList.toggle('completed',run.completedSteps.includes(node.dataset.id));});
     renderGlobalRunState();
   }
-  function togglePause(){if(!run)return;if(run.paused){run.paused=false;run.running=true;run.lastTimestamp=performance.now();lastRecord.status='running';logEvent('resume','Simulation resumed at the step boundary.');renderLocks();animationId=requestAnimationFrame(tick);}else if(run.running){run.pauseRequested=!run.pauseRequested;logEvent('pause_request',run.pauseRequested?'Simulation will pause after the current full step completes.':'The pause-after-step request was cancelled.');renderLocks();renderRunState();}}
-  function stopSimulation(reason){if(!run||(!run.running&&!run.paused))return;if(animationId)cancelAnimationFrame(animationId);animationId=null;const current=run.compiled.actions[run.index];run.running=false;run.paused=false;run.pauseRequested=false;lastRecord.status='interrupted';lastRecord.interruptedAt=new Date().toISOString();lastRecord.formalVolumeUl=run.dose;lastRecord.interruptedAction=current?clone(current):null;lastRecord.actionElapsedSeconds=run.elapsedAction;logEvent('interrupted',typeof reason==='string'?reason:'Simulation stopped by the user. An unfinished step is not counted as completed.',{stepId:current&&current.stepId});recordTerminal(lastRecord);showNotice('Simulation stopped. Starting again creates a new record and begins at the first step.');renderLocks();renderRunState();renderClips();}
+  function togglePause(){if(!run||run.checkpoint)return;if(run.paused){run.paused=false;run.running=true;run.lastTimestamp=performance.now();lastRecord.status='running';logEvent('resume','Simulation resumed at the step boundary.');renderLocks();animationId=requestAnimationFrame(tick);}else if(run.running){run.pauseRequested=!run.pauseRequested;logEvent('pause_request',run.pauseRequested?'Simulation will pause after the current full step completes.':'The pause-after-step request was cancelled.');renderLocks();renderRunState();}}
+  function stopSimulation(reason){if(!run||(!run.running&&!run.paused))return;if(animationId)cancelAnimationFrame(animationId);animationId=null;const current=run.compiled.actions[run.index];run.running=false;run.paused=false;run.pauseRequested=false;run.checkpoint=false;lastRecord.status='interrupted';lastRecord.interruptedAt=new Date().toISOString();lastRecord.formalVolumeUl=run.dose;lastRecord.interruptedAction=current?clone(current):null;lastRecord.actionElapsedSeconds=run.elapsedAction;logEvent('interrupted',typeof reason==='string'?reason:'Simulation stopped by the user. An unfinished step is not counted as completed.',{stepId:current&&current.stepId});recordTerminal(lastRecord);showNotice('Simulation stopped. Starting again creates a new record and begins at the first step.');renderLocks();renderRunState();renderClips();}
 
   function clearDeviceChecks(){
     deviceProbe.pump=null;
@@ -937,13 +1080,15 @@
     UI.put(sleep,data.sleepProtected?'Idle sleep blocked':'Idle sleep protection off');
   }
   function renderHardwareState(){
+    showArchiveState(hardwareStatus);
+    renderRunExperiment();
     renderFlow();
     const data=hardwareStatus;if(!data)return;
     const titles={idle:'No active hardware run',preflight:'Checking devices and initial positions',running:'Hardware run in progress',stopping:'Stop requested · Awaiting service readback',completed:'Completed — position-based estimate',stopped:'Hardware run stopped · No automatic resume',fault:'Hardware run fault',unknown:'Hardware status unknown · Commands not retried'};
-    const phases={prime:'Segmented priming',preflight:'Preflight checks',select:'Switching valve',preparation:'Filling',conditioning:'Reagent conditioning',wash:'Wash to waste',delivery:'Delivering',transition:'Line displacement',formal:'New reagent delivery',wait:'Waiting',pulse_on:'Delivering pulse',pulse_off:'Between pulses',completed:'Completed'};
+    const phases={checkpoint:data.checkpoint?'Manual confirmation required':data.action==='Manual checkpoint confirmed.'?'Checkpoint confirmed.':'Checkpoint',prime:'Segmented priming',preflight:'Preflight checks',select:'Switching valve',preparation:'Filling',conditioning:'Reagent conditioning',wash:'Wash to waste',delivery:'Delivering',transition:'Line displacement',formal:'New reagent delivery',wait:'Waiting',pulse_on:'Delivering pulse',pulse_off:'Between pulses',completed:'Completed'};
     const snapshot=data.projectSnapshot&&Array.isArray(data.projectSnapshot.steps)&&Array.isArray(data.projectSnapshot.ports)?data.projectSnapshot:project;
     const step=snapshot.steps.find(item=>item.id===data.stepId);
-    UI.put($('hardware-run-state'),titles[data.state]||titles.unknown);
+    UI.put($('hardware-run-state'),hardwareCheckpoint()?'Manual confirmation required':titles[data.state]||titles.unknown);
     UI.put($('hardware-current-route'),step?routeDescription(step,snapshot):data.projectSnapshot?UI.raw(snapshot.name):'No active protocol snapshot');
     UI.put($('hardware-current-phase'),data.state==='unknown'?'Status unknown':data.state==='stopped'||data.state==='stopping'?'Stop requested':data.state==='fault'?'Fault':phases[data.phase]||'—');
     renderHardwareReadbacks(data,snapshot);
@@ -1050,12 +1195,18 @@
     try{
       const mode=verifyConnections();
       const service=await getApiInfo();
+      if(job.steps.some(s=>s.type==='checkpoint')&&!service.capabilities?.includes('manual_checkpoint')){
+        throw new Error('This service does not support manual checkpoints. Start the matching launcher.');
+      }
       if(priming&&!service.capabilities?.includes('segmented_priming'))throw new Error('This service does not support segmented priming. Start the matching launcher.');
       cancelHardwarePoll();hardwareStarting=true;hardwareStopRequested=false;
       for(const id of ['routing','primed','pulsed'])$('ack-'+id).checked=false;
       Prime.reset();
       renderLocks();monitorMode='hardware';chooseTab('run');dispatched=true;
-      const data=await fetchApi('/api/run',{project:clone(job),acknowledgements,wiring:mode},true);
+      saveDraft();
+      const snapshot=clone(job);
+      if(!snapshot.experiment)snapshot.experiment=clone(currentExperiment());
+      const data=await fetchApi('/api/run',{project:snapshot,acknowledgements,wiring:mode},true);
       hardwareStarting=false;hardwareFollow=true;acceptHardwareStatus(data);
       if(hardwareActive())showNotice(priming?'Priming started. Only P8 receives the discharge.':'Hardware run submitted. Progress uses service readback; low-flow average delivery still requires calibration.');
       queueHardwarePoll();
@@ -1063,7 +1214,85 @@
     catch(error){hardwareStarting=false;if(dispatched&&(error.status===409||!(error.status>=400&&error.status<500))){unknownHardwareStatus(error);}else{UI.put($('hardware-run-state'),'The hardware run was not started.');UI.put($('hardware-run-output'),error.responseData?JSON.stringify(error.responseData,null,2):error.message);showNotice(error.message,true);}}
     finally{apiBusy=false;renderLocks();}
   }
-  async function refreshHardware(){if(location.protocol==='file:'){showNotice('Open Start_Microwell.cmd to read hardware status.',true);return;}if(apiBusy||hardwareDiscovering)return;cancelHardwarePoll();apiBusy=true;renderLocks();try{acceptHardwareStatus(await readHardwareSnapshot());showNotice(hardwareActive()?'Hardware run status refreshed; monitoring resumed without resending the start command.':'Hardware run status refreshed.');queueHardwarePoll();}catch(error){unknownHardwareStatus(error);}finally{apiBusy=false;renderLocks();}}
+  function hardwareCheckpoint(){
+    const data=hardwareStatus, pending=data?.checkpoint;
+    if(!pending||hardwareStopRequested||data.state!=='running'||data.phase!=='checkpoint'||
+        typeof data.runId!=='string'||!data.runId.trim()||typeof data.stepId!=='string'||
+        !data.stepId.trim()||data.stepId!==pending.stepId||typeof pending.label!=='string'||
+        !pending.label.trim()||!Array.isArray(data.projectSnapshot?.steps))return null;
+    const step=data.projectSnapshot.steps.find(item=>item.id===data.stepId);
+    return step?.type==='checkpoint'&&step.label===pending.label?pending:null;
+  }
+  function rememberCheckpointPress(event){
+    if(event.type==='keydown'&&!['Enter',' '].includes(event.key))return;
+    if(event.repeat){event.preventDefault();return;}
+    const pending=hardwareCheckpoint();
+    checkpointPress=pending?{runId:hardwareStatus.runId,stepId:pending.stepId}:null;
+  }
+  async function confirmHardwareCheckpoint(event){
+    const pending=hardwareCheckpoint(),press=checkpointPress;
+    checkpointPress=null;
+    // A second window may have confirmed this step between pointer-down and click.
+    if(press&&(press.runId!==hardwareStatus?.runId||press.stepId!==pending?.stepId))return;
+    if(!pending||event.detail>1||monitorMode!=='hardware'||activeTab!=='run'||location.protocol==='file:'||
+        apiBusy||hardwareDiscovering||runInteractionEpoch===hardwareEpoch)return;
+    const runId=hardwareStatus.runId,stepId=pending.stepId;
+    // Invalidate older polls. STOP remains available and invalidates this request in turn.
+    cancelHardwarePoll();
+    const epoch=hardwareEpoch;
+    runInteractionEpoch=epoch;renderLocks();
+    try{
+      const service=await getApiInfo();
+      if(epoch!==hardwareEpoch)return;
+      if(!service.capabilities?.includes('manual_checkpoint')){
+        throw new Error('This service does not support manual checkpoints. Start the matching launcher.');
+      }
+      const data=await fetchApi('/api/run-confirm',{runId,stepId},true);
+      if(epoch!==hardwareEpoch)return;
+      if(data.runId!==runId||data.checkpoint?.stepId===stepId)throw new Error('Checkpoint confirmation was not verified.');
+      acceptHardwareStatus(data);
+      queueHardwarePoll();
+    }catch(error){
+      if(epoch!==hardwareEpoch)return;
+      unknownHardwareStatus(error);
+      // A lost reply may mean that the next step has already started. Only read status.
+      try{
+        const status=await readHardwareSnapshot();
+        if(epoch!==hardwareEpoch)return;
+        acceptHardwareStatus(status);
+        showNotice('Confirmation was not verified. Status was refreshed without resending the command. Check the current step.',true);
+        queueHardwarePoll();
+      }catch(refreshError){
+        if(epoch===hardwareEpoch)unknownHardwareStatus(refreshError);
+      }
+    }finally{
+      if(runInteractionEpoch===epoch){runInteractionEpoch=null;renderLocks();}
+    }
+  }
+  async function refreshHardware(){
+    if(location.protocol==='file:'){showNotice('Open Start_Microwell.cmd to read hardware status.',true);return;}
+    if(runInteractionEpoch===hardwareEpoch||apiBusy||hardwareDiscovering)return;
+    const active=hardwareActive();
+    cancelHardwarePoll();
+    const epoch=hardwareEpoch;
+    runInteractionEpoch=epoch;
+    // An active run already locks the editor. Do not lock STOP during a status read.
+    if(!active)apiBusy=true;
+    renderLocks();
+    try{
+      const status=await readHardwareSnapshot();
+      if(epoch!==hardwareEpoch)return;
+      acceptHardwareStatus(status);
+      showNotice(hardwareActive()?'Hardware run status refreshed; monitoring resumed without resending the start command.':'Hardware run status refreshed.');
+      queueHardwarePoll();
+    }catch(error){
+      if(epoch===hardwareEpoch)unknownHardwareStatus(error);
+    }finally{
+      if(!active)apiBusy=false;
+      if(runInteractionEpoch===epoch)runInteractionEpoch=null;
+      renderLocks();
+    }
+  }
   async function stopHardware(){if(apiBusy||!hardwareActive()||hardwareStopRequested)return;cancelHardwarePoll();hardwareStopRequested=true;apiBusy=true;renderLocks();renderFlow();try{hardwareFollow=true;acceptHardwareStatus(await fetchApi('/api/run-stop',{},true));showNotice('Stop requested. A STOP acknowledgement does not confirm physical stopping.');queueHardwarePoll();}catch(error){unknownHardwareStatus(error);}finally{apiBusy=false;renderLocks();}}
 
   document.querySelectorAll('[data-tab]').forEach(button=>button.addEventListener('click',()=>chooseTab(button.dataset.tab)));
@@ -1081,10 +1310,23 @@
     renderDevices();
     renderLocks();
   }));
+  for(const key of ['id','chipId','operator','notes']){
+    $('experiment-'+key).addEventListener('change',event=>{
+      const value=event.target.value.trim();
+      if(key==='id'&&!value){renderExperiment();showNotice('Enter an experiment ID or select New experiment.',true);return;}
+      mutate(()=>{project.experiment={...currentExperiment(),[key]:value};});
+    });
+  }
+  $('new-experiment').addEventListener('click',()=>{
+    mutate(()=>{project.experiment=freshExperiment(currentExperiment().operator);});
+    showNotice('New experiment created. Check the chip ID before starting. Undo restores the previous details.');
+  });
+  $('export-archive').addEventListener('click',()=>exportHardwareArchive(hardwareStatus?.runId));
   $('project-name').addEventListener('change',event=>mutate(()=>{project.name=event.target.value.trim();}));
   $('usable-capacity').addEventListener('change',event=>mutate(()=>{project.hardware.usableCapacityUl=event.target.value===''?null:Number(event.target.value);}));
-  $('new-project').addEventListener('click',()=>{if(locked())return;const old=clone(project);mutate(()=>{project=Core.defaultProject();project.name=UI.display('New Microwell protocol');project.ports=old.ports;project.hardware=old.hardware;project.steps=[];selectedId=null;run=null;});renderRunState();showNotice('Created an empty protocol and retained the port settings. Use Undo to return.');});
+  $('new-project').addEventListener('click',()=>{if(locked())return;const old=clone(project);mutate(()=>{project=Core.defaultProject();project.experiment=freshExperiment();project.name=UI.display('New Microwell protocol');project.ports=old.ports;project.hardware=old.hardware;project.steps=[];selectedId=null;run=null;});renderRunState();showNotice('Created an empty protocol and retained the port settings. Use Undo to return.');});
   $('save-project').addEventListener('click',exportProject);$('open-project').addEventListener('click',()=>$('file-input').click());$('file-input').addEventListener('change',event=>importProject(event.target.files[0]));
+  $('add-checkpoint').addEventListener('click',()=>addStep('checkpoint'));
   $('add-infuse').addEventListener('click',()=>addStep('infuse'));$('add-wash').addEventListener('click',()=>addStep('wash'));$('add-wait').addEventListener('click',()=>addStep('wait'));
   $('move-before').addEventListener('click',()=>moveStep(-1));$('move-after').addEventListener('click',()=>moveStep(1));
   $('duplicate-step').addEventListener('click',()=>{const index=project.steps.findIndex(s=>s.id===selectedId);if(index<0)return;mutate(()=>{const copy=clone(project.steps[index]);copy.id=uid();project.steps.splice(index+1,0,copy);selectedId=copy.id;});});
@@ -1092,6 +1334,7 @@
   function undo(){if(locked()||apiBusy||!undoStack.length)return;redoStack.push(JSON.stringify(project));clearDeviceChecks();project=JSON.parse(undoStack.pop());run=null;if(!project.steps.some(s=>s.id===selectedId))selectedId=project.steps[0]?.id||null;saveDraft();renderAll();renderRunState();}
   function redo(){if(locked()||apiBusy||!redoStack.length)return;undoStack.push(JSON.stringify(project));clearDeviceChecks();project=JSON.parse(redoStack.pop());run=null;if(!project.steps.some(s=>s.id===selectedId))selectedId=project.steps[0]?.id||null;saveDraft();renderAll();renderRunState();}
   $('undo').addEventListener('click',undo);$('redo').addEventListener('click',redo);
+  $('sim-confirm-checkpoint').addEventListener('click',confirmSimulationCheckpoint);
   $('validate-plan').addEventListener('click',()=>{inspected=true;renderValidation();});$('run-simulation').addEventListener('click',()=>startSimulation());$('pause-simulation').addEventListener('click',togglePause);$('stop-simulation').addEventListener('click',stopSimulation);
   $('export-log').addEventListener('click',()=>{if(lastRecord)download('microwell-simulation-'+lastRecord.id+'.json',JSON.stringify(lastRecord,null,2));});
   for(const device of ['pump','valve']){
@@ -1111,7 +1354,10 @@
   $('ack-recovery').addEventListener('change',renderLocks);
   $('recover-hardware').addEventListener('click',recoverHardware);
   $('refresh-ports').addEventListener('click',refreshPorts);$('probe-pump').addEventListener('click',()=>probe('pump'));$('probe-valve').addEventListener('click',()=>probe('valve'));$('stop-pump').addEventListener('click',stopPump);
-  $('run-hardware').addEventListener('click',startHardware);$('stop-hardware').addEventListener('click',stopHardware);$('refresh-hardware').addEventListener('click',refreshHardware);$('export-hardware-log').addEventListener('click',()=>{if(hardwareStatus)download('microwell-hardware-'+filename(hardwareStatus.runId||'status')+'.json',JSON.stringify({format:'microwell-hardware-log',softwareVersion:'0.1.6',exportedAt:new Date().toISOString(),status:hardwareStatus},null,2));});
+  $('hw-confirm-checkpoint').addEventListener('pointerdown',rememberCheckpointPress);
+  $('hw-confirm-checkpoint').addEventListener('keydown',rememberCheckpointPress);
+  $('hw-confirm-checkpoint').addEventListener('click',confirmHardwareCheckpoint);
+  $('run-hardware').addEventListener('click',startHardware);$('stop-hardware').addEventListener('click',stopHardware);$('refresh-hardware').addEventListener('click',refreshHardware);$('export-hardware-log').addEventListener('click',()=>{if(hardwareStatus)download('microwell-hardware-'+filename(hardwareStatus.runId||'status')+'.json',JSON.stringify({format:'microwell-hardware-log',softwareVersion:'0.1.7',exportedAt:new Date().toISOString(),status:hardwareStatus},null,2));});
   document.addEventListener('keydown',event=>{if(event.target.matches('input,textarea,select'))return;if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'){event.preventDefault();if(event.shiftKey)redo();else undo();}else if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();exportProject();}});
   window.addEventListener('beforeunload',event=>{if(locked()||unsaved){event.preventDefault();event.returnValue='';}});
   function switchLanguage(language){
@@ -1136,7 +1382,7 @@
     for(const id of ['routing','primed','pulsed'])$('ack-'+id).checked=false;
     showNotice('Template applied. Review the timeline before starting. Undo restores the previous steps.');
   }});
-  Archive.init({download,showNotice});
+  Archive.init({download,showNotice,exportHardwareArchive});
   switchLanguage(UI.language());
   renderAll();renderRunState();
   if(location.hash==='#tubing')chooseTab('tubing');

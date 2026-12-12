@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parent
-OUTPUT = ROOT / "Microwell_Controller_v0.1.6.html"
+OUTPUT = ROOT / "Microwell_Controller_v0.1.7.html"
 SCRIPTS = ("i18n.js", "core.js", "archive.js", "flowmap.js", "templates.js", "prime.js", "app.js")
 
 

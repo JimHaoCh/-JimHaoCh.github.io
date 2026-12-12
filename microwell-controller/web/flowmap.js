@@ -5,7 +5,7 @@
   const $ = id => document.getElementById('flow-' + id);
   const map = $('map');
   const headline = {
-    aspirate:'Aspirating', dispense:'Dispensing', select:'Switching valve', wait:'Waiting',
+    checkpoint:'Manual confirmation required', confirmed:'Manual checkpoint confirmed.', aspirate:'Aspirating', dispense:'Dispensing', select:'Switching valve', wait:'Waiting',
     pulse_off:'Between pulses', paused:'Paused after step', completed:'Completed',
     interrupted:'Simulation interrupted', fault:'Hardware run fault',
     stopped:'Hardware interrupted · Check device state', stopping:'Stop requested · Awaiting service readback',
@@ -14,7 +14,7 @@
   };
   const isPort = n => Number.isInteger(n) && n >= 1 && n <= 8;
   function simulationMotion(run, record, action) {
-    if (run.paused) return 'paused';
+    if (run.paused) return run.checkpoint ? 'checkpoint' : 'paused';
     if (!run.running) return record.status === 'completed' ? 'completed' : 'interrupted';
     if (!action) return 'unknown';
     if (action.deliveryMode === 'pulsed' && !window.MicrowellCore.deliveryAt(action, run.elapsedAction).on) return 'pulse_off';
@@ -22,7 +22,8 @@
   }
   function hardwareMotion(status) {
     if (status.state !== 'running') return headline[status.state] ? status.state : 'unknown';
-    if (status.phase === 'pulse_off' || status.phase === 'wait') return status.phase;
+    if (status.phase === 'checkpoint' && status.checkpoint === null) return 'confirmed';
+    if (status.phase === 'checkpoint' || status.phase === 'pulse_off' || status.phase === 'wait') return status.phase;
     if (status.motion === 'select' || status.phase === 'select') return 'select';
     if (!['aspirate','dispense'].includes(status.motion) ||
         !isPort(status.motionPort) || !isPort(status.valvePort)) return 'unconfirmed';

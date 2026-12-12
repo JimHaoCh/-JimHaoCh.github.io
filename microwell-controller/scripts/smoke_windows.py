@@ -144,13 +144,18 @@ def smoke(package_zip, arch, report):
                                     raise ValueError("Packaged UI is missing the language selector or a workspace")
                                 if tuple(re.findall(r'<script\s+src="([^"]+)"', markup)) != scripts:
                                     raise ValueError("Packaged UI has missing or misordered scripts")
+                                controls = ("experiment-id", "add-checkpoint", "hw-confirm-checkpoint", "history-export-json")
+                                if any(f'id="{control}"' not in markup for control in controls):
+                                    raise ValueError("Missing experiment, checkpoint or history controls")
                                 http_checks[path]["bilingual_workspaces"] = True
                             if path == "/api/info":
                                 api_info = json.loads(body)
                                 if api_info["version"] != info["version"] or api_info["hardware_execution_ready"] is not True or api_info["hardware_validated"] is not False:
                                     raise ValueError("Packaged server reports an unexpected version or execution mode")
-                                if "segmented_priming" not in api_info["capabilities"]:
-                                    raise ValueError("Packaged server is missing the priming capability")
+                                required = {"segmented_priming", "manual_checkpoint", "run_archive"}
+                                if not required.issubset(api_info["capabilities"]):
+                                    raise ValueError("Packaged server is missing required flow controls")
+                                http_checks[path]["verified_capabilities"] = sorted(required)
                     result["checks"]["launcher_http"] = http_checks
                     result["checks"]["non_ascii_relocated_path"] = "passed"
                 finally:

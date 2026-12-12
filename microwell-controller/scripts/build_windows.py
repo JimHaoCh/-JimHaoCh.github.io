@@ -56,7 +56,7 @@ def download_pinned(item, cache):
     if not destination.exists():
         temporary = destination.with_name(destination.name + ".part")
         try:
-            request = urllib.request.Request(url, headers={"User-Agent": "Microwell-Build/0.1.6"})
+            request = urllib.request.Request(url, headers={"User-Agent": "Microwell-Build/0.1.7"})
             with urllib.request.urlopen(request, timeout=60) as response, temporary.open("wb") as output:
                 shutil.copyfileobj(response, output)
             if sha256(temporary) != item["sha256"]:

@@ -17,7 +17,7 @@
 <body>
   <div class="app-shell">
     <header class="app-header">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">μ</span><h1>Microwell Flow</h1><span class="version">v0.1.6</span></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">μ</span><h1>Microwell Flow</h1><span class="version">v0.1.7</span></div>
       <nav class="app-tabs" aria-label="Workspaces">
         <button class="tab active" type="button" data-tab="protocol" aria-current="page">Protocol</button>
         <button class="tab" type="button" data-tab="tubing">Tubing</button>
@@ -49,6 +49,20 @@
             <button type="button" id="run-simulation">Simulate</button><button type="button" id="review-run" class="primary">Review &amp; run</button>
           </div>
         </div>
+        <details class="experiment" id="experiment-panel">
+          <summary><span>Experiment</span> <strong id="experiment-summary"></strong><span class="secondary small">Edit details</span></summary>
+          <div class="experiment-grid">
+            <label>Experiment ID<input id="experiment-id" data-edit maxlength="64" autocomplete="off" required></label>
+            <label>Chip ID<input id="experiment-chipId" data-edit maxlength="64" autocomplete="off" placeholder="Optional"></label>
+            <label>Operator<input id="experiment-operator" data-edit maxlength="64" autocomplete="off" placeholder="Optional"></label>
+            <label>Run notes<input id="experiment-notes" data-edit maxlength="500" autocomplete="off" placeholder="Tubing, batch or setup changes"></label>
+          </div>
+          <div class="experiment-actions">
+            <div><p>Priming and protocol runs share this ID. Each run has its own record.</p>
+            <p class="small secondary">New experiment keeps the protocol, tubing and operator. It clears the chip ID and notes.</p></div>
+            <button id="new-experiment" type="button" data-edit>New experiment</button>
+          </div>
+        </details>
         <section id="template-panel" class="templates" aria-labelledby="template-title" hidden>
           <div class="section-heading"><div><h2 id="template-title">Protocol templates</h2>
             <p>Replace the timeline only. Current port names, tubing and USB settings stay in place.</p></div>
@@ -77,7 +91,7 @@
               <div class="timeline-ruler" id="timeline-ruler"></div>
               <div class="overview-track" id="overview-track"><div id="overview-segments" role="img" aria-label="Step durations on one time scale"></div><span id="playhead" aria-hidden="true" hidden></span></div>
             </div>
-            <div class="clip-toolbar"><details class="command-menu"><summary>Add step</summary><div class="command-items"><button type="button" id="add-infuse" data-edit>Infuse</button><button type="button" id="add-wash" data-edit>Wash to waste</button><button type="button" id="add-wait" data-edit>Wait</button></div></details><span class="secondary small">Select a step to edit · Drag to reorder</span></div>
+            <div class="clip-toolbar"><details class="command-menu"><summary>Add step</summary><div class="command-items"><button type="button" id="add-infuse" data-edit>Infuse</button><button type="button" id="add-wash" data-edit>Wash to waste</button><button type="button" id="add-wait" data-edit>Wait</button><button type="button" id="add-checkpoint" data-edit>Checkpoint</button></div></details><span class="secondary small">Select a step to edit · Drag to reorder</span></div>
             <div class="clips" id="clips" role="list" aria-label="Protocol steps"></div>
             <div class="selection-actions"><span id="selection-label" class="secondary small">Step 1 selected</span><div><button type="button" id="move-before" data-edit>Move earlier</button><button type="button" id="move-after" data-edit>Move later</button><details class="command-menu"><summary>Step actions</summary><div class="command-items"><button type="button" id="duplicate-step" data-edit>Duplicate</button><button type="button" id="delete-step" data-edit>Delete</button></div></details></div></div>
             <div class="plan-footer"><div class="plan-summary" id="plan-summary"></div><button type="button" id="validate-plan">Check protocol</button></div>
@@ -95,6 +109,9 @@
       <section id="review-panel" class="panel review-panel" aria-label="Hardware run review" hidden>
         <div class="section-heading"><div><h2>Review hardware run</h2><p>Check the protocol, connections and initial fluid state.</p></div><button type="button" id="review-back">Back to Protocol</button></div>
         <div id="review-summary" class="review-summary"></div>
+        <aside class="route-review" id="route-review" hidden>
+          <h3>Check the chip inlet</h3><ul id="route-notes"></ul>
+        </aside>
         <section class="supply-panel" aria-labelledby="supply-title">
           <h3 id="supply-title">Volume needed at each port</h3>
           <table class="supply-table"><thead><tr><th scope="col">Port</th><th scope="col">Fluid / destination</th><th scope="col">Planned draw</th><th scope="col">Direct waste</th></tr></thead><tbody id="supply-rows"></tbody></table>
@@ -114,6 +131,7 @@
 
       <section id="run-panel" class="panel" aria-label="Run monitor" hidden>
         <div class="section-heading run-heading"><div><h2>Run monitor</h2><p id="monitor-description">Simulation and hardware readings are shown separately.</p></div><div class="monitor-tabs" aria-label="Run records"><button id="show-simulation" type="button" aria-pressed="true">Simulation</button><button id="show-hardware" type="button" aria-pressed="false">Hardware</button></div></div>
+        <p id="run-experiment" class="run-experiment" hidden></p>
         <section id="flow-map" aria-label="Current fluid path" hidden>
           <div class="flow-caption">
             <h3 id="flow-activity"></h3>
@@ -151,6 +169,10 @@
         </section>
         <section id="simulation-monitor" aria-label="Simulation monitor">
           <div class="run-controls"><label class="speed-label">Playback speed <select id="simulation-speed"><option value="1">1×</option><option value="10">10×</option><option value="60" selected>60×</option><option value="600">600×</option></select></label><button type="button" id="pause-simulation" disabled>Pause after step</button><button type="button" id="return-prime" hidden>Return to priming settings</button></div>
+          <section id="sim-checkpoint" class="checkpoint-card" hidden>
+            <div><strong>Manual confirmation required</strong><p id="sim-checkpoint-label" role="status"></p></div>
+            <button id="sim-confirm-checkpoint" type="button" class="primary">Confirm &amp; continue</button>
+          </section>
           <div class="execution-state"><span class="mode-label">Simulation</span><h3 id="run-state" role="status">No simulation started</h3><p id="run-current" class="secondary">Edit a protocol, then select Simulate.</p>
             <p class="live-port"><span>Modeled valve port</span> <strong id="sim-active-port">—</strong></p>
             <div class="run-values"><div><span id="sim-dose-title">Simulated new reagent total</span><strong id="run-dose">0 µL</strong></div><div><span>Simulation time</span><strong id="run-clock">00:00</strong></div><div><span>Target average flow</span><strong id="run-average-flow">—</strong></div></div>
@@ -159,6 +181,10 @@
         </section>
         <section id="hardware-monitor" aria-label="Hardware run monitor" hidden>
           <div class="run-controls"><span class="mode-label">Hardware</span><button id="refresh-hardware" type="button">Refresh run status</button></div>
+          <section id="hw-checkpoint" class="checkpoint-card" hidden>
+            <div><strong>Manual confirmation required</strong><p id="hw-checkpoint-label" role="status"></p></div>
+            <button id="hw-confirm-checkpoint" type="button" class="primary">Confirm &amp; resume hardware</button>
+          </section>
           <div class="execution-state"><h3 id="hardware-run-state" class="run-context" role="status">No hardware run loaded</h3><p id="hardware-current-route" class="secondary">Device status has not been checked.</p><p id="hardware-current-phase" class="phase-label">—</p>
             <p class="live-port"><span>Valve port readback</span> <strong id="hardware-active-port">—</strong></p>
             <div id="readback-status" class="readback-status" hidden>
@@ -168,6 +194,9 @@
               <span id="sleep-protection"></span>
             </div>
             <div class="run-values"><div><span id="hardware-dose-title">New reagent estimate · Protocol total</span><strong id="hardware-volume">—</strong><small>From pump position</small></div><div><span>Elapsed time</span><strong id="hardware-elapsed">—</strong></div><div><span>Target average flow</span><strong id="hardware-average-flow">—</strong></div></div>
+            <div id="archive-status" class="archive-status" hidden>
+              <span id="archive-message" role="status"></span><button id="export-archive" type="button" hidden>Download full record</button>
+            </div>
             <p id="hardware-displacement" class="secondary small"></p>
           </div>
           <p id="hardware-warning" class="pulse-warning" hidden></p>
@@ -183,7 +212,7 @@
         </div>
         <p id="history-warning" class="pulse-warning" role="status" hidden></p>
         <div class="archive-filters">
-          <input type="search" id="history-search" placeholder="Protocol name, run ID or date" aria-label="Search runs">
+          <input type="search" id="history-search" placeholder="Experiment, chip, protocol, run ID or date" aria-label="Search runs">
           <select id="history-mode" aria-label="Filter by mode"><option value="all">All modes</option><option value="simulation">Simulation</option><option value="hardware">Hardware</option></select>
           <select id="history-task" aria-label="Filter by task"><option value="all">All tasks</option><option value="protocol">Protocol run</option><option value="prime">Line priming</option></select>
         </div>
@@ -193,7 +222,10 @@
           <section id="history-detail" aria-labelledby="history-name" hidden>
             <div class="section-heading">
               <div><h3 id="history-name"></h3><p id="history-id"></p></div>
-              <button type="button" id="history-export-events">Export run events (CSV)</button>
+              <div class="history-actions">
+                <button type="button" id="history-export-events">Export run events (CSV)</button>
+                <button type="button" id="history-export-json">Browser record (JSON)</button>
+              </div>
             </div>
             <dl id="history-facts"></dl>
             <p id="history-note" class="secondary small"></p>
@@ -205,7 +237,7 @@
                 <button type="button" id="history-later">Later</button>
               </div>
             </div>
-            <p id="history-truncated" class="pulse-warning" hidden>Only part of the original event log is available. The CSV includes every event retained here.</p>
+            <p id="history-truncated" class="pulse-warning" hidden>The browser retained only part of the event log. CSV includes the retained events only.</p>
             <ol id="history-events" aria-label="Run events"></ol>
             <div class="history-actions archive-delete">
               <button type="button" id="history-remove">Delete this record</button>
@@ -341,6 +373,7 @@
             <div><h2 id="prime-title">Segmented priming</h2><p>Prime one source at a time. This job ends at P8 and never starts the protocol.</p></div>
             <button type="button" id="prime-back">Back to tubing</button>
           </div>
+          <p id="prime-experiment" class="run-experiment" hidden></p>
           <div class="prime-layout">
             <section class="prime-input">
               <h3>1 · Set piston travel</h3>

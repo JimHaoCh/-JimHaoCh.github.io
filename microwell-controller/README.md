@@ -1,16 +1,24 @@
-# Microwell Flow v0.1.6
+# Microwell Flow v0.1.7
 
 A Traditional Chinese / English timeline interface for a 250 µL plunger pump and an eight-port selector valve over USB–RS485. Build a sequential protocol, name each port, simulate delivery, and explicitly start a hardware run through the local service.
 
 **Below 60 µL/min, delivery is pulsed and may be unstable. The set rate is a time average.** Pump position is used to estimate delivered volume; the application does not measure flow or reagent concentration. Hardware calibration and physical stop verification remain outstanding.
 
+## Flow checks in v0.1.7
+
+1. Expand **Experiment** in Protocol. Edit the generated ID or enter your own. Priming, simulation and delivery share it, with separate run IDs. **New experiment** retains the protocol, tubing, ports, device settings and operator. It clears the chip ID and notes. Check any ID imported from a previous protocol.
+2. Choose **Templates → Switch reagents with a manual check → Replace timeline → Simulate**. With default roles the first infusion goes from P2 to P1. The operator confirms the check before wash to P8 and delivery from P3 to P1. Review every example setting before hardware use.
+3. Insert **Add step → Checkpoint** between whole steps. The time estimate excludes this hold. Both simulation and hardware wait for an explicit confirmation. The service continues polling both devices. Unexpected position changes, lost communication and STOP cancel further actions. A lost reply triggers a read-only refresh without retrying the command.
+4. Review shows source changes for each chip inlet in this timeline, planned displacement and the outlet tube estimate when available. Waste-only washes do not clear the chip line. No dose is changed. The operator must still check and manually prime P1.
+5. Search History by experiment or chip. Export full simulation JSON before closing the tab. Browser summaries have separate limits. After hardware stops, use the originating computer and service to export the device archive. Each run saves a snapshot, event log and, on completion, a SHA-256 manifest under `%LOCALAPPDATA%\MicrowellFlow\runs`. Incomplete archives require review. File integrity says nothing about actual flow. Review operator names and device IDs before sharing files. Previous software cannot execute checkpoints. Keep the earlier protocol JSON for rollback.
+
 ## Start on Windows
 
-Download the matching `Windows_arm64.zip`, `Windows_x64.zip`, or `Windows_x86.zip` from the v0.1.6 test build. Extract the entire ZIP and double-click **Start_Microwell.cmd**. Keep its console open while using the interface. Python and pyserial are included; the USB–RS485 adapter still requires the manufacturer's appropriate Windows driver.
+Download the matching `Windows_arm64.zip`, `Windows_x64.zip`, or `Windows_x86.zip` from the v0.1.7 test build. Extract the entire ZIP and double-click **Start_Microwell.cmd**. Keep its console open while using the interface. Python and pyserial are included; the USB–RS485 adapter still requires the manufacturer's appropriate Windows driver.
 
 The service opens `http://127.0.0.1:8765` in the default browser. Using the same browser and address preserves the existing local draft. Export the protocol as JSON for a portable backup. The x86 package is tested under WOW64 on x64 Windows; it has not been verified on a physical 32-bit Windows installation. The packages are portable ZIPs, not signed installers or single-file executables.
 
-`Microwell_Controller_v0.1.6.html` supports offline editing and simulation. Hardware operations require the local service started by the launcher.
+`Microwell_Controller_v0.1.7.html` supports offline editing and simulation. Hardware operations require the local service started by the launcher.
 
 The first launch uses Traditional Chinese. Use **繁中 / English** in the header to switch in place. Port and protocol names are operator data and keep their original spelling. Live language changes do not send device commands.
 
@@ -109,7 +117,7 @@ Before starting an infusion protocol, confirm the tubing, primed and air-free li
 
 ## Development and evidence
 
-The v0.1.6 test branch is `microwell-prime-v0.1.6`. The preceding version is available on `microwell-tubing-v0.1.5`.
+The v0.1.7 test branch is `microwell-flow-v0.1.7`. The preceding version is available on `microwell-prime-v0.1.6`.
 
 ```sh
 python -m pip install -r requirements-hardware.txt

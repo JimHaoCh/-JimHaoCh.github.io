@@ -1,4 +1,4 @@
-Microwell Controller v0.1.6 — Windows 可攜版
+Microwell Controller v0.1.7 — Windows 可攜版
 
 啟動
 1. 先將整個 ZIP 解壓縮。不要在 ZIP 預覽視窗中直接執行。
@@ -54,10 +54,17 @@ P1 晶片入口管須另外手動排氣，並在正式啟動前確認。
 孔位名稱可在介面中自訂。Wash 至廢液只清洗幫浦與閥路徑，
 不會清洗通往晶片的管線；晶片入口置換需另行計算。
 
-Microwell_Controller_v0.1.6.html 為離線編輯／模擬版。
+Microwell_Controller_v0.1.7.html 為離線編輯／模擬版。
 需要串口診斷時請使用 Start_Microwell.cmd 啟動本機介面。
 
 BUILD_INFO.json 記錄版本、架構、來源 commit 及上游 runtime 雜湊。
 SHA256SUMS.txt 列出包內檔案雜湊。授權文件隨 runtime 及 vendor 保留。
 
 詳細操作與限制：app/README_zh-TW.md、app/docs/HARDWARE.md。
+
+v0.1.7 流路試跑
+在「流程編輯」展開「實驗資料」，核對實驗與晶片編號。
+可從「範本」選「換液與人工確認」，先模擬，於確認點檢查後才繼續。
+換液提示只依本次排程推算。排廢不會清除 P1，P1 需手動預充並確認。
+歷史頁可搜尋編號。實機封存檔存於 %LOCALAPPDATA%\MicrowellFlow\runs。
+請在原電腦匯出，核對封存狀態。流量與停止動作仍須接機驗證。

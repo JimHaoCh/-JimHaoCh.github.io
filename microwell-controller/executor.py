@@ -16,7 +16,7 @@ import uuid
 import hardware
 from modbus import RTUClient
 from power_guard import PowerGuard
-from run_record import RunRecord
+from run_record import RunRecord, encoded, validate_run_id
 
 ACTIVE = {"preflight", "running", "stopping"}
 MONITOR_INTERVAL = 0.5
@@ -106,10 +106,22 @@ def _prime_strokes(step):
     return tuple(min(stroke, total - offset) for offset in range(0, total, stroke))
 
 
+def _fits_text(text, limit):
+    # HTML input maxlength and JS string lengths count UTF-16 code units.
+    return isinstance(text, str) and len(text.encode("utf-16-le")) <= 2 * limit
+
+
 def validate_project(project, acknowledgements):
     """Server-side validation; never accepts client-supplied hardware commands."""
     if not isinstance(project, dict) or project.get("format") != "microwell-workflow" or type(project.get("version")) is not int or project["version"] != 1:
         raise ValueError("This protocol format is not supported.")
+    if "experiment" in project:
+        experiment = project["experiment"]
+        limits = {"id": 64, "chipId": 64, "operator": 64, "notes": 500}
+        if (not isinstance(experiment, dict) or experiment.keys() != limits.keys()
+                or any(not _fits_text(experiment[key], limit)
+                       for key, limit in limits.items()) or not experiment["id"].strip()):
+            raise ValueError("Invalid experiment details.")
     steps = project.get("steps")
     if not isinstance(steps, list) or not 1 <= len(steps) <= 500:
         raise ValueError("A protocol must contain 1–500 steps.")
@@ -189,6 +201,11 @@ def validate_project(project, acknowledgements):
             register_rate(step.get("flowUlMin"), "Wash discharge rate")
             register_rate(step.get("aspirateFlowUlMin"), "Wash aspiration rate")
             expanded += cycles * 4
+        elif step.get("type") == "checkpoint":
+            if (set(step) != {"id", "type", "label"} or not step["id"].strip() or not _fits_text(step["id"], 128)
+                    or not _fits_text(step["label"], 120) or not step["label"].strip()):
+                raise ValueError("Invalid manual checkpoint.")
+            expanded += 1
         elif step.get("type") == "wait":
             number(step.get("durationSec"), "Wait duration in seconds", 0, 604800)
             expanded += 1
@@ -196,6 +213,8 @@ def validate_project(project, acknowledgements):
             raise ValueError("Unknown step type.")
     if expanded > 10000:
         raise ValueError("The expanded protocol contains too many actions.")
+    # Reject non-UTF8 or non-finite data before it reaches the control worker.
+    encoded([project, acknowledgements])
     return deepcopy(project)
 
 
@@ -260,10 +279,12 @@ class SerialDriver:
 
 
 class Runner:
-    def __init__(self, driver_factory=SerialDriver, clock=time.monotonic, storage=None):
+    def __init__(self, driver_factory=SerialDriver, clock=time.monotonic, storage=None, app_version=None):
         self.driver_factory, self.clock = driver_factory, clock
         self.lock = threading.RLock()
         self.cancel = threading.Event()
+        self.app_version = app_version
+        self.checkpoint_confirmed = threading.Event()
         self.thread = None
         self.started = 0
         self.power = None
@@ -271,11 +292,18 @@ class Runner:
         self.last_read = {}
         self.status = self.idle_status()
         if self.record and self.record.marker.exists():
-            self.status.update(state="fault", recoveryRequired=True, error=RECOVERY_NOTICE)
+            self.status.update(state="fault", recoveryRequired=True, error=RECOVERY_NOTICE, archiveState="incomplete")
+            try:
+                interrupted_id = self.record.marker.read_text(encoding="ascii").strip()
+                validate_run_id(interrupted_id)
+                self.status.update(runId=interrupted_id, mode="hardware-position-derived")
+            except (OSError, ValueError):
+                pass  # Older or damaged markers must still block the next run.
 
     @staticmethod
     def idle_status():
         return {"state": "idle", "events": [], "physicalStopConfirmed": False,
+                "checkpoint": None, "archiveState": "unavailable",
                 "motion": None, "motionPort": None,
                 "recoveryRequired": False, "sleepProtected": False}
 
@@ -307,6 +335,16 @@ class Runner:
             except OSError:
                 # A log failure during fault handling must not mask STOP results.
                 self.update(storageError=STORAGE_ERROR)
+
+    def archive(self, run_id):
+        validate_run_id(run_id)
+        with self.lock:
+            if self.record is None or self.status["state"] in ACTIVE:
+                raise ExecutionError("The run archive is unavailable.")
+        try:
+            return self.record.read(run_id)
+        except (OSError, ValueError) as exc:
+            raise ExecutionError("The run archive is unavailable.") from exc
 
     def _acquire(self):
         if not self.record:
@@ -373,6 +411,8 @@ class Runner:
             self.cancel.clear()
             self.started = self.clock()
             self.status = {"state": "preflight", "runId": str(uuid.uuid4()), "stepId": None,
+                           "startedAt": datetime.now(timezone.utc).isoformat(), "checkpoint": None,
+                           "archiveState": "pending" if self.record else "unavailable",
                            "action": "Checking devices and initial positions", "phase": "preflight", "elapsedSeconds": 0,
                            "valvePort": None, "pumpPositionUl": None, "formalVolumeUl": 0,
                            "motion": None, "motionPort": None,
@@ -382,20 +422,35 @@ class Runner:
                            "projectSnapshot": candidate, "events": [], "mode": "hardware-position-derived"}
             if strokes:
                 self.status.update(primeIndex=1, primeCount=len(strokes), primeStrokeUl=strokes[0], primeDischargedUl=0)
-            self.thread = threading.Thread(target=self._execute, args=(candidate, strokes), daemon=True)
+            self.thread = threading.Thread(target=self._execute, args=(candidate, strokes, deepcopy(acknowledgements)), daemon=True)
             try:
                 self.thread.start()
             except Exception as exc:
                 self.thread = None
-                self.status.update(state="fault", action="Could not start the execution thread. No device commands were sent.", error=str(exc))
+                self.status.update(state="fault", archiveState="unavailable", action="Could not start the execution thread. No device commands were sent.", error=str(exc))
                 raise ExecutionError("Could not start the hardware execution thread.") from exc
             return deepcopy(self.status)
+
+    def confirm(self, run_id, step_id):
+        """Consume the one pending manual gate. No serial work on request threads."""
+        with self.lock:
+            pending = self.status.get("checkpoint")
+            if (self.status["state"] != "running" or self.cancel.is_set() or not pending
+                    or self.status["runId"] != run_id or pending["stepId"] != step_id):
+                raise ExecutionError("The checkpoint is no longer waiting. Refresh hardware status.")
+            self.status.update(checkpoint=None, action="Manual checkpoint confirmed.")
+            self.event("Manual checkpoint confirmed.", kind="checkpoint_confirmed",
+                       stepId=step_id, label=pending["label"])
+            if self.status.get("storageError"):
+                raise ExecutionError(STORAGE_ERROR)
+            self.checkpoint_confirmed.set()
+            return self.snapshot()
 
     def stop(self):
         with self.lock:
             if self.status["state"] in ACTIVE:
                 self.cancel.set()
-                self.status.update(state="stopping", motion=None, motionPort=None)
+                self.status.update(state="stopping", motion=None, motionPort=None, checkpoint=None)
                 self.status["action"] = "Stop requested; awaiting the STOP result"
             return deepcopy(self.status)
 
@@ -424,7 +479,13 @@ class Runner:
         if self.cancel.wait(max(0, seconds)):
             self.check_cancel()
 
-    def _execute(self, project, prime_strokes):
+    def _summary(self, state, elapsed):
+        fields = ("stepId", "pumpPositionUl", "valvePort", "formalVolumeUl", "displacedVolumeUl",
+                  "primeDischargedUl", "stopAcknowledged", "physicalStopConfirmed", "error")
+        return {"state": state, "elapsedSeconds": elapsed, "endedAt": datetime.now(timezone.utc).isoformat(),
+                **{key: self.status[key] for key in fields if key in self.status}}
+
+    def _execute(self, project, prime_strokes, acknowledgements):
         driver = None
         motion_attempted = False
         armed = False
@@ -471,6 +532,26 @@ class Runner:
                     return
                 self.wait(MONITOR_INTERVAL)
                 if read_state("pump") != (position, position):
+                    raise ExecutionError("The pump position changed while waiting. Further actions were cancelled.")
+                check_valve()
+
+        def checkpoint(step):
+            with self.lock:
+                self.check_cancel()
+                self.checkpoint_confirmed.clear()
+                self.event("Waiting for manual confirmation.", kind="checkpoint_waiting",
+                           stepId=step["id"], label=step["label"])
+                self.check_cancel()
+                self.status.update(phase="checkpoint", action="Waiting for manual confirmation.",
+                                   checkpoint={"stepId": step["id"], "label": step["label"]},
+                                   motion=None, motionPort=None)
+            # There is deliberately no time-based exit. Poll both instruments,
+            # apply the same sleep/cancel interlocks as a timed hold, and let
+            # the common end-of-step checks verify both again after acceptance.
+            while not self.checkpoint_confirmed.is_set():
+                self.wait(MONITOR_INTERVAL)
+                if read_state("pump") != (position, position):
+                    self.update(faultDevice="pump")
                     raise ExecutionError("The pump position changed while waiting. Further actions were cancelled.")
                 check_valve()
 
@@ -564,6 +645,14 @@ class Runner:
             if self.record and self.record.marker.exists():
                 armed = True
                 raise ExecutionError(RECOVERY_NOTICE)
+            if self.record:
+                try:
+                    self.record.prepare({"format": "microwell-run-archive", "version": 1,
+                                         "appVersion": self.app_version, "runId": self.status["runId"],
+                                         "startedAt": self.status["startedAt"], "mode": self.status["mode"],
+                                         "projectSnapshot": project, "acknowledgements": acknowledgements})
+                except OSError as exc:
+                    raise ExecutionError(STORAGE_ERROR) from exc
             self.power = PowerGuard()
             self.update(sleepProtected=self.power.start())
             self.check_cancel()
@@ -596,6 +685,8 @@ class Runner:
                 self.update(stepId=step["id"], pulseIndex=0, deliveryStage=None)
                 if step["type"] == "prime":
                     prime(step)
+                elif step["type"] == "checkpoint":
+                    checkpoint(step)
                 elif step["type"] == "wait":
                     self.update(action=step.get("label", "Wait"), phase="wait")
                     hold(step["durationSec"])
@@ -645,16 +736,22 @@ class Runner:
                 self.event("Step completed (position readback)", stepId=step["id"])
             with self.lock:
                 self.check_cancel()
+                action = PRIME_COMPLETE if prime_strokes else "Protocol completed (position readback). Actual delivery still requires verification."
+                message = PRIME_COMPLETE if prime_strokes else "Hardware run completed. Actual flow-rate accuracy has not been verified."
+                elapsed = self.clock() - self.started
                 if self.record:
+                    self.event(message, summary=self._summary("completed", elapsed))
+                    self.check_cancel()
                     try:
                         self.record.complete()
                     except OSError as exc:
                         raise ExecutionError(STORAGE_ERROR) from exc
-                action = PRIME_COMPLETE if prime_strokes else "Protocol completed (position readback). Actual delivery still requires verification."
-                self.status.update(state="completed", action=action, phase="completed", elapsedSeconds=self.clock() - self.started)
-            self.event(PRIME_COMPLETE if prime_strokes else "Hardware run completed. Actual flow-rate accuracy has not been verified.")
+                    self.status["archiveState"] = "complete"
+                self.status.update(state="completed", action=action, phase="completed", elapsedSeconds=elapsed)
+            if not self.record:
+                self.event(message)
         except Exception as exc:
-            self.update(motion=None, motionPort=None)
+            self.update(motion=None, motionPort=None, checkpoint=None)
             cancelled = isinstance(exc, Cancelled)
             if hasattr(exc, "device"):
                 self.update(faultDevice=exc.device)
@@ -668,15 +765,23 @@ class Runner:
                 except Exception as stop_error:
                     acknowledged = False
                     self.event("STOP acknowledgement is unconfirmed. The command was not retried; check the devices.", error=str(stop_error))
-            self.update(state="stopped" if cancelled else "fault", action="Further commands were cancelled. Physical stop requires confirmation.", error=str(exc), stopAcknowledged=acknowledged,
-                        physicalStopConfirmed=False, recoveryRequired=armed, elapsedSeconds=self.clock() - self.started)
-            self.event(str(exc), interrupted=True, faultDevice=self.status.get("faultDevice"))
+            state = "stopped" if cancelled else "fault"
+            elapsed = self.clock() - self.started
+            with self.lock:
+                self.update(state=state, action="Further commands were cancelled. Physical stop requires confirmation.",
+                            error=str(exc), stopAcknowledged=acknowledged, physicalStopConfirmed=False,
+                            recoveryRequired=armed, elapsedSeconds=elapsed,
+                            archiveState="incomplete" if self.record and self.record.log else "unavailable")
+                self.event(str(exc), interrupted=True, faultDevice=self.status.get("faultDevice"),
+                           summary=self._summary(state, elapsed))
         finally:
             if self.power is not None:
                 try:
                     self.power.close()
                 except RuntimeError as exc:
-                    self.event(str(exc))
+                    # The on-disk terminal event is already sealed. Expose this
+                    # cleanup warning without appending to a finalized log.
+                    self.update(powerWarning=str(exc))
                 self.power = None
             self.update(sleepProtected=False)
             self._release()

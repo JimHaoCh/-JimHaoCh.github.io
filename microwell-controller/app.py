@@ -20,7 +20,7 @@ import hardware
 import executor
 from run_record import state_directory
 
-VERSION = "0.1.6"
+VERSION = "0.1.7"
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 BODY_LIMIT = 2_097_152
 STATIC_FILES = {
@@ -48,7 +48,7 @@ class LocalServer(ThreadingHTTPServer):
     def __init__(self, port=8765, web_root=WEB_ROOT, hardware_module=hardware, runner=None):
         self.web_root = Path(web_root)
         self.hardware = hardware_module
-        self.runner = runner if runner is not None else executor.Runner(storage=state_directory())
+        self.runner = runner if runner is not None else executor.Runner(storage=state_directory(), app_version=VERSION)
         self.control_lock = threading.RLock()
         self.token = secrets.token_urlsafe(32)
         super().__init__(("127.0.0.1", port), Handler)
@@ -103,7 +103,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"mode": "local", "version": VERSION, "token": self.server.token,
                              "hardware_execution_ready": True, "hardware_validated": False,
                              "capabilities": ["editor", "simulation", "serial_read", "pump_stop", "hardware_workflow",
-                                              "pulsed_average", "usb_pairing", "recovery", "dual_monitor", "segmented_priming"],
+                                              "pulsed_average", "usb_pairing", "recovery", "dual_monitor", "segmented_priming",
+                                              "manual_checkpoint", "run_archive"],
                              "message": "The local execution service is available. Hardware testing and flow calibration have not been completed."})
         elif path == "/api/run-status":
             self._send(200, self.server.runner.snapshot())
@@ -136,7 +137,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(403, {"error": "The session has expired. Refresh the interface."})
             return
         path = urlsplit(self.path).path
-        if path not in ("/api/probe", "/api/stop", "/api/run", "/api/run-stop", "/api/pair", "/api/recover"):
+        if path not in ("/api/probe", "/api/stop", "/api/run", "/api/run-stop", "/api/pair", "/api/recover",
+                        "/api/run-confirm", "/api/run-archive"):
             self._send(404, {"error": "This endpoint does not exist. Raw register writes and automatic resets are not available."})
             return
         if self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
@@ -163,6 +165,20 @@ class Handler(BaseHTTPRequestHandler):
                 with self.server.control_lock:
                     result = self.server.runner.start(data["project"], data["acknowledgements"])
                 self._send(200, result)
+                return
+            if path == "/api/run-confirm":
+                if (set(data) != {"runId", "stepId"} or any(not isinstance(v, str) or not v.strip()
+                                                          for v in data.values())):
+                    raise ValueError("Invalid checkpoint request.")
+                with self.server.control_lock:
+                    result = self.server.runner.confirm(data["runId"], data["stepId"])
+                self._send(200, result)
+                return
+            if path == "/api/run-archive":
+                if set(data) != {"runId"}:
+                    raise ValueError("Invalid run ID.")
+                # Never block emergency STOP on disk or on a slow HTTP download.
+                self._send(200, self.server.runner.archive(data["runId"]))
                 return
             if path == "/api/pair":
                 if set(data) != {"pump", "valve", "ports"}:
@@ -231,7 +247,7 @@ class Handler(BaseHTTPRequestHandler):
             # Unexpected transport failures must never look like a successful stop.
             self._send(500, {"error": "The communication service failed. Device status is unknown; check the devices.",
                              "physical_stop_confirmed": False,
-                             "command_may_have_executed": path in ("/api/stop", "/api/run", "/api/run-stop")})
+                             "command_may_have_executed": path in ("/api/stop", "/api/run", "/api/run-stop", "/api/run-confirm")})
 
     def do_OPTIONS(self):
         self._send(403, {"error": "Cross-origin serial control is not permitted."})

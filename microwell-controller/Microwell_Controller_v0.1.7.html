@@ -568,6 +568,38 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   #history-list { max-height: 180px; }
 }
 
+/* Keep experiment context visible without moving protocol editing to a new tab. */
+.project-toolbar { margin-bottom:14px; }
+.experiment { margin:0 0 20px; background:var(--panel); border:1px solid var(--line); border-radius:9px; }
+.experiment > summary { display:flex; align-items:center; gap:12px; padding:10px 14px; cursor:pointer; flex-wrap:wrap; font-weight:600; }
+.experiment > summary::before { content:""; width:6px; height:6px; border:solid var(--blue); border-width:0 2px 2px 0; transform:rotate(-45deg); }
+.experiment[open] > summary::before { transform:rotate(45deg); }
+.experiment > summary strong { color:var(--blue); font-weight:600; min-width:0; font-variant-numeric:tabular-nums; }
+.experiment > summary .secondary { margin-inline-start:auto; font-weight:400; }
+.experiment[open] > summary .secondary { display:none; }
+.experiment-grid { padding:4px 14px 12px; display:grid; grid-template-columns:1.25fr 1fr 1fr 1.6fr; gap:12px; }
+.experiment-grid label { display:grid; gap:4px; min-width:0; font-size:13px; }
+.experiment-grid input { width:100%; font-size:14px; }
+.experiment-actions,.checkpoint-card,.archive-status { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.experiment-actions { padding:0 14px 12px; font-size:13px; }
+.run-experiment { margin:0 0 10px; color:var(--blue); font-size:13px; font-weight:600; }
+.checkpoint-card,.route-review { border:1px solid color-mix(in srgb,var(--amber) 40%,var(--line)); border-radius:9px; margin:12px 0; padding:14px 16px; background:var(--amber-soft); color:var(--amber); }
+.checkpoint-card>div { flex:1 1 240px; min-width:0; }
+.checkpoint-card p { color:var(--ink); font-size:16px; margin-top:3px; white-space:pre-wrap; }
+.route-review ul { margin:4px 0 0; padding-inline-start:18px; font-size:13px; }
+.clip[data-kind=checkpoint] .clip-order { color:var(--amber); }
+.clip[data-kind=checkpoint].selected { box-shadow:inset 0 3px 0 var(--amber); }
+#overview-segments .time-segment.checkpoint { background:var(--amber); }
+.archive-status { border-top:1px solid var(--line); margin:12px 0 4px; padding:10px 0 0; font-size:13px; color:var(--muted); }
+.archive-status.incomplete { color:var(--red); }
+@media(max-width:840px) { .experiment-grid {grid-template-columns:repeat(2,minmax(0,1fr));} }
+@media(max-width:500px) { .experiment-grid {grid-template-columns:1fr;} .experiment>summary { gap:8px; } .experiment>summary strong { flex-basis:100%; order:1; } }
+
+#history-list .archive-reference { overflow-wrap: anywhere; min-width: 0; color: var(--blue); }
+#history-facts .archive-notes { grid-column: 1 / -1; }
+#history-facts .archive-notes dd { white-space: pre-wrap; font-weight: 400; }
+#history-facts .archive-incomplete dd { color: var(--red); }
+
 </style>
 
 
@@ -580,7 +612,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
 <body>
   <div class="app-shell">
     <header class="app-header">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">μ</span><h1>Microwell Flow</h1><span class="version">v0.1.6</span></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">μ</span><h1>Microwell Flow</h1><span class="version">v0.1.7</span></div>
       <nav class="app-tabs" aria-label="Workspaces">
         <button class="tab active" type="button" data-tab="protocol" aria-current="page">Protocol</button>
         <button class="tab" type="button" data-tab="tubing">Tubing</button>
@@ -612,6 +644,20 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
             <button type="button" id="run-simulation">Simulate</button><button type="button" id="review-run" class="primary">Review &amp; run</button>
           </div>
         </div>
+        <details class="experiment" id="experiment-panel">
+          <summary><span>Experiment</span> <strong id="experiment-summary"></strong><span class="secondary small">Edit details</span></summary>
+          <div class="experiment-grid">
+            <label>Experiment ID<input id="experiment-id" data-edit maxlength="64" autocomplete="off" required></label>
+            <label>Chip ID<input id="experiment-chipId" data-edit maxlength="64" autocomplete="off" placeholder="Optional"></label>
+            <label>Operator<input id="experiment-operator" data-edit maxlength="64" autocomplete="off" placeholder="Optional"></label>
+            <label>Run notes<input id="experiment-notes" data-edit maxlength="500" autocomplete="off" placeholder="Tubing, batch or setup changes"></label>
+          </div>
+          <div class="experiment-actions">
+            <div><p>Priming and protocol runs share this ID. Each run has its own record.</p>
+            <p class="small secondary">New experiment keeps the protocol, tubing and operator. It clears the chip ID and notes.</p></div>
+            <button id="new-experiment" type="button" data-edit>New experiment</button>
+          </div>
+        </details>
         <section id="template-panel" class="templates" aria-labelledby="template-title" hidden>
           <div class="section-heading"><div><h2 id="template-title">Protocol templates</h2>
             <p>Replace the timeline only. Current port names, tubing and USB settings stay in place.</p></div>
@@ -640,7 +686,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
               <div class="timeline-ruler" id="timeline-ruler"></div>
               <div class="overview-track" id="overview-track"><div id="overview-segments" role="img" aria-label="Step durations on one time scale"></div><span id="playhead" aria-hidden="true" hidden></span></div>
             </div>
-            <div class="clip-toolbar"><details class="command-menu"><summary>Add step</summary><div class="command-items"><button type="button" id="add-infuse" data-edit>Infuse</button><button type="button" id="add-wash" data-edit>Wash to waste</button><button type="button" id="add-wait" data-edit>Wait</button></div></details><span class="secondary small">Select a step to edit · Drag to reorder</span></div>
+            <div class="clip-toolbar"><details class="command-menu"><summary>Add step</summary><div class="command-items"><button type="button" id="add-infuse" data-edit>Infuse</button><button type="button" id="add-wash" data-edit>Wash to waste</button><button type="button" id="add-wait" data-edit>Wait</button><button type="button" id="add-checkpoint" data-edit>Checkpoint</button></div></details><span class="secondary small">Select a step to edit · Drag to reorder</span></div>
             <div class="clips" id="clips" role="list" aria-label="Protocol steps"></div>
             <div class="selection-actions"><span id="selection-label" class="secondary small">Step 1 selected</span><div><button type="button" id="move-before" data-edit>Move earlier</button><button type="button" id="move-after" data-edit>Move later</button><details class="command-menu"><summary>Step actions</summary><div class="command-items"><button type="button" id="duplicate-step" data-edit>Duplicate</button><button type="button" id="delete-step" data-edit>Delete</button></div></details></div></div>
             <div class="plan-footer"><div class="plan-summary" id="plan-summary"></div><button type="button" id="validate-plan">Check protocol</button></div>
@@ -658,6 +704,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
       <section id="review-panel" class="panel review-panel" aria-label="Hardware run review" hidden>
         <div class="section-heading"><div><h2>Review hardware run</h2><p>Check the protocol, connections and initial fluid state.</p></div><button type="button" id="review-back">Back to Protocol</button></div>
         <div id="review-summary" class="review-summary"></div>
+        <aside class="route-review" id="route-review" hidden>
+          <h3>Check the chip inlet</h3><ul id="route-notes"></ul>
+        </aside>
         <section class="supply-panel" aria-labelledby="supply-title">
           <h3 id="supply-title">Volume needed at each port</h3>
           <table class="supply-table"><thead><tr><th scope="col">Port</th><th scope="col">Fluid / destination</th><th scope="col">Planned draw</th><th scope="col">Direct waste</th></tr></thead><tbody id="supply-rows"></tbody></table>
@@ -677,6 +726,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
 
       <section id="run-panel" class="panel" aria-label="Run monitor" hidden>
         <div class="section-heading run-heading"><div><h2>Run monitor</h2><p id="monitor-description">Simulation and hardware readings are shown separately.</p></div><div class="monitor-tabs" aria-label="Run records"><button id="show-simulation" type="button" aria-pressed="true">Simulation</button><button id="show-hardware" type="button" aria-pressed="false">Hardware</button></div></div>
+        <p id="run-experiment" class="run-experiment" hidden></p>
         <section id="flow-map" aria-label="Current fluid path" hidden>
           <div class="flow-caption">
             <h3 id="flow-activity"></h3>
@@ -714,6 +764,10 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
         </section>
         <section id="simulation-monitor" aria-label="Simulation monitor">
           <div class="run-controls"><label class="speed-label">Playback speed <select id="simulation-speed"><option value="1">1×</option><option value="10">10×</option><option value="60" selected>60×</option><option value="600">600×</option></select></label><button type="button" id="pause-simulation" disabled>Pause after step</button><button type="button" id="return-prime" hidden>Return to priming settings</button></div>
+          <section id="sim-checkpoint" class="checkpoint-card" hidden>
+            <div><strong>Manual confirmation required</strong><p id="sim-checkpoint-label" role="status"></p></div>
+            <button id="sim-confirm-checkpoint" type="button" class="primary">Confirm &amp; continue</button>
+          </section>
           <div class="execution-state"><span class="mode-label">Simulation</span><h3 id="run-state" role="status">No simulation started</h3><p id="run-current" class="secondary">Edit a protocol, then select Simulate.</p>
             <p class="live-port"><span>Modeled valve port</span> <strong id="sim-active-port">—</strong></p>
             <div class="run-values"><div><span id="sim-dose-title">Simulated new reagent total</span><strong id="run-dose">0 µL</strong></div><div><span>Simulation time</span><strong id="run-clock">00:00</strong></div><div><span>Target average flow</span><strong id="run-average-flow">—</strong></div></div>
@@ -722,6 +776,10 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
         </section>
         <section id="hardware-monitor" aria-label="Hardware run monitor" hidden>
           <div class="run-controls"><span class="mode-label">Hardware</span><button id="refresh-hardware" type="button">Refresh run status</button></div>
+          <section id="hw-checkpoint" class="checkpoint-card" hidden>
+            <div><strong>Manual confirmation required</strong><p id="hw-checkpoint-label" role="status"></p></div>
+            <button id="hw-confirm-checkpoint" type="button" class="primary">Confirm &amp; resume hardware</button>
+          </section>
           <div class="execution-state"><h3 id="hardware-run-state" class="run-context" role="status">No hardware run loaded</h3><p id="hardware-current-route" class="secondary">Device status has not been checked.</p><p id="hardware-current-phase" class="phase-label">—</p>
             <p class="live-port"><span>Valve port readback</span> <strong id="hardware-active-port">—</strong></p>
             <div id="readback-status" class="readback-status" hidden>
@@ -731,6 +789,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
               <span id="sleep-protection"></span>
             </div>
             <div class="run-values"><div><span id="hardware-dose-title">New reagent estimate · Protocol total</span><strong id="hardware-volume">—</strong><small>From pump position</small></div><div><span>Elapsed time</span><strong id="hardware-elapsed">—</strong></div><div><span>Target average flow</span><strong id="hardware-average-flow">—</strong></div></div>
+            <div id="archive-status" class="archive-status" hidden>
+              <span id="archive-message" role="status"></span><button id="export-archive" type="button" hidden>Download full record</button>
+            </div>
             <p id="hardware-displacement" class="secondary small"></p>
           </div>
           <p id="hardware-warning" class="pulse-warning" hidden></p>
@@ -746,7 +807,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
         </div>
         <p id="history-warning" class="pulse-warning" role="status" hidden></p>
         <div class="archive-filters">
-          <input type="search" id="history-search" placeholder="Protocol name, run ID or date" aria-label="Search runs">
+          <input type="search" id="history-search" placeholder="Experiment, chip, protocol, run ID or date" aria-label="Search runs">
           <select id="history-mode" aria-label="Filter by mode"><option value="all">All modes</option><option value="simulation">Simulation</option><option value="hardware">Hardware</option></select>
           <select id="history-task" aria-label="Filter by task"><option value="all">All tasks</option><option value="protocol">Protocol run</option><option value="prime">Line priming</option></select>
         </div>
@@ -756,7 +817,10 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
           <section id="history-detail" aria-labelledby="history-name" hidden>
             <div class="section-heading">
               <div><h3 id="history-name"></h3><p id="history-id"></p></div>
-              <button type="button" id="history-export-events">Export run events (CSV)</button>
+              <div class="history-actions">
+                <button type="button" id="history-export-events">Export run events (CSV)</button>
+                <button type="button" id="history-export-json">Browser record (JSON)</button>
+              </div>
             </div>
             <dl id="history-facts"></dl>
             <p id="history-note" class="secondary small"></p>
@@ -768,7 +832,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
                 <button type="button" id="history-later">Later</button>
               </div>
             </div>
-            <p id="history-truncated" class="pulse-warning" hidden>Only part of the original event log is available. The CSV includes every event retained here.</p>
+            <p id="history-truncated" class="pulse-warning" hidden>The browser retained only part of the event log. CSV includes the retained events only.</p>
             <ol id="history-events" aria-label="Run events"></ol>
             <div class="history-actions archive-delete">
               <button type="button" id="history-remove">Delete this record</button>
@@ -904,6 +968,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
             <div><h2 id="prime-title">Segmented priming</h2><p>Prime one source at a time. This job ends at P8 and never starts the protocol.</p></div>
             <button type="button" id="prime-back">Back to tubing</button>
           </div>
+          <p id="prime-experiment" class="run-experiment" hidden></p>
           <div class="prime-layout">
             <section class="prime-input">
               <h3>1 · Set piston travel</h3>
@@ -1002,6 +1067,78 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
 (function () {
   'use strict';
   const chinese = {
+  "Experiment, chip, protocol, run ID or date": "實驗、晶片、流程、執行編號或日期",
+  "Experiment ID": "實驗編號",
+  "Chip ID": "晶片編號",
+  "Operator": "操作者",
+  "Experiment notes": "實驗備註",
+  "Chip {0}": "晶片 {0}",
+  "Browser record (JSON)": "瀏覽器紀錄 (JSON)",
+  "Simulation log (JSON)": "模擬原始紀錄 (JSON)",
+  "Device archive (JSON)": "實機封存檔 (JSON)",
+  "Local device archive": "本機實機封存",
+  "Archive complete": "封存完整",
+  "Archive incomplete": "封存不完整",
+  "Archive unavailable": "無可用封存檔",
+  "Archive pending": "等待封存",
+  "This JSON contains only the retained browser history.": "此 JSON 僅含瀏覽器保留的摘要與事件。",
+  "The simulation log includes device settings. Export while available in this tab.": "模擬原始紀錄含設備設定，僅暫存在此分頁，請及早匯出。",
+  "The archive includes device settings. Verify the exported archive state before analysis.": "封存檔含設備設定，分析前請確認匯出檔內的封存狀態。",
+  "The browser retained only part of the event log. CSV includes the retained events only.": "瀏覽器僅保留部分事件，CSV 也只包含這些事件。",
+  "Could not export JSON. Check the selected record and download settings.": "無法匯出 JSON，請檢查選取的紀錄及下載設定。",
+  "Waiting for manual confirmation.": "正在等候人工確認。",
+  "Manual checkpoint confirmed.": "已完成人工確認。",
+  "Checkpoint confirmed.": "已確認。",
+  "Experiment": "實驗資料",
+  "Edit details": "編輯資料",
+  "Run notes": "實驗備註",
+  "Optional": "選填",
+  "Tubing, batch or setup changes": "管路、批號或設定變更",
+  "Priming and protocol runs share this ID. Each run has its own record.": "分段排氣與正式流程共用實驗編號，每次執行各自留存紀錄。",
+  "New experiment keeps the protocol, tubing and operator. It clears the chip ID and notes.": "建立新實驗會保留流程、管路與操作者，並清空晶片編號和備註。",
+  "New experiment": "建立新實驗",
+  "Enter an experiment ID or select New experiment.": "請輸入實驗編號，或選擇「建立新實驗」。",
+  "New experiment created. Check the chip ID before starting. Undo restores the previous details.": "已建立新實驗。開始前請確認晶片編號，按「復原」可還原先前資料。",
+  "Experiment {0} · Chip {1}": "實驗 {0} · 晶片 {1}",
+  "Experiment {0}": "實驗 {0}",
+  "{0} · Chip {1}": "{0} · 晶片 {1}",
+  "Check the chip inlet": "核對晶片入口管",
+  "Wash and conditioning discharge to waste. Neither clears the chip inlet line.": "清洗與試劑調理都排向廢液孔，無法清除晶片入口管內的殘液。",
+  "Step {0} · P{1} changes from P{2} to P{3}. Planned displacement {4} µL.": "第 {0} 步 · 晶片孔 P{1} 的來源由 P{2} 切換至 P{3}，設定置換量為 {4} µL。",
+  " Chip inlet tubing ≈ {0} µL (geometry only).": " 單計入口管的幾何體積約 {0} µL。",
+  " Zero displacement. Check for residual liquid before starting.": " 置換量為零，啟動前請確認殘液影響。",
+  "Download full record": "下載實機封存檔",
+  "Run record saved · Flow has not been measured.": "執行紀錄已封存 · 實際流量未量測",
+  "Recording hardware events…": "正在寫入實機事件…",
+  "Incomplete run record. Check saved events before proceeding.": "執行紀錄不完整，請先檢查已儲存的事件。",
+  "No local archive available for this run.": "這次執行沒有可用的本機封存檔。",
+  "This archive is incomplete. Keep the original files for review.": "封存檔不完整，請保留原始檔案供檢查。",
+  "Could not download this device archive. Check the original computer and local service.": "無法下載實機封存檔，請確認是否使用原執行電腦與本機服務。",
+  "The checkpoint is no longer waiting. Refresh hardware status.": "此步驟已不在等待確認，請重新讀取實機狀態。",
+  "The run archive is unavailable.": "目前無法取得執行封存檔。",
+  "Invalid run ID.": "執行編號無效。",
+  "Invalid checkpoint request.": "人工確認請求格式有誤。",
+  "Invalid experiment details.": "實驗資料格式有誤。",
+  "Invalid manual checkpoint.": "人工確認步驟格式有誤。",
+  "Checkpoint · {0}": "人工確認 · {0}",
+  "Manual confirmation required": "等待人工確認",
+  "Checkpoint": "人工確認",
+  "Confirm & continue": "確認並繼續模擬",
+  "Confirm & resume hardware": "確認並繼續實機流程",
+  "Switch reagents with a manual check": "換液與人工確認",
+  "Check chip filling and the next fluid path": "核對晶片填充狀態與下一段流路",
+  "Enter an experiment ID. IDs and operator names allow up to 64 characters each and notes up to 500.": "請填寫實驗編號。實驗編號、晶片編號及操作者各限 64 字，備註限 500 字。",
+  "A checkpoint requires a 1–120 character instruction and no timing or delivery settings.": "人工確認須填寫 1–120 字的提示，不可設定時間或送液參數。",
+  "Manual checkpoints require confirmation. Time spent at checkpoints is excluded from estimates.": "流程會暫停，等候操作者確認。預估時間不含人工確認的等候時間。",
+  "Until confirmed": "等候人工確認",
+  "The pump and valve stay in position. Confirm in the run monitor to continue. This pause is excluded from estimates.": "幫浦與閥門維持原位，請在執行監看頁確認後繼續。預估時間不含此段等待。",
+  "Checkpoint instruction": "確認事項",
+  "Time excl. checkpoints": "預估時間（不含人工確認）",
+  "Verify the fluid path": "請核對流路",
+  "This service does not support manual checkpoints. Start the matching launcher.": "本機服務不支援人工確認，請使用同版本的啟動程式。",
+  "Checkpoint confirmation was not verified.": "未能核實人工確認結果。",
+  "Confirmation was not verified. Status was refreshed without resending the command. Check the current step.": "未能核實人工確認結果。已重新讀取狀態，沒有重送指令。請核對目前步驟。",
+  // v17-end
   "Return to priming settings": "返回排氣設定",
   "A + B exceeds {0} µL. Review segmented priming to P8.": "A + B 超過 {0} µL。可點選「分段抽液排氣」規劃分次排至 P8。",
   "The outlet path exceeds one stroke. Prime the chip line separately by hand.": "出口路徑超過單次行程，晶片入口管須另外手動預充。",
@@ -2176,6 +2313,16 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     if (typeof project.name !== 'string' || !project.name.trim() || project.name.length > LIMITS.title) {
       problem('PROJECT_NAME', 'The protocol name must contain 1–120 characters.');
     }
+    if (own(project, 'experiment')) {
+      const info = project.experiment;
+      const limits = { id: 64, chipId: 64, operator: 64, notes: 500 };
+      if (!object(info) || Object.keys(info).length !== Object.keys(limits).length ||
+          Object.entries(limits).some(([key, size]) =>
+            !own(info, key) || typeof info[key] !== 'string' || info[key].length > size) ||
+          !info.id.trim()) {
+        problem('EXPERIMENT', 'Enter an experiment ID. IDs and operator names allow up to 64 characters each and notes up to 500.');
+      }
+    }
     const hardware = object(project.hardware) ? project.hardware : {};
     if (!object(project.hardware)) problem('HARDWARE', 'Hardware settings are missing.');
     if (own(hardware, 'tubing')) validateTubing(hardware.tubing, problem);
@@ -2340,6 +2487,12 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
         prepRate(step.flowUlMin, 'Wash discharge rate', step.volumeUl, context);
         actionsCount += integer(step.cycles) && step.cycles > 0 ? step.cycles * 4 : 0;
         afterWash = true;
+      } else if (step.type === 'checkpoint') {
+        if (Object.keys(step).length !== 3 || typeof step.label !== 'string' ||
+            !step.label.trim() || step.label.length > LIMITS.title) {
+          problem('CHECKPOINT', 'A checkpoint requires a 1–120 character instruction and no timing or delivery settings.', context);
+        }
+        actionsCount += 1;
       } else if (step.type === 'wait') {
         if (!finite(step.durationSec) || step.durationSec < 0 || step.durationSec > 604800) problem('WAIT_DURATION', 'Wait duration must be between 0 seconds and 7 days.', context);
         if (typeof step.label !== 'string' || !step.label.trim() || step.label.length > LIMITS.title) problem('WAIT_LABEL', 'The wait step name must contain 1–120 characters.', context);
@@ -2351,6 +2504,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     warning('TIME_ESTIMATE', 'Estimated time includes aspiration, delivery, waits, and the final pulse interval. It excludes valve switching, position confirmation, acceleration, and communication delays.');
     warning('INITIAL_STATE', 'Simulation starts with 0 µL in the pump. Line priming, air removal, and fluid state require separate confirmation.');
     if (primeOnly) warning('PRIME_TRAVEL', 'Priming volumes describe piston travel. Check for air manually, including the P1 chip line.');
+    if (steps.some(step => object(step) && step.type === 'checkpoint')) warning('CHECKPOINT_TIME', 'Manual checkpoints require confirmation. Time spent at checkpoints is excluded from estimates.');
     if (steps.some(step => object(step) && step.type === 'infuse')) warning('TRANSITION_UNCALIBRATED', 'Line displacement and new reagent arrival at the chip inlet require calibration with the actual tubing. Default values are examples.');
     return { errors, warnings };
   }
@@ -2411,7 +2565,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     }
     if (!finite(elapsedSec)) throw new TypeError('Action elapsed time must be a finite number of seconds.');
     const elapsed = Math.min(action.durationSec, Math.max(0, elapsedSec));
-    const complete = elapsed >= action.durationSec;
+    const complete = action.type !== 'checkpoint' && elapsed >= action.durationSec;
     const fluid = action.type === 'dispense' || action.type === 'aspirate';
     let deliveredUl = 0;
     let on = false;
@@ -2466,6 +2620,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     // into the job. A draft may be empty or contain unfinished experimental steps.
     const job = { format: project?.format, version: project?.version, name: project?.name,
       hardware: project?.hardware, ports: project?.ports, steps: [step] };
+    if (project && own(project, 'experiment')) job.experiment = project.experiment;
     return buildPlan(job, assertValid(job, true));
   }
 
@@ -2550,6 +2705,10 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
           dispense(step, step.wastePort, step.volumeUl, step.flowUlMin, 'wash');
           totalWasteUl += step.volumeUl;
         }
+      } else if (step.type === 'checkpoint') {
+        // A checkpoint adds no modeled time. Only explicit confirmation may finish it.
+        add(step, { type: 'checkpoint', portId: null, phase: 'checkpoint', durationSec: 0,
+          durationKnown: false, label: step.label });
       } else {
         add(step, { type: 'wait', portId: null, phase: 'wait', durationSec: step.durationSec,
           durationKnown: true, label: step.label });
@@ -2586,7 +2745,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
 
 </script>
 <script>
-/* Read-only experiment archive. Do not retain complete projects or device settings. */
+/* Read-only experiment archive. Never persist complete projects or device settings here. */
 (function () {
   'use strict';
   const UI = window.MicrowellI18n;
@@ -2601,11 +2760,26 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   const statusLabels = {completed:'Completed', stopped:'Stopped', interrupted:'Stopped', fault:'Fault'};
   const modes = {simulation:'Simulation', hardware:'Hardware'};
   const tasks = {protocol:'Protocol run', prime:'Line priming'};
+  const archiveStates = {complete:'Archive complete', incomplete:'Archive incomplete', unavailable:'Archive unavailable', pending:'Archive pending'};
+  const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
   const runKey = row => row.mode + '/' + row.id;
   const own = (dict, value) => Object.prototype.hasOwnProperty.call(dict, value);
-  let download, showNotice;
+  let download, showNotice, exportHardwareArchive;
   let saved = [], pending = [], selected = null, eventEnd = 0, unavailable = false, overflow = false;
   const ignored = new Set();
+  // Full simulation snapshots stay in this tab only. Bound the cache while keeping the latest run.
+  const simulationLogs = new Map();
+  function cacheSimulation(id, raw) {
+    const json = JSON.stringify(raw);
+    simulationLogs.set(id, json);
+    let size = 0;
+    for (const entry of simulationLogs.values()) size += entry.length;
+    while (simulationLogs.size > 1 && (simulationLogs.size > limit || size > 12000000)) {
+      const first = simulationLogs.keys().next().value;
+      size -= simulationLogs.get(first).length;
+      simulationLogs.delete(first);
+    }
+  }
 
   function element(tag, label, cls) {
     const node = document.createElement(tag);
@@ -2629,19 +2803,28 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   const eventNumbers = Object.keys(eventFields);
   function summarize(raw, mode, status, id) {
     const snapshot = raw.projectSnapshot || {};
+    const metadata = snapshot.experiment;
+    const experiment = metadata && text(metadata.id) ? {id:metadata.id, chipId:text(metadata.chipId),
+      operator:text(metadata.operator), notes:text(metadata.notes)} : undefined;
     const steps = Array.isArray(snapshot.steps) ? snapshot.steps : [];
+    const checkpoints = new Map(steps.filter(step => step.type === 'checkpoint').map(step => [step.id, text(step.label)]));
     const prime = steps[0]?.type === 'prime' ? steps[0] : null;
     const log = Array.isArray(raw.events) ? raw.events : [];
     const events = log.slice(-eventLimit).map(item => {
       const e = {at:date(item.wallTime || item.time), seconds:number(item.simulationSeconds ?? item.elapsedSeconds),
         kind:text(item.kind), stepId:text(item.stepId), actionId:text(item.actionId),
         actionType:text(item.actionType), message:text(item.message)};
+      if (e.actionType === 'checkpoint' || e.kind === 'checkpoint_waiting' || e.kind === 'checkpoint_confirmed') {
+        e.actionType = 'checkpoint';
+        e.label = text(item.label) || checkpoints.get(e.stepId) || '';
+      }
       for (const k of eventNumbers) if (Number.isFinite(item[k])) e[k] = item[k];
       return e;
     });
     const end = events[events.length - 1];
     const port = id => 'P' + id + ' · ' + text(snapshot.ports?.find(p => p.id === id)?.name);
-    return {id, mode, status, name:text(snapshot.name), task:prime ? 'prime' : 'protocol',
+    return {id, mode, status, experiment, name:text(snapshot.name), task:prime ? 'prime' : 'protocol',
+      archiveState:mode === 'hardware' && own(archiveStates, text(raw.archiveState)) ? raw.archiveState : undefined,
       at:date(raw.completedAt || raw.interruptedAt) || end?.at || new Date().toISOString(),
       seconds:number(raw.elapsedSeconds ?? end?.seconds), steps:steps.length,
       formal:prime ? null : number(raw.formalVolumeUl), displacement:prime ? null : number(raw.displacedVolumeUl),
@@ -2694,6 +2877,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
       if (saved.some(r => runKey(r) === match)) return;
       if (pending.length < limit) {
         pending.unshift(summarize(raw, mode, status, id));
+        if (mode === 'simulation') cacheSimulation(id, raw);
         flush();
       } else {
         overflow = true;
@@ -2718,22 +2902,50 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   }
   const summaryHeader = ['run_id','mode','task','status','protocol','recorded_utc','elapsed_s','steps_planned',
     'new_reagent_estimate_uL','displacement_estimate_uL','prime_route','prime_planned_uL','prime_stroke_limit_uL',
-    'prime_rate_uL_min','prime_completed_strokes_uL','events_kept','events_truncated','error'];
+    'prime_rate_uL_min','prime_completed_strokes_uL','events_kept','events_truncated','error',
+    'experiment_id','chip_id','operator','experiment_notes','archive_state'];
   function summary(row) {
     return [row.id,row.mode,row.task,row.status,row.name,row.at,row.seconds,row.steps,row.formal,
       row.displacement,row.route,row.primeTotal,row.primeStroke,row.primeRate,row.discharged,
-      row.events.length,row.truncated,row.error];
+      row.events.length,row.truncated,row.error,row.experiment?.id,row.experiment?.chipId,
+      row.experiment?.operator,row.experiment?.notes,row.archiveState];
   }
   function exportEvents() {
     if (!selected) return;
     const header = [...summaryHeader,'event_utc','event_elapsed_s','event_kind','step_id','action_id','action_type',
-      ...Object.values(eventFields),'message'];
+      ...Object.values(eventFields),'message','checkpoint_label'];
     const lead = summary(selected);
     const data = selected.events.map(e => [...lead,e.at,e.seconds,e.kind,e.stepId,e.actionId,e.actionType,
-      ...eventNumbers.map(k => e[k]), e.message]);
+      ...eventNumbers.map(k => e[k]), e.message, e.label]);
     if (!data.length) data.push([...lead, ...Array(header.length - lead.length).fill('')]);
     const safe = selected.id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0,80);
     csv('microwell-events-' + safe + '.csv', [header,...data]);
+  }
+  function exportSource(row) {
+    if (row.mode === 'simulation' && simulationLogs.has(row.id)) return 'simulation';
+    if (row.mode === 'hardware' && uuid.test(row.id) && location.protocol !== 'file:' &&
+        ['complete','incomplete'].includes(row.archiveState) && typeof exportHardwareArchive === 'function') return 'hardware';
+    return 'browser';
+  }
+  async function exportJson() {
+    const row = selected;
+    if (!row || $('export-json').disabled) return;
+    $('export-json').disabled = true;
+    try {
+      const source = exportSource(row);
+      if (source === 'hardware') {
+        await exportHardwareArchive(row.id);
+      } else {
+        const safe = row.id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0,80);
+        const body = source === 'simulation' ? simulationLogs.get(row.id)
+          : JSON.stringify({format:'microwell-browser-history',version:1,record:row},null,2);
+        download('microwell-' + source + '-' + safe + '.json',body,'application/json;charset=utf-8');
+      }
+    } catch (_) {
+      showNotice('Could not export JSON. Check the selected record and download settings.', true);
+    } finally {
+      $('export-json').disabled = false;
+    }
   }
   function warn(message) {
     put('warning', message);
@@ -2756,6 +2968,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
       }
     }
     ignored.add(id);
+    if (selected.mode === 'simulation') simulationLogs.delete(selected.id);
     flush();
     render();
   }
@@ -2772,8 +2985,11 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
       const li = element('li');
       const completed = e.kind === 'action_complete';
       const description = completed ? e.message.replace(/ · Simulation action completed$/, '') : e.message;
-      const action = e.actionType === 'wait' ? UI.raw(description) : UI.system(description.split(' · Pulsed average ')[0]);
-      const label = completed ? UI.message('{0} · {1}',action,UI.system('Simulation action completed')) : action;
+      const checkpoint = e.actionType === 'checkpoint';
+      const custom = e.actionType === 'wait' || (checkpoint && (completed || e.kind === 'action_start'));
+      const action = custom ? UI.raw(description) : UI.system(description.split(' · Pulsed average ')[0]);
+      let label = completed ? UI.message('{0} · {1}',action,UI.system('Simulation action completed')) : action;
+      if (checkpoint && !custom && text(e.label)) label = UI.message('{0} · {1}',label,UI.raw(e.label));
       li.append(element('time',UI.raw(unit(e.seconds,'s'))), element('span',label));
       $('events').append(li);
     }
@@ -2793,16 +3009,25 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     put('name', UI.raw(row.name));
     put('id', UI.raw(row.id));
     $('facts').replaceChildren();
-    function fact(label, value) {
-      const item = element('div');
+    function fact(label, value, cls) {
+      const item = element('div', null, cls);
       item.append(element('dt',label),element('dd',value));
       $('facts').append(item);
     }
     const sim = row.mode === 'simulation';
+    const exp = row.experiment;
+    if (exp?.id) {
+      fact('Experiment ID', UI.raw(exp.id));
+      fact('Chip ID', UI.raw(exp.chipId || '—'));
+      fact('Operator', UI.raw(exp.operator || '—'));
+    }
     fact('Run mode', UI.message('{0} · {1}',UI.system(modes[row.mode]),UI.system(tasks[row.task])));
     fact('Run result', statusLabels[row.status]);
     fact('Recorded locally', UI.raw(localTime(row.at)));
     fact(sim ? 'Simulated duration' : 'Hardware duration', UI.raw(unit(row.seconds,'s')));
+    if (!sim && own(archiveStates, text(row.archiveState))) {
+      fact('Local device archive', archiveStates[row.archiveState], row.archiveState === 'complete' ? '' : 'archive-incomplete');
+    }
     if (row.task === 'prime') {
       fact('Priming route', UI.raw(row.route));
       fact('Prime stroke limit', UI.raw(unit(row.primeStroke,'µL')));
@@ -2816,6 +3041,14 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
       put('note',sim ? 'Simulation values follow the model. No device commands were sent.' :
         'Hardware volumes are position estimates. Verify physical state separately.');
     }
+    if (text(exp?.notes)) fact('Experiment notes', UI.raw(exp.notes), 'archive-notes');
+    const source = exportSource(row);
+    put('export-json', {simulation:'Simulation log (JSON)',hardware:'Device archive (JSON)',browser:'Browser record (JSON)'}[source]);
+    $('note').append(UI.text(' '), UI.text({
+      simulation:'The simulation log includes device settings. Export while available in this tab.',
+      hardware:'The archive includes device settings. Verify the exported archive state before analysis.',
+      browser:'This JSON contains only the retained browser history.'
+    }[source]));
     $('error').hidden = !row.error;
     put('error',UI.report(text(row.error)));
     eventEnd = row.events.length;
@@ -2829,7 +3062,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     const query = $('search').value.trim().toLowerCase();
     const matches = rows.filter(row => (mode === 'all' || row.mode === mode) &&
       (task === 'all' || row.task === task) &&
-      (row.name + ' ' + row.id + ' ' + localTime(row.at)).toLowerCase().includes(query));
+      [row.name, row.id, localTime(row.at), text(row.experiment?.id), text(row.experiment?.chipId)]
+        .some(value => value.toLowerCase().includes(query)));
     warn(overflow ? 'Storage limit reached. Export the latest log from the run monitor.' :
       unavailable ? 'The run history could not be read. Existing storage was left unchanged.' :
       saved.length >= limit ? 'History is full. Export any unsaved events before closing this page. Delete a saved record to free space.' :
@@ -2848,7 +3082,14 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
       result.dataset.status = row.status;
       heading.append(element('span',modes[row.mode],'mode-label'),result);
       bottom.append(element('span',tasks[row.task]), element('time',UI.raw(localTime(row.at))));
-      button.append(heading,element('strong',UI.raw(row.name)),bottom);
+      button.append(heading,element('strong',UI.raw(row.name)));
+      if (text(row.experiment?.id)) {
+        const ref = element('span',null,'small archive-reference');
+        ref.append(element('span',UI.raw(row.experiment.id)));
+        if (text(row.experiment.chipId)) ref.append(element('span',UI.message('Chip {0}',UI.raw(row.experiment.chipId))));
+        button.append(ref);
+      }
+      button.append(bottom);
       if (pending.includes(row)) button.append(element('span','Not saved','small'));
       button.addEventListener('click', () => showRecord(row));
       $('list').append(button);
@@ -2859,6 +3100,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   function init(options) {
     download = options.download;
     showNotice = options.showNotice;
+    exportHardwareArchive = options.exportHardwareArchive;
     $('search').addEventListener('input', render);
     for (const id of ['mode','task']) $(id).addEventListener('change',render);
     $('earlier').addEventListener('click', () => {
@@ -2871,6 +3113,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     });
     $('export-all').addEventListener('click', () => csv('microwell-history.csv', [summaryHeader,...entries().map(summary)]));
     $('export-events').addEventListener('click', exportEvents);
+    $('export-json').addEventListener('click', exportJson);
     $('remove').addEventListener('click', () => askDelete(true));
     $('cancel').addEventListener('click', () => askDelete(false));
     $('confirm').addEventListener('click',removeSelected);
@@ -2896,7 +3139,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   const $ = id => document.getElementById('flow-' + id);
   const map = $('map');
   const headline = {
-    aspirate:'Aspirating', dispense:'Dispensing', select:'Switching valve', wait:'Waiting',
+    checkpoint:'Manual confirmation required', confirmed:'Manual checkpoint confirmed.', aspirate:'Aspirating', dispense:'Dispensing', select:'Switching valve', wait:'Waiting',
     pulse_off:'Between pulses', paused:'Paused after step', completed:'Completed',
     interrupted:'Simulation interrupted', fault:'Hardware run fault',
     stopped:'Hardware interrupted · Check device state', stopping:'Stop requested · Awaiting service readback',
@@ -2905,7 +3148,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   };
   const isPort = n => Number.isInteger(n) && n >= 1 && n <= 8;
   function simulationMotion(run, record, action) {
-    if (run.paused) return 'paused';
+    if (run.paused) return run.checkpoint ? 'checkpoint' : 'paused';
     if (!run.running) return record.status === 'completed' ? 'completed' : 'interrupted';
     if (!action) return 'unknown';
     if (action.deliveryMode === 'pulsed' && !window.MicrowellCore.deliveryAt(action, run.elapsedAction).on) return 'pulse_off';
@@ -2913,7 +3156,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   }
   function hardwareMotion(status) {
     if (status.state !== 'running') return headline[status.state] ? status.state : 'unknown';
-    if (status.phase === 'pulse_off' || status.phase === 'wait') return status.phase;
+    if (status.phase === 'checkpoint' && status.checkpoint === null) return 'confirmed';
+    if (status.phase === 'checkpoint' || status.phase === 'pulse_off' || status.phase === 'wait') return status.phase;
     if (status.motion === 'select' || status.phase === 'select') return 'select';
     if (!['aspirate','dispense'].includes(status.motion) ||
         !isPort(status.motionPort) || !isPort(status.valvePort)) return 'unconfirmed';
@@ -3002,10 +3246,11 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   'use strict';
   const KEY='microwell-step-templates-v1', Core=window.MicrowellCore, UI=window.MicrowellI18n;
   const $=id=>document.getElementById('template-'+id);
-  const presets={single:'Single infusion',sequence:'Two reagents with a wait',wash:'Wash to waste'};
+  const presets={single:'Single infusion',sequence:'Two reagents with a wait',wash:'Wash to waste',flowcheck:'Switch reagents with a manual check'};
   const fields={
     infuse:['sourcePort','chipPort','wastePort','volumeUl','transitionUl','flowUlMin','pulseVolumeUl','aspirateFlowUlMin','conditioningUl','conditioningCycles'],
     wash:['washPort','wastePort','volumeUl','cycles','aspirateFlowUlMin','flowUlMin'],
+    checkpoint:['label'],
     wait:['label','durationSec']
   };
   let app,custom=[],damaged=false,deleting=false,invalid=false;
@@ -3054,6 +3299,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     a.chipPort=b.chipPort=first('chip')[0];
     if(id==='wash')return [wash];
     if(id==='single')return [a];
+    if(id==='flowcheck')return [a,{type:'checkpoint',id:Core.newId('checkpoint'),
+      label:UI.display('Check chip filling and the next fluid path')},wash,b];
     if(id==='sequence')return [a,{type:'wait',id:Core.newId('wait'),label:UI.display('Reaction wait'),durationSec:60},b];
     return [];
   }
@@ -3078,7 +3325,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     else for(const s of steps){
       const row=document.createElement('li');
       const name=p=>UI.raw(app.portName(p));
-      const label=s.type==='wait'?UI.message('Wait · {0} s',s.durationSec):
+      const label=s.type==='checkpoint'?UI.message('Checkpoint · {0}',UI.raw(s.label)):
+        s.type==='wait'?UI.message('Wait · {0} s',s.durationSec):
         s.type==='wash'?UI.message('{0} → {1} · {2} µL × {3}',name(s.washPort),name(s.wastePort),s.volumeUl,s.cycles):
         UI.message('{0} → {1} · {2} µL + {3} µL displacement · {4} µL/min',name(s.sourcePort),name(s.chipPort),s.volumeUl,s.transitionUl,s.flowUlMin);
       UI.put(row,label);$('preview').append(row);
@@ -3293,15 +3541,87 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   let mutationInProgress=false, inspectorStep=null, inspectorType=null, renderedPorts=[];
   const detailsOpen=new Set(), deviceProbe={pump:null,valve:null};
   let hardwareStatus=null,hardwareTimer=null,hardwareStarting=false,hardwareDiscovering=false,hardwareStopRequested=false,hardwareFollow=false,hardwareEpoch=0;
+  let runInteractionEpoch=null, checkpointPress=null;
   const HARDWARE_STATES=['idle','preflight','running','stopping','completed','stopped','fault'];
   if(!Core){$('notice').hidden=false;UI.put($('notice'),'core.js is missing. Keep the complete program folder together, then open index.html.');$('notice').classList.add('error');return;}
-  project=Core.defaultProject();
+  project=Core.defaultProject();project.experiment=freshExperiment();
   // Only a newly created example takes names from the current language.
   // A restored draft or imported project's strings are experiment data.
   project.name=UI.display(project.name);
   for(const port of project.ports) port.name=UI.display(port.name);
   try{const saved=localStorage.getItem(STORAGE_KEY);if(saved){project=Core.parse(saved);UI.put($('save-status'),'Restored the previous draft from this browser.');}}catch(error){UI.put($('save-status'),'Draft was not restored: '+error.message);$('save-status').classList.add('error');}
   selectedId=project.steps.length?project.steps[0].id:null;
+
+  // One experiment may include multiple independent priming and protocol runs.
+  // Legacy drafts stay unchanged until edited, exported or run.
+  function freshExperiment(operator=''){
+    const d=new Date(),two=n=>String(n).padStart(2,'0');
+    const date=d.getFullYear()+two(d.getMonth()+1)+two(d.getDate());
+    return {id:'EXP-'+date+'-'+uid().replace(/-/g,'').slice(-8).toUpperCase(),chipId:'',operator,notes:''};
+  }
+  let suggestedExperiment=freshExperiment();
+  function currentExperiment(){return project.experiment||suggestedExperiment;}
+  function experimentText(exp){
+    return exp.chipId ? msg('Experiment {0} · Chip {1}',UI.raw(exp.id),UI.raw(exp.chipId)) :
+      msg('Experiment {0}',UI.raw(exp.id));
+  }
+  function renderExperiment(){
+    const exp=currentExperiment();
+    for(const key of ['id','chipId','operator','notes'])$('experiment-'+key).value=exp[key];
+    UI.put($('experiment-summary'),exp.chipId?msg('{0} · Chip {1}',UI.raw(exp.id),UI.raw(exp.chipId)):UI.raw(exp.id));
+    $('prime-experiment').hidden=false;
+    UI.put($('prime-experiment'),experimentText(exp));
+  }
+  function renderRunExperiment(){
+    const record=monitorMode==='hardware'?hardwareStatus:lastRecord;
+    const exp=record?.projectSnapshot?.experiment;
+    $('run-experiment').hidden=!exp;
+    if(exp)UI.put($('run-experiment'),experimentText(exp));
+  }
+  function renderRouteNotes(){
+    const notes=$('route-notes'),lastSource=new Map();
+    clear(notes);
+    // Waste-only operations never reset the last source routed to the chip.
+    const toWaste=project.steps.some(s=>s.type==='wash'||(s.type==='infuse'&&s.conditioningUl>0&&s.conditioningCycles>0));
+    if(toWaste&&project.steps.some(s=>s.type==='infuse')){
+      notes.append(el('li','Wash and conditioning discharge to waste. Neither clears the chip inlet line.'));
+    }
+    project.steps.forEach((step,i)=>{
+      if(step.type!=='infuse')return;
+      const previous=lastSource.get(step.chipPort);
+      lastSource.set(step.chipPort,step.sourcePort);
+      if(previous===undefined||previous===step.sourcePort)return;
+      const line=Core.tubingVolumes(project.hardware.tubing,step.sourcePort,step.chipPort).outlet;
+      const text=msg('Step {0} · P{1} changes from P{2} to P{3}. Planned displacement {4} µL.',
+        i+1,step.chipPort,previous,step.sourcePort,fmt(step.transitionUl));
+      const row=el('li',text);
+      if(line!==null)row.append(UI.text(msg(' Chip inlet tubing ≈ {0} µL (geometry only).',fmt(line))));
+      if(!step.transitionUl)row.append(UI.text(' Zero displacement. Check for residual liquid before starting.'));
+      notes.append(row);
+    });
+    $('route-review').hidden=!notes.children.length;
+  }
+  function showArchiveState(data){
+    const state=data?.archiveState, messages={
+      complete:'Run record saved · Flow has not been measured.',
+      pending:'Recording hardware events…',
+      incomplete:'Incomplete run record. Check saved events before proceeding.',
+      unavailable:'No local archive available for this run.'
+    };
+    $('archive-status').hidden=!messages[state]||!data.runId;
+    $('archive-status').classList.toggle('incomplete',state==='incomplete');
+    UI.put($('archive-message'),messages[state]||'');
+    $('export-archive').hidden=!data?.runId||!['complete','incomplete'].includes(state)||location.protocol==='file:';
+  }
+  async function exportHardwareArchive(runId){
+    if(!runId||location.protocol==='file:')return;
+    try{
+      const data=await fetchApi('/api/run-archive',{runId});
+      if(data.format!=='microwell-run-archive'||data.runId!==runId||!Array.isArray(data.events))throw new Error();
+      download('microwell-archive-'+filename(runId)+'.json',JSON.stringify(data,null,2));
+      if(data.archiveState!=='complete')showNotice('This archive is incomplete. Keep the original files for review.',true);
+    }catch{showNotice('Could not download this device archive. Check the original computer and local service.',true);}
+  }
 
   function hardwareActive(){return hardwareStarting||Boolean(hardwareStatus&&['preflight','running','stopping','unknown'].includes(hardwareStatus.state));}
   function recoveryRequired(){return hardwareStatus?.recoveryRequired===true;}
@@ -3314,9 +3634,10 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     if(step.type==='wash')return msg('Wash · {0}',portName(step.washPort,source));
     return UI.raw(step.label||'');
   }
+  const stepType = step => ({infuse:'Infuse',wash:'Wash to waste',wait:'Wait',checkpoint:'Checkpoint'})[step.type];
   function routeDescription(step,source){
     if(step.type==='prime')return msg('Priming · {0} → {1}',portName(step.sourcePort,source),portName(8,source));
-    const route=step.type==='wait'?step.label:step.type==='wash'
+    const route=['wait','checkpoint'].includes(step.type)?step.label:step.type==='wash'
       ? portName(step.washPort,source)+' → '+portName(step.wastePort,source)
       : portName(step.sourcePort,source)+' → '+portName(step.chipPort,source);
     return msg('Step {0} of {1} · {2}',source.steps.indexOf(step)+1,source.steps.length,route);
@@ -3324,7 +3645,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   function showNotice(message,error=false){UI.put($('notice'),error&&message&&typeof message==='string'?UI.report(message):message);$('notice').classList.toggle('error',error);$('notice').hidden=!message;}
   function saveDraft(){
     if(readValidation().errors.length){unsaved=true;UI.put($('save-status'),'The draft has missing or conflicting settings and was not saved. The previous valid draft is retained.');$('save-status').classList.add('error');return;}
-    try{localStorage.setItem(STORAGE_KEY,JSON.stringify(project));unsaved=false;UI.put($('save-status'),'Draft saved in this browser · '+new Date().toLocaleTimeString('en-US'));$('save-status').classList.remove('error');}catch(error){unsaved=true;UI.put($('save-status'),'This browser could not save the draft. Use File → Export JSON to keep a backup.');$('save-status').classList.add('error');}
+    try{localStorage.setItem(STORAGE_KEY,JSON.stringify({...project,experiment:currentExperiment()}));unsaved=false;UI.put($('save-status'),'Draft saved in this browser · '+new Date().toLocaleTimeString('en-US'));$('save-status').classList.remove('error');}catch(error){unsaved=true;UI.put($('save-status'),'This browser could not save the draft. Use File → Export JSON to keep a backup.');$('save-status').classList.add('error');}
   }
   function remember(){undoStack.push(JSON.stringify(project));if(undoStack.length>80)undoStack.shift();redoStack=[];}
   function mutate(fn){
@@ -3486,6 +3807,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   }
 
   function renderMonitorMode(){
+    renderRunExperiment();
     $('simulation-monitor').hidden=monitorMode!=='simulation';$('hardware-monitor').hidden=monitorMode!=='hardware';
     renderFlow();
     $('show-simulation').setAttribute('aria-pressed',String(monitorMode==='simulation'));$('show-hardware').setAttribute('aria-pressed',String(monitorMode==='hardware'));
@@ -3553,15 +3875,19 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   function renderReview(){
     const box=$('review-summary');clear(box);const compiled=compiledOrNull();
     renderSupply(compiled);
+    renderRouteNotes();
     const limits=hardwareLimits(),limitNote=$('review-hardware-limits');
     limitNote.hidden=!limits.length;
     UI.put(limitNote,UI.lines(limits.map(issue=>msg('Step {0} · {1}',project.steps.findIndex(step=>step.id===issue.stepId)+1,UI.system(issue.message)))));
-    box.append(el('h3',UI.raw(project.name)));
+    box.append(el('h3',UI.raw(project.name)),el('p',experimentText(currentExperiment()),'run-experiment'));
     if(compiled)box.append(el('p',project.steps.length+' steps · '+fmt(compiled.totalDoseUl)+' µL new reagent · Estimated '+clock(compiled.totalSeconds),'secondary'));
+    if(project.steps.some(step=>step.type==='checkpoint')){
+      box.append(el('p','Manual checkpoints require confirmation. Time spent at checkpoints is excluded from estimates.','secondary small'));
+    }
     const list=el('ol');
     for(const step of project.steps){
       const item=el('li');item.append(el('strong',step.type==='infuse'?msg('Infuse · {0} → {1}',portName(step.sourcePort),portName(step.chipPort)):step.type==='wash'?msg('Wash · {0} → {1}',portName(step.washPort),portName(step.wastePort)):UI.raw(step.label||'Wait')));
-      item.append(el('p',step.type==='infuse'?fmt(step.volumeUl)+' µL target + '+fmt(step.transitionUl)+' µL displacement · '+fmt(step.flowUlMin)+' µL/min average':step.type==='wash'?fmt(step.volumeUl)+' µL × '+step.cycles+' cycles':clock(step.durationSec),'secondary small'));list.append(item);
+      item.append(el('p',step.type==='infuse'?fmt(step.volumeUl)+' µL target + '+fmt(step.transitionUl)+' µL displacement · '+fmt(step.flowUlMin)+' µL/min average':step.type==='wash'?fmt(step.volumeUl)+' µL × '+step.cycles+' cycles':step.type==='checkpoint'?'Manual confirmation required':clock(step.durationSec),'secondary small'));list.append(item);
     }
     box.append(list);$('review-warning').hidden=!project.steps.some(isPulsed);
     UI.put($('review-connection'),recoveryRequired()?'Recovery is required before starting another run.':location.protocol==='file:'?'Offline file: hardware execution requires Start_Microwell.cmd.':
@@ -3594,6 +3920,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   function addReadout(parent,label,value){const row=el('div',null,'readout');row.append(el('span',label),el('strong',value));parent.append(row);}
 
   function renderAll(){
+    renderExperiment();
     $('project-name').value=project.name;
     $('usable-capacity').value=project.hardware.usableCapacityUl===null?'':project.hardware.usableCapacityUl;
     renderPorts();renderClips();renderInspector();renderOverview();renderSummary();renderDevices();renderLocks();if(activeTab==='review')renderReview();
@@ -3615,8 +3942,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     $('duplicate-step').disabled=editingLocked||index<0;$('delete-step').disabled=editingLocked||index<0;
     $('open-project').disabled=editingLocked;$('file-input').disabled=editingLocked;
     $('run-simulation').disabled=editingLocked;$('review-run').disabled=editingLocked;
-    $('pause-simulation').disabled=!run||(!run.running&&!run.paused);
-    UI.put($('pause-simulation'),run&&run.paused?'Resume simulation':run&&run.pauseRequested?'Pause after step requested':'Pause after step');
+    $('pause-simulation').disabled=!run||Boolean(run.checkpoint)||(!run.running&&!run.paused);
+    $('sim-confirm-checkpoint').disabled=!run?.checkpoint;
+    UI.put($('pause-simulation'),run?.checkpoint?'Manual confirmation required':run&&run.paused?'Resume simulation':run&&run.pauseRequested?'Pause after step requested':'Pause after step');
     $('stop-simulation').disabled=!run||(!run.running&&!run.paused);
     $('export-log').disabled=!lastRecord;
     $('probe-pump').disabled=offline||editingLocked;
@@ -3629,7 +3957,11 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     $('ack-recovery').disabled=offline||editingLocked;
     $('recover-hardware').disabled=offline||editingLocked||!recoveryRequired()||!$('ack-recovery').checked;
     $('stop-hardware').disabled=apiBusy||!hardwareActive()||hardwareStopRequested;
-    $('refresh-hardware').disabled=offline||apiBusy||hardwareDiscovering;
+    $('refresh-hardware').disabled=offline||apiBusy||hardwareDiscovering||runInteractionEpoch===hardwareEpoch;
+    const pending=hardwareCheckpoint();
+    $('hw-checkpoint').hidden=!pending;
+    UI.put($('hw-checkpoint-label'),UI.raw(pending?.label||''));
+    $('hw-confirm-checkpoint').disabled=!pending||offline||apiBusy||hardwareDiscovering||runInteractionEpoch===hardwareEpoch;
     $('export-hardware-log').disabled=!hardwareStatus||hardwareStatus.state==='idle';
     for(const id of ['routing','primed','pulsed'])$('ack-'+id).disabled=editingLocked||recoveryRequired();
     for(const device of ['pump','valve'])for(const field of ['port','address','baud'])$(device+'-'+field).disabled=busy||apiBusy;
@@ -3653,7 +3985,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
       row.append(number,nameCell,roleCell);grid.append(row);
     }
   }
-  function approximateStepTime(step){if(step.type==='wait')return step.durationSec;let value=0;if(step.type==='infuse'){value=(step.volumeUl+step.transitionUl)/step.flowUlMin*60+(step.volumeUl+step.transitionUl)/step.aspirateFlowUlMin*60;value+=(step.conditioningUl||0)*(step.conditioningCycles||0)/step.aspirateFlowUlMin*120;}else value=step.cycles*step.volumeUl*(1/step.flowUlMin+1/step.aspirateFlowUlMin)*60;return value;}
+  function approximateStepTime(step){if(step.type==='checkpoint')return 0;if(step.type==='wait')return step.durationSec;let value=0;if(step.type==='infuse'){value=(step.volumeUl+step.transitionUl)/step.flowUlMin*60+(step.volumeUl+step.transitionUl)/step.aspirateFlowUlMin*60;value+=(step.conditioningUl||0)*(step.conditioningCycles||0)/step.aspirateFlowUlMin*120;}else value=step.cycles*step.volumeUl*(1/step.flowUlMin+1/step.aspirateFlowUlMin)*60;return value;}
   function positionInspector(){
     const card=narrow&&narrow.matches?document.querySelector('.clip.selected'):null;
     const parent=card||workspace;
@@ -3677,8 +4009,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
       // Replacing it between pointer-down and pointer-up consumes that click.
       const button=stable?card.querySelector('.clip-select'):el('button',null,'clip-select');clear(button);
       button.type='button';button.setAttribute('aria-pressed',String(stepId===selectedId));
-      const order=el('span',String(index+1)+' · '+(step.type==='infuse'?'Infuse':step.type==='wash'?'Wash to waste':'Wait'),'clip-order');
-      const title=step.type==='wait'?UI.raw(step.label):step.type==='infuse'
+      const order=el('span',msg('{0} · {1}',index+1,UI.system(stepType(step))),'clip-order');
+      const title=['wait','checkpoint'].includes(step.type)?UI.raw(step.label):step.type==='infuse'
         ? portName(step.sourcePort)+' → '+portName(step.chipPort)
         : portName(step.washPort)+' → '+portName(step.wastePort);
       button.append(order,el('h3',title));
@@ -3689,7 +4021,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
       }else if(step.type==='wash'){
         button.append(el('span',fmt(step.volumeUl)+' µL × '+step.cycles+' cycle'+(step.cycles===1?'':'s'),'clip-volume'));
       }else button.append(el('span','Pump remains still','clip-route'));
-      const state=stable?card.querySelector('.clip-state'):el('div',null,'clip-state');UI.put(state,clock(approximateStepTime(step))+' estimated');
+      const state=stable?card.querySelector('.clip-state'):el('div',null,'clip-state');UI.put(state,step.type==='checkpoint'?'Until confirmed':clock(approximateStepTime(step))+' estimated');
       if(!stable){
         button.addEventListener('click',()=>selectStep(stepId));card.append(button,state);
         // Event handlers resolve the current project by ID, not a retained step object.
@@ -3751,12 +4083,17 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     UI.put(hint,message);
   }
 
+  function checkpointHelp(readout){
+    addReadout(readout,'Duration','Until confirmed');
+    readout.append(el('p','The pump and valve stay in position. Confirm in the run monitor to continue. This pause is excluded from estimates.'));
+  }
+
   function renderInspector(){
     const fields=$('inspector-fields'),readout=$('inspector-readout'),step=project.steps.find(s=>s.id===selectedId);
     if(step&&step===inspectorStep&&step.type===inspectorType){refreshInspectorValues(step);return;}
     inspectorStep=step||null;inspectorType=step?step.type:null;clear(fields);clear(readout);
     if(!step){UI.put($('inspector-title'),'Select a step');UI.put($('step-type-badge'),'');fields.append(el('p','Add or select a step in the timeline.','secondary small'));return;}
-    UI.put($('inspector-title'),step.type==='wait'?UI.raw(step.label):stepTitle(step));UI.put($('step-type-badge'),step.type==='infuse'?'Infuse':step.type==='wash'?'Wash to waste':'Wait');
+    UI.put($('inspector-title'),stepTitle(step));UI.put($('step-type-badge'),stepType(step));
     if(step.type==='infuse'){
       const chipPorts=project.ports.filter(port=>port.role==='chip');
       fields.append(el('p',stepRoute(step),'step-destination'));
@@ -3789,17 +4126,28 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
       readout.append(el('p','Cleans the pump and common path to waste. Does not replace liquid in the chip inlet line.'));
       readout.append(tubeShortcut());
     }else{
-      const box=el('div',null,'field'),lab=el('label','Step name'),input=el('input');lab.htmlFor='wait-label';input.id='wait-label';input.value=step.label||'';input.maxLength=120;input.dataset.edit='';input.addEventListener('change',()=>mutate(()=>{step.label=input.value.trim();}));box.append(lab,input);fields.append(box);numericField(fields,step,'durationSec','Wait duration (s)',0.001);addReadout(readout,'Duration',clock(step.durationSec));readout.append(el('p','For reaction time or observation. Does not trigger a camera or external device.'));
+      const manual=step.type==='checkpoint';
+      const box=el('div',null,'field'), lab=el('label',manual?'Checkpoint instruction':'Step name'), input=el('input');
+      input.id=manual?'checkpoint-label':'wait-label';
+      lab.htmlFor=input.id;input.value=step.label||'';input.maxLength=120;input.dataset.edit='';
+      input.addEventListener('change',()=>mutate(()=>{step.label=input.value.trim();}));
+      box.append(lab,input);fields.append(box);
+      if(manual)checkpointHelp(readout);
+      else{
+        numericField(fields,step,'durationSec','Wait duration (s)',0.001);
+        addReadout(readout,'Duration',clock(step.durationSec));
+        readout.append(el('p','For reaction time or observation. Does not trigger a camera or external device.'));
+      }
     }
     for(const input of fields.querySelectorAll('input[type="number"]')){const key=input.id.slice(6);updateFieldHint(input,step,key,step[key]);}
   }
   function refreshInspectorValues(step){
     const fields=$('inspector-fields'),readout=$('inspector-readout');
-    UI.put($('inspector-title'),step.type==='wait'?UI.raw(step.label):stepTitle(step));
-    UI.put($('step-type-badge'),step.type==='infuse'?'Infuse':step.type==='wash'?'Wash to waste':'Wait');
+    UI.put($('inspector-title'),stepTitle(step));
+    UI.put($('step-type-badge'),stepType(step));
     const roles={sourcePort:['reagent'],chipPort:['chip'],washPort:['wash'],wastePort:['waste']};
     for(const control of fields.querySelectorAll('input,select')){
-      if(control.id==='wait-label'){control.value=step.label||'';continue;}
+      if(control.id==='wait-label'||control.id==='checkpoint-label'){control.value=step.label||'';continue;}
       const key=control.id.slice('field-'.length);
       if(roles[key]){
         for(const option of control.querySelectorAll('option')){
@@ -3835,6 +4183,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
         UI.put(fields.querySelector('.step-destination'),stepRoute(step));
         addReadout(readout,'Total wash volume',fmt(step.volumeUl*step.cycles)+' µL');addReadout(readout,'Estimated time',clock(approximateStepTime(step)));
         readout.append(el('p','Cleans the pump and common path to waste. Does not replace liquid in the chip inlet line.'));
+      }else if(step.type==='checkpoint'){
+        checkpointHelp(readout);
       }else{
         addReadout(readout,'Duration',clock(step.durationSec));
         readout.append(el('p','For reaction time or observation. Does not trigger a camera or external device.'));
@@ -3859,10 +4209,17 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   function renderOverview(){
     const segments=$('overview-segments'),ruler=$('timeline-ruler');clear(segments);clear(ruler);const compiled=compiledOrNull(),total=compiled?compiled.totalSeconds:0;
     for(let i=0;i<=4;i++)ruler.append(el('span',clock(total*i/4)));
-    if(!compiled||total<=0)return;
+    if(!compiled)return;
     const labels=[];
     for(const step of project.steps){
       const seconds=compiled.actions.filter(action=>action.stepId===step.id).reduce((n,action)=>n+action.durationSec,0);
+      if(step.type==='checkpoint'){
+        const marker=el('span',null,'time-segment checkpoint');
+        marker.style.flex='0 0 4px';marker.classList.toggle('selected',step.id===selectedId);
+        marker.setAttribute('aria-hidden','true');segments.append(marker);
+        labels.push(msg('{0}: {1}',stepTitle(step),UI.system('Until confirmed')));
+        continue;
+      }
       if(!(seconds>0))continue;
       const segment=el('span',null,'time-segment '+step.type);segment.style.flex=String(seconds)+' 1 0';segment.classList.toggle('selected',step.id===selectedId);segment.setAttribute('aria-hidden','true');segments.append(segment);
       labels.push(msg('{0}: {1}',stepTitle(step),clock(seconds)));
@@ -3871,7 +4228,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   }
   function renderSummary(){
     const target=$('plan-summary');clear(target);const compiled=compiledOrNull();if(!compiled){target.append(el('span','Parameters need attention. Check the protocol.'));return;}
-    for(const [label,value] of [['Target volume',fmt(compiled.totalDoseUl)+' µL'],['Line displacement',fmt(compiled.totalTransitionUl)+' µL'],['To waste',fmt(compiled.totalWasteUl)+' µL'],['Estimated time',clock(compiled.totalSeconds)]]){const group=el('span',label);group.append(el('strong',value));target.append(group);}
+    for(const [label,value] of [['Target volume',fmt(compiled.totalDoseUl)+' µL'],['Line displacement',fmt(compiled.totalTransitionUl)+' µL'],['To waste',fmt(compiled.totalWasteUl)+' µL'],[project.steps.some(s=>s.type==='checkpoint')?'Time excl. checkpoints':'Estimated time',clock(compiled.totalSeconds)]]){const group=el('span',label);group.append(el('strong',value));target.append(group);}
   }
   function renderValidation(){
     const result=readValidation();$('validation-box').hidden=false;$('validation-box').classList.toggle('has-errors',result.errors.length>0);UI.put($('validation-title'),result.errors.length?result.errors.length+' issue'+(result.errors.length===1?'':'s')+' to correct':hardwareLimits().length?'Hardware settings need correction · simulation available':'Offline protocol check passed');
@@ -3888,12 +4245,12 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     if(!result.errors.length&&!result.warnings.length)list.append(el('li','Ready for offline simulation.'));return result;
   }
 
-  function addStep(type){mutate(()=>{const first=role=>{const p=project.ports.find(p=>p.role===role);return p?p.id:1;};let step={id:uid(),type};if(type==='infuse')Object.assign(step,{sourcePort:first('reagent'),chipPort:first('chip'),volumeUl:100,transitionUl:20,flowUlMin:10,pulseVolumeUl:1,aspirateFlowUlMin:120,conditioningUl:0,conditioningCycles:0,wastePort:first('waste')});else if(type==='wash')Object.assign(step,{washPort:first('wash'),wastePort:first('waste'),volumeUl:100,cycles:1,flowUlMin:120,aspirateFlowUlMin:120});else Object.assign(step,{durationSec:60,label:UI.display('Reaction wait')});const index=project.steps.findIndex(s=>s.id===selectedId);project.steps.splice(index<0?project.steps.length:index+1,0,step);selectedId=step.id;});}
+  function addStep(type){mutate(()=>{const first=role=>{const p=project.ports.find(p=>p.role===role);return p?p.id:1;};let step={id:uid(),type};if(type==='infuse')Object.assign(step,{sourcePort:first('reagent'),chipPort:first('chip'),volumeUl:100,transitionUl:20,flowUlMin:10,pulseVolumeUl:1,aspirateFlowUlMin:120,conditioningUl:0,conditioningCycles:0,wastePort:first('waste')});else if(type==='wash')Object.assign(step,{washPort:first('wash'),wastePort:first('waste'),volumeUl:100,cycles:1,flowUlMin:120,aspirateFlowUlMin:120});else if(type==='checkpoint')step.label=UI.display('Verify the fluid path');else Object.assign(step,{durationSec:60,label:UI.display('Reaction wait')});const index=project.steps.findIndex(s=>s.id===selectedId);project.steps.splice(index<0?project.steps.length:index+1,0,step);selectedId=step.id;});}
   function moveStep(delta){const index=project.steps.findIndex(s=>s.id===selectedId),other=index+delta;if(index<0||other<0||other>=project.steps.length)return;mutate(()=>{[project.steps[index],project.steps[other]]=[project.steps[other],project.steps[index]];});}
   function download(name,content,mime='application/json;charset=utf-8'){const blob=new Blob([content],{type:mime}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   function filename(base){return String(base||'microwell-workflow').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').slice(0,80);}
-  function exportProject(){try{download(filename(project.name)+'.json',Core.serialize(project));unsaved=false;showNotice('Protocol exported with port names, roles, and step settings.');}catch(error){showNotice('Could not export the protocol: '+error.message,true);inspected=true;renderValidation();}}
-  async function importProject(file){if(!file||locked()||apiBusy)return;if(file.size>2*1024*1024){showNotice('The protocol file exceeds 2 MiB and was not imported.',true);return;}try{const loaded=Core.parse(await file.text());if(locked()||apiBusy){showNotice('A run or diagnostic operation started while the file was being read. The import was not applied; the current protocol is retained.');return;}remember();clearDeviceChecks();project=loaded;selectedId=project.steps.length?project.steps[0].id:null;inspected=false;run=null;saveDraft();renderAll();renderRunState();showNotice('Protocol imported. No hardware run was started.');}catch(error){showNotice('Import failed. The previous protocol is retained: '+error.message,true);}finally{$('file-input').value='';}}
+  function exportProject(){try{download(filename(project.name)+'.json',Core.serialize({...project,experiment:currentExperiment()}));unsaved=false;showNotice('Protocol exported with port names, roles, and step settings.');}catch(error){showNotice('Could not export the protocol: '+error.message,true);inspected=true;renderValidation();}}
+  async function importProject(file){if(!file||locked()||apiBusy)return;if(file.size>2*1024*1024){showNotice('The protocol file exceeds 2 MiB and was not imported.',true);return;}try{const loaded=Core.parse(await file.text());if(locked()||apiBusy){showNotice('A run or diagnostic operation started while the file was being read. The import was not applied; the current protocol is retained.');return;}remember();clearDeviceChecks();project=loaded;if(!project.experiment)project.experiment=freshExperiment();selectedId=project.steps.length?project.steps[0].id:null;inspected=false;run=null;saveDraft();renderAll();renderRunState();showNotice('Protocol imported. No hardware run was started.');}catch(error){showNotice('Import failed. The previous protocol is retained: '+error.message,true);}finally{$('file-input').value='';}}
 
   function logEvent(kind,message,extra={},action=null){if(!lastRecord)return;
     let displayMessage=message;
@@ -3918,15 +4275,18 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     }
     if(!compiled.actions.length){showNotice('The protocol has no steps to simulate.',true);return;}
     if(animationId)cancelAnimationFrame(animationId);
-    lastRecord={format:'microwell-simulation-log',version:1,softwareVersion:'0.1.6',id:uid(),startedAt:new Date().toISOString(),status:'running',mode:'simulation',projectSnapshot:clone(compiled.projectSnapshot||project),timeBasis:'Modeled action time includes pulse intervals and excludes communication, valve switching, and position confirmation.',warnings:clone(compiled.warnings||[]),deliveryPlans:compiled.actions.filter(action=>action.phase==='delivery'&&action.type==='dispense').map(action=>({stepId:action.stepId,deliveryMode:action.deliveryMode||'continuous',averageFlowUlMin:action.flowUlMin,pulse:action.pulse?clone(action.pulse):null})),events:[]};
+    saveDraft();
+    lastRecord={format:'microwell-simulation-log',version:1,softwareVersion:'0.1.7',id:uid(),startedAt:new Date().toISOString(),status:'running',mode:'simulation',projectSnapshot:clone(compiled.projectSnapshot||project),timeBasis:'Modeled action time includes pulse intervals and excludes communication, valve switching, and position confirmation.',warnings:clone(compiled.warnings||[]),deliveryPlans:compiled.actions.filter(action=>action.phase==='delivery'&&action.type==='dispense').map(action=>({stepId:action.stepId,deliveryMode:action.deliveryMode||'continuous',averageFlowUlMin:action.flowUlMin,pulse:action.pulse?clone(action.pulse):null})),events:[]};
+    if(!lastRecord.projectSnapshot.experiment)lastRecord.projectSnapshot.experiment=clone(currentExperiment());
     if(compiled.strokes)lastRecord.primeDischargedUl=0;
+    if(compiled.actions.some(a=>a.type==='checkpoint'))lastRecord.timeBasis+=' Manual confirmation time is excluded.';
     run={compiled,index:0,elapsedAction:0,elapsed:0,piston:0,valve:null,dose:0,completedSteps:[],running:true,paused:false,pauseRequested:false,lastTimestamp:performance.now(),actionStarted:false};monitorMode='simulation';chooseTab('run');
     showNotice('Simulation started. No control commands are sent to physical devices.');logEvent('start','Offline simulation started. Initial pump volume and fluid-path state are modeled.');if(compiled.actions.some(action=>action.deliveryMode==='pulsed'))logEvent('warning',LOW_FLOW_WARNING,{code:'PULSED_LOW_FLOW'});renderLocks();renderClips();renderRunState();animationId=requestAnimationFrame(tick);
   }
   function actionLabel(action){
     const snapshot=run.compiled.projectSnapshot;
     const port=portName(action.portId,snapshot);
-    if(action.type==='wait')return UI.raw(action.label);
+    if(action.type==='wait'||action.type==='checkpoint')return UI.raw(action.label);
     if(action.type==='select')return msg('Select {0}',port);
     if(action.type==='aspirate')return msg('Aspirate {0} µL from {1}',fmt(action.volumeUl),port);
     if(action.phase!=='delivery')return msg('Dispense {0} µL to {1}',fmt(action.volumeUl),port);
@@ -3936,7 +4296,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     return msg('{0} · {1}',label,msg('Pulse timing: {0} µL/min average, {1} µL/min while on, {2} s on / {3} s off',
       fmt(action.flowUlMin),fmt(pulse.baseFlowUlMin),fmt(pulse.onSeconds),fmt(pulse.offSeconds)));
   }
-  function beginAction(action){run.actionStarted=true;run.actionStartPiston=run.piston;run.actionStartDose=run.dose;if(action.type==='select')run.valve=action.portId;let label=action.label;if(action.deliveryMode==='pulsed')label+=' · Pulsed average '+fmt(action.flowUlMin)+' µL/min; on-rate '+fmt(action.pulse.baseFlowUlMin)+' µL/min; '+fmt(action.pulse.onSeconds)+' s on / '+fmt(action.pulse.offSeconds)+' s off';logEvent('action_start',label,{stepId:action.stepId,actionId:action.id,actionType:action.type,primeIndex:action.primeIndex,volumeUl:action.volumeUl,flowUlMin:action.flowUlMin,portId:action.portId,portName:portName(action.portId,lastRecord.projectSnapshot),deliveryMode:action.deliveryMode||null,pulse:action.pulse?clone(action.pulse):null},action);}
+  function beginAction(action){run.actionStarted=true;run.actionStartPiston=run.piston;run.actionStartDose=run.dose;if(action.type==='select')run.valve=action.portId;let label=action.label;if(action.deliveryMode==='pulsed')label+=' · Pulsed average '+fmt(action.flowUlMin)+' µL/min; on-rate '+fmt(action.pulse.baseFlowUlMin)+' µL/min; '+fmt(action.pulse.onSeconds)+' s on / '+fmt(action.pulse.offSeconds)+' s off';logEvent('action_start',label,{stepId:action.stepId,actionId:action.id,actionType:action.type,primeIndex:action.primeIndex,volumeUl:action.volumeUl,flowUlMin:action.flowUlMin,portId:action.portId,portName:action.portId==null?null:portName(action.portId,lastRecord.projectSnapshot),deliveryMode:action.deliveryMode||null,pulse:action.pulse?clone(action.pulse):null},action);}
   function advanceAction(action,seconds){
     const before=run.elapsedAction;run.elapsedAction+=seconds;run.elapsed+=seconds;
     const progress=Core.deliveryAt(action,run.elapsedAction);
@@ -3955,16 +4315,45 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     if(run.index>=run.compiled.actions.length){run.running=false;lastRecord.status='completed';lastRecord.completedAt=new Date().toISOString();lastRecord.formalVolumeUl=run.dose;logEvent('complete','Offline simulation completed.');showNotice('');recordTerminal(lastRecord);renderClips();renderLocks();return;}
     if(stepFinished&&run.pauseRequested){run.running=false;run.paused=true;run.pauseRequested=false;lastRecord.status='paused';logEvent('paused','Simulation paused after the step completed.');renderClips();renderLocks();}
   }
+  function confirmSimulationCheckpoint(event){
+    if(event.detail>1||monitorMode!=='simulation'||!run?.checkpoint||!run.paused||hardwareActive())return;
+    const action=run.compiled.actions[run.index];
+    if(action?.type!=='checkpoint'||!run.actionStarted)return;
+    run.checkpoint=false;run.paused=false;run.running=true;lastRecord.status='running';
+    // The next frame starts a fresh clock. Never use wall time spent waiting as playback time.
+    run.lastTimestamp=performance.now();
+    logEvent('checkpoint_confirmed','Checkpoint confirmed.',{
+      stepId:action.stepId,actionId:action.id,actionType:action.type,label:action.label
+    });
+    finishAction(action);
+    renderLocks();renderRunState();
+    if(run.running)animationId=requestAnimationFrame(tick);
+  }
   function tick(timestamp){
     animationId=null;if(!run||!run.running)return;
     let remaining=Math.max(0,(timestamp-run.lastTimestamp)/1000)*Number($('simulation-speed').value);run.lastTimestamp=timestamp;let iterations=0;
-    while(run.running&&run.index<run.compiled.actions.length&&iterations++<10000){const action=run.compiled.actions[run.index];if(!run.actionStarted)beginAction(action);const left=Math.max(0,action.durationSec-run.elapsedAction);if(left===0){advanceAction(action,0);finishAction(action);continue;}if(remaining<=0)break;const portion=Math.min(left,remaining);advanceAction(action,portion);remaining-=portion;if(run.elapsedAction>=action.durationSec-1e-9){finishAction(action);}else break;}
+    while(run.running&&run.index<run.compiled.actions.length&&iterations++<10000){
+      const action=run.compiled.actions[run.index];
+      if(!run.actionStarted)beginAction(action);
+      // Manual gates precede zero-duration handling, including at the end of a protocol.
+      if(action.type==='checkpoint'){
+        run.checkpoint=true;run.paused=true;run.running=false;run.pauseRequested=false;
+        lastRecord.status='paused';renderLocks();break;
+      }
+      const left=Math.max(0,action.durationSec-run.elapsedAction);
+      if(left===0){advanceAction(action,0);finishAction(action);continue;}
+      if(remaining<=0)break;
+      const portion=Math.min(left,remaining);advanceAction(action,portion);remaining-=portion;
+      if(run.elapsedAction>=action.durationSec-1e-9)finishAction(action);else break;
+    }
     renderRunState();if(run.running)animationId=requestAnimationFrame(tick);
   }
   function renderRunState(){
     renderFlow();
     const priming=Boolean(run?.compiled.strokes);
-    $('pause-simulation').hidden=priming;
+    $('pause-simulation').hidden=priming||Boolean(run?.checkpoint);
+    $('sim-checkpoint').hidden=!run?.checkpoint;
+    UI.put($('sim-checkpoint-label'),run?.checkpoint?UI.raw(run.compiled.actions[run.index].label):'');
     $('return-prime').hidden=!priming||run.running||run.paused;
     UI.put($('sim-dose-title'),priming?'Completed strokes to P8':'Simulated new reagent total');
     if(!run){
@@ -3973,7 +4362,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     const action=run.compiled.actions[run.index],status=lastRecord.status,source=lastRecord.projectSnapshot;
     const step=action?source.steps.find(item=>item.id===action.stepId):null;
     const progress=action?Core.deliveryAt(action,run.elapsedAction):null;
-    let phase=action?(action.type==='select'?'Switching valve':action.type==='aspirate'?'Filling':action.type==='wait'?'Waiting':'Delivering'):'Simulation';
+    let phase=action?(action.type==='select'?'Switching valve':action.type==='aspirate'?'Filling':action.type==='wait'?'Waiting':action.type==='checkpoint'?'Checkpoint':'Delivering'):'Simulation';
     let detail=step?routeDescription(step,source):'';
     if(action&&action.phase==='delivery'&&action.type==='dispense'&&run.running){
       detail=msg('{0} · {1}',detail,UI.system(progress.deliveredUl<(action.transitionUl||0)?'Line displacement; target volume not yet counted':'New reagent delivery'));
@@ -3981,7 +4370,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     }
     if(status==='completed'){phase='Simulation completed';detail='All steps completed. Values are theoretical simulation results.';}
     if(status==='interrupted'){phase='Simulation interrupted';detail='The current step was not completed. No automatic resume or catch-up.';}
-    if(run.paused){phase='Paused after step';detail='The next step has not started. Resume simulation to continue.';}
+    if(run.checkpoint){phase='Manual confirmation required';}
+    else if(run.paused){phase='Paused after step';detail='The next step has not started. Resume simulation to continue.';}
     else if(run.pauseRequested)phase=msg('{0} · Pause after step requested',UI.system(phase));
     if(priming&&status==='completed')detail='Priming simulation ended. No pump moved. Check P1 manually before any hardware infusion.';
     UI.put($('sim-active-port'),run.valve===null?'Not selected':portName(run.valve,source));
@@ -3989,12 +4379,13 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     UI.put($('run-valve'),run.valve===null?'Not selected':portName(run.valve,source));UI.put($('run-piston'),fmt(run.piston)+' µL');UI.put($('run-dose'),fmt(priming?lastRecord.primeDischargedUl:run.dose)+' µL');UI.put($('run-instant-flow'),fmt(run.running&&progress?progress.instantFlowUlMin:0)+' µL/min');
     UI.put($('run-average-flow'),step&&step.type==='infuse'?fmt(step.flowUlMin)+' µL/min':'—');
     if(priming)UI.put($('run-average-flow'),fmt(source.steps[0].flowUlMin)+' µL/min');
-    $('playhead').hidden=priming;$('playhead').style.left=Math.max(0,Math.min(100,100*run.elapsed/run.compiled.totalSeconds))+'%';
+    $('playhead').hidden=priming||!run.compiled.totalSeconds;
+    $('playhead').style.left=(run.compiled.totalSeconds?Math.max(0,Math.min(100,100*run.elapsed/run.compiled.totalSeconds)):0)+'%';
     document.querySelectorAll('.clip').forEach(node=>{node.classList.toggle('current',Boolean(action&&action.stepId===node.dataset.id&&locked()));node.classList.toggle('completed',run.completedSteps.includes(node.dataset.id));});
     renderGlobalRunState();
   }
-  function togglePause(){if(!run)return;if(run.paused){run.paused=false;run.running=true;run.lastTimestamp=performance.now();lastRecord.status='running';logEvent('resume','Simulation resumed at the step boundary.');renderLocks();animationId=requestAnimationFrame(tick);}else if(run.running){run.pauseRequested=!run.pauseRequested;logEvent('pause_request',run.pauseRequested?'Simulation will pause after the current full step completes.':'The pause-after-step request was cancelled.');renderLocks();renderRunState();}}
-  function stopSimulation(reason){if(!run||(!run.running&&!run.paused))return;if(animationId)cancelAnimationFrame(animationId);animationId=null;const current=run.compiled.actions[run.index];run.running=false;run.paused=false;run.pauseRequested=false;lastRecord.status='interrupted';lastRecord.interruptedAt=new Date().toISOString();lastRecord.formalVolumeUl=run.dose;lastRecord.interruptedAction=current?clone(current):null;lastRecord.actionElapsedSeconds=run.elapsedAction;logEvent('interrupted',typeof reason==='string'?reason:'Simulation stopped by the user. An unfinished step is not counted as completed.',{stepId:current&&current.stepId});recordTerminal(lastRecord);showNotice('Simulation stopped. Starting again creates a new record and begins at the first step.');renderLocks();renderRunState();renderClips();}
+  function togglePause(){if(!run||run.checkpoint)return;if(run.paused){run.paused=false;run.running=true;run.lastTimestamp=performance.now();lastRecord.status='running';logEvent('resume','Simulation resumed at the step boundary.');renderLocks();animationId=requestAnimationFrame(tick);}else if(run.running){run.pauseRequested=!run.pauseRequested;logEvent('pause_request',run.pauseRequested?'Simulation will pause after the current full step completes.':'The pause-after-step request was cancelled.');renderLocks();renderRunState();}}
+  function stopSimulation(reason){if(!run||(!run.running&&!run.paused))return;if(animationId)cancelAnimationFrame(animationId);animationId=null;const current=run.compiled.actions[run.index];run.running=false;run.paused=false;run.pauseRequested=false;run.checkpoint=false;lastRecord.status='interrupted';lastRecord.interruptedAt=new Date().toISOString();lastRecord.formalVolumeUl=run.dose;lastRecord.interruptedAction=current?clone(current):null;lastRecord.actionElapsedSeconds=run.elapsedAction;logEvent('interrupted',typeof reason==='string'?reason:'Simulation stopped by the user. An unfinished step is not counted as completed.',{stepId:current&&current.stepId});recordTerminal(lastRecord);showNotice('Simulation stopped. Starting again creates a new record and begins at the first step.');renderLocks();renderRunState();renderClips();}
 
   function clearDeviceChecks(){
     deviceProbe.pump=null;
@@ -4197,13 +4588,15 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     UI.put(sleep,data.sleepProtected?'Idle sleep blocked':'Idle sleep protection off');
   }
   function renderHardwareState(){
+    showArchiveState(hardwareStatus);
+    renderRunExperiment();
     renderFlow();
     const data=hardwareStatus;if(!data)return;
     const titles={idle:'No active hardware run',preflight:'Checking devices and initial positions',running:'Hardware run in progress',stopping:'Stop requested · Awaiting service readback',completed:'Completed — position-based estimate',stopped:'Hardware run stopped · No automatic resume',fault:'Hardware run fault',unknown:'Hardware status unknown · Commands not retried'};
-    const phases={prime:'Segmented priming',preflight:'Preflight checks',select:'Switching valve',preparation:'Filling',conditioning:'Reagent conditioning',wash:'Wash to waste',delivery:'Delivering',transition:'Line displacement',formal:'New reagent delivery',wait:'Waiting',pulse_on:'Delivering pulse',pulse_off:'Between pulses',completed:'Completed'};
+    const phases={checkpoint:data.checkpoint?'Manual confirmation required':data.action==='Manual checkpoint confirmed.'?'Checkpoint confirmed.':'Checkpoint',prime:'Segmented priming',preflight:'Preflight checks',select:'Switching valve',preparation:'Filling',conditioning:'Reagent conditioning',wash:'Wash to waste',delivery:'Delivering',transition:'Line displacement',formal:'New reagent delivery',wait:'Waiting',pulse_on:'Delivering pulse',pulse_off:'Between pulses',completed:'Completed'};
     const snapshot=data.projectSnapshot&&Array.isArray(data.projectSnapshot.steps)&&Array.isArray(data.projectSnapshot.ports)?data.projectSnapshot:project;
     const step=snapshot.steps.find(item=>item.id===data.stepId);
-    UI.put($('hardware-run-state'),titles[data.state]||titles.unknown);
+    UI.put($('hardware-run-state'),hardwareCheckpoint()?'Manual confirmation required':titles[data.state]||titles.unknown);
     UI.put($('hardware-current-route'),step?routeDescription(step,snapshot):data.projectSnapshot?UI.raw(snapshot.name):'No active protocol snapshot');
     UI.put($('hardware-current-phase'),data.state==='unknown'?'Status unknown':data.state==='stopped'||data.state==='stopping'?'Stop requested':data.state==='fault'?'Fault':phases[data.phase]||'—');
     renderHardwareReadbacks(data,snapshot);
@@ -4310,12 +4703,18 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     try{
       const mode=verifyConnections();
       const service=await getApiInfo();
+      if(job.steps.some(s=>s.type==='checkpoint')&&!service.capabilities?.includes('manual_checkpoint')){
+        throw new Error('This service does not support manual checkpoints. Start the matching launcher.');
+      }
       if(priming&&!service.capabilities?.includes('segmented_priming'))throw new Error('This service does not support segmented priming. Start the matching launcher.');
       cancelHardwarePoll();hardwareStarting=true;hardwareStopRequested=false;
       for(const id of ['routing','primed','pulsed'])$('ack-'+id).checked=false;
       Prime.reset();
       renderLocks();monitorMode='hardware';chooseTab('run');dispatched=true;
-      const data=await fetchApi('/api/run',{project:clone(job),acknowledgements,wiring:mode},true);
+      saveDraft();
+      const snapshot=clone(job);
+      if(!snapshot.experiment)snapshot.experiment=clone(currentExperiment());
+      const data=await fetchApi('/api/run',{project:snapshot,acknowledgements,wiring:mode},true);
       hardwareStarting=false;hardwareFollow=true;acceptHardwareStatus(data);
       if(hardwareActive())showNotice(priming?'Priming started. Only P8 receives the discharge.':'Hardware run submitted. Progress uses service readback; low-flow average delivery still requires calibration.');
       queueHardwarePoll();
@@ -4323,7 +4722,85 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     catch(error){hardwareStarting=false;if(dispatched&&(error.status===409||!(error.status>=400&&error.status<500))){unknownHardwareStatus(error);}else{UI.put($('hardware-run-state'),'The hardware run was not started.');UI.put($('hardware-run-output'),error.responseData?JSON.stringify(error.responseData,null,2):error.message);showNotice(error.message,true);}}
     finally{apiBusy=false;renderLocks();}
   }
-  async function refreshHardware(){if(location.protocol==='file:'){showNotice('Open Start_Microwell.cmd to read hardware status.',true);return;}if(apiBusy||hardwareDiscovering)return;cancelHardwarePoll();apiBusy=true;renderLocks();try{acceptHardwareStatus(await readHardwareSnapshot());showNotice(hardwareActive()?'Hardware run status refreshed; monitoring resumed without resending the start command.':'Hardware run status refreshed.');queueHardwarePoll();}catch(error){unknownHardwareStatus(error);}finally{apiBusy=false;renderLocks();}}
+  function hardwareCheckpoint(){
+    const data=hardwareStatus, pending=data?.checkpoint;
+    if(!pending||hardwareStopRequested||data.state!=='running'||data.phase!=='checkpoint'||
+        typeof data.runId!=='string'||!data.runId.trim()||typeof data.stepId!=='string'||
+        !data.stepId.trim()||data.stepId!==pending.stepId||typeof pending.label!=='string'||
+        !pending.label.trim()||!Array.isArray(data.projectSnapshot?.steps))return null;
+    const step=data.projectSnapshot.steps.find(item=>item.id===data.stepId);
+    return step?.type==='checkpoint'&&step.label===pending.label?pending:null;
+  }
+  function rememberCheckpointPress(event){
+    if(event.type==='keydown'&&!['Enter',' '].includes(event.key))return;
+    if(event.repeat){event.preventDefault();return;}
+    const pending=hardwareCheckpoint();
+    checkpointPress=pending?{runId:hardwareStatus.runId,stepId:pending.stepId}:null;
+  }
+  async function confirmHardwareCheckpoint(event){
+    const pending=hardwareCheckpoint(),press=checkpointPress;
+    checkpointPress=null;
+    // A second window may have confirmed this step between pointer-down and click.
+    if(press&&(press.runId!==hardwareStatus?.runId||press.stepId!==pending?.stepId))return;
+    if(!pending||event.detail>1||monitorMode!=='hardware'||activeTab!=='run'||location.protocol==='file:'||
+        apiBusy||hardwareDiscovering||runInteractionEpoch===hardwareEpoch)return;
+    const runId=hardwareStatus.runId,stepId=pending.stepId;
+    // Invalidate older polls. STOP remains available and invalidates this request in turn.
+    cancelHardwarePoll();
+    const epoch=hardwareEpoch;
+    runInteractionEpoch=epoch;renderLocks();
+    try{
+      const service=await getApiInfo();
+      if(epoch!==hardwareEpoch)return;
+      if(!service.capabilities?.includes('manual_checkpoint')){
+        throw new Error('This service does not support manual checkpoints. Start the matching launcher.');
+      }
+      const data=await fetchApi('/api/run-confirm',{runId,stepId},true);
+      if(epoch!==hardwareEpoch)return;
+      if(data.runId!==runId||data.checkpoint?.stepId===stepId)throw new Error('Checkpoint confirmation was not verified.');
+      acceptHardwareStatus(data);
+      queueHardwarePoll();
+    }catch(error){
+      if(epoch!==hardwareEpoch)return;
+      unknownHardwareStatus(error);
+      // A lost reply may mean that the next step has already started. Only read status.
+      try{
+        const status=await readHardwareSnapshot();
+        if(epoch!==hardwareEpoch)return;
+        acceptHardwareStatus(status);
+        showNotice('Confirmation was not verified. Status was refreshed without resending the command. Check the current step.',true);
+        queueHardwarePoll();
+      }catch(refreshError){
+        if(epoch===hardwareEpoch)unknownHardwareStatus(refreshError);
+      }
+    }finally{
+      if(runInteractionEpoch===epoch){runInteractionEpoch=null;renderLocks();}
+    }
+  }
+  async function refreshHardware(){
+    if(location.protocol==='file:'){showNotice('Open Start_Microwell.cmd to read hardware status.',true);return;}
+    if(runInteractionEpoch===hardwareEpoch||apiBusy||hardwareDiscovering)return;
+    const active=hardwareActive();
+    cancelHardwarePoll();
+    const epoch=hardwareEpoch;
+    runInteractionEpoch=epoch;
+    // An active run already locks the editor. Do not lock STOP during a status read.
+    if(!active)apiBusy=true;
+    renderLocks();
+    try{
+      const status=await readHardwareSnapshot();
+      if(epoch!==hardwareEpoch)return;
+      acceptHardwareStatus(status);
+      showNotice(hardwareActive()?'Hardware run status refreshed; monitoring resumed without resending the start command.':'Hardware run status refreshed.');
+      queueHardwarePoll();
+    }catch(error){
+      if(epoch===hardwareEpoch)unknownHardwareStatus(error);
+    }finally{
+      if(!active)apiBusy=false;
+      if(runInteractionEpoch===epoch)runInteractionEpoch=null;
+      renderLocks();
+    }
+  }
   async function stopHardware(){if(apiBusy||!hardwareActive()||hardwareStopRequested)return;cancelHardwarePoll();hardwareStopRequested=true;apiBusy=true;renderLocks();renderFlow();try{hardwareFollow=true;acceptHardwareStatus(await fetchApi('/api/run-stop',{},true));showNotice('Stop requested. A STOP acknowledgement does not confirm physical stopping.');queueHardwarePoll();}catch(error){unknownHardwareStatus(error);}finally{apiBusy=false;renderLocks();}}
 
   document.querySelectorAll('[data-tab]').forEach(button=>button.addEventListener('click',()=>chooseTab(button.dataset.tab)));
@@ -4341,10 +4818,23 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     renderDevices();
     renderLocks();
   }));
+  for(const key of ['id','chipId','operator','notes']){
+    $('experiment-'+key).addEventListener('change',event=>{
+      const value=event.target.value.trim();
+      if(key==='id'&&!value){renderExperiment();showNotice('Enter an experiment ID or select New experiment.',true);return;}
+      mutate(()=>{project.experiment={...currentExperiment(),[key]:value};});
+    });
+  }
+  $('new-experiment').addEventListener('click',()=>{
+    mutate(()=>{project.experiment=freshExperiment(currentExperiment().operator);});
+    showNotice('New experiment created. Check the chip ID before starting. Undo restores the previous details.');
+  });
+  $('export-archive').addEventListener('click',()=>exportHardwareArchive(hardwareStatus?.runId));
   $('project-name').addEventListener('change',event=>mutate(()=>{project.name=event.target.value.trim();}));
   $('usable-capacity').addEventListener('change',event=>mutate(()=>{project.hardware.usableCapacityUl=event.target.value===''?null:Number(event.target.value);}));
-  $('new-project').addEventListener('click',()=>{if(locked())return;const old=clone(project);mutate(()=>{project=Core.defaultProject();project.name=UI.display('New Microwell protocol');project.ports=old.ports;project.hardware=old.hardware;project.steps=[];selectedId=null;run=null;});renderRunState();showNotice('Created an empty protocol and retained the port settings. Use Undo to return.');});
+  $('new-project').addEventListener('click',()=>{if(locked())return;const old=clone(project);mutate(()=>{project=Core.defaultProject();project.experiment=freshExperiment();project.name=UI.display('New Microwell protocol');project.ports=old.ports;project.hardware=old.hardware;project.steps=[];selectedId=null;run=null;});renderRunState();showNotice('Created an empty protocol and retained the port settings. Use Undo to return.');});
   $('save-project').addEventListener('click',exportProject);$('open-project').addEventListener('click',()=>$('file-input').click());$('file-input').addEventListener('change',event=>importProject(event.target.files[0]));
+  $('add-checkpoint').addEventListener('click',()=>addStep('checkpoint'));
   $('add-infuse').addEventListener('click',()=>addStep('infuse'));$('add-wash').addEventListener('click',()=>addStep('wash'));$('add-wait').addEventListener('click',()=>addStep('wait'));
   $('move-before').addEventListener('click',()=>moveStep(-1));$('move-after').addEventListener('click',()=>moveStep(1));
   $('duplicate-step').addEventListener('click',()=>{const index=project.steps.findIndex(s=>s.id===selectedId);if(index<0)return;mutate(()=>{const copy=clone(project.steps[index]);copy.id=uid();project.steps.splice(index+1,0,copy);selectedId=copy.id;});});
@@ -4352,6 +4842,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   function undo(){if(locked()||apiBusy||!undoStack.length)return;redoStack.push(JSON.stringify(project));clearDeviceChecks();project=JSON.parse(undoStack.pop());run=null;if(!project.steps.some(s=>s.id===selectedId))selectedId=project.steps[0]?.id||null;saveDraft();renderAll();renderRunState();}
   function redo(){if(locked()||apiBusy||!redoStack.length)return;undoStack.push(JSON.stringify(project));clearDeviceChecks();project=JSON.parse(redoStack.pop());run=null;if(!project.steps.some(s=>s.id===selectedId))selectedId=project.steps[0]?.id||null;saveDraft();renderAll();renderRunState();}
   $('undo').addEventListener('click',undo);$('redo').addEventListener('click',redo);
+  $('sim-confirm-checkpoint').addEventListener('click',confirmSimulationCheckpoint);
   $('validate-plan').addEventListener('click',()=>{inspected=true;renderValidation();});$('run-simulation').addEventListener('click',()=>startSimulation());$('pause-simulation').addEventListener('click',togglePause);$('stop-simulation').addEventListener('click',stopSimulation);
   $('export-log').addEventListener('click',()=>{if(lastRecord)download('microwell-simulation-'+lastRecord.id+'.json',JSON.stringify(lastRecord,null,2));});
   for(const device of ['pump','valve']){
@@ -4371,7 +4862,10 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
   $('ack-recovery').addEventListener('change',renderLocks);
   $('recover-hardware').addEventListener('click',recoverHardware);
   $('refresh-ports').addEventListener('click',refreshPorts);$('probe-pump').addEventListener('click',()=>probe('pump'));$('probe-valve').addEventListener('click',()=>probe('valve'));$('stop-pump').addEventListener('click',stopPump);
-  $('run-hardware').addEventListener('click',startHardware);$('stop-hardware').addEventListener('click',stopHardware);$('refresh-hardware').addEventListener('click',refreshHardware);$('export-hardware-log').addEventListener('click',()=>{if(hardwareStatus)download('microwell-hardware-'+filename(hardwareStatus.runId||'status')+'.json',JSON.stringify({format:'microwell-hardware-log',softwareVersion:'0.1.6',exportedAt:new Date().toISOString(),status:hardwareStatus},null,2));});
+  $('hw-confirm-checkpoint').addEventListener('pointerdown',rememberCheckpointPress);
+  $('hw-confirm-checkpoint').addEventListener('keydown',rememberCheckpointPress);
+  $('hw-confirm-checkpoint').addEventListener('click',confirmHardwareCheckpoint);
+  $('run-hardware').addEventListener('click',startHardware);$('stop-hardware').addEventListener('click',stopHardware);$('refresh-hardware').addEventListener('click',refreshHardware);$('export-hardware-log').addEventListener('click',()=>{if(hardwareStatus)download('microwell-hardware-'+filename(hardwareStatus.runId||'status')+'.json',JSON.stringify({format:'microwell-hardware-log',softwareVersion:'0.1.7',exportedAt:new Date().toISOString(),status:hardwareStatus},null,2));});
   document.addEventListener('keydown',event=>{if(event.target.matches('input,textarea,select'))return;if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'){event.preventDefault();if(event.shiftKey)redo();else undo();}else if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();exportProject();}});
   window.addEventListener('beforeunload',event=>{if(locked()||unsaved){event.preventDefault();event.returnValue='';}});
   function switchLanguage(language){
@@ -4396,7 +4890,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, m
     for(const id of ['routing','primed','pulsed'])$('ack-'+id).checked=false;
     showNotice('Template applied. Review the timeline before starting. Undo restores the previous steps.');
   }});
-  Archive.init({download,showNotice});
+  Archive.init({download,showNotice,exportHardwareArchive});
   switchLanguage(UI.language());
   renderAll();renderRunState();
   if(location.hash==='#tubing')chooseTab('tubing');

@@ -204,6 +204,16 @@
     if (typeof project.name !== 'string' || !project.name.trim() || project.name.length > LIMITS.title) {
       problem('PROJECT_NAME', 'The protocol name must contain 1–120 characters.');
     }
+    if (own(project, 'experiment')) {
+      const info = project.experiment;
+      const limits = { id: 64, chipId: 64, operator: 64, notes: 500 };
+      if (!object(info) || Object.keys(info).length !== Object.keys(limits).length ||
+          Object.entries(limits).some(([key, size]) =>
+            !own(info, key) || typeof info[key] !== 'string' || info[key].length > size) ||
+          !info.id.trim()) {
+        problem('EXPERIMENT', 'Enter an experiment ID. IDs and operator names allow up to 64 characters each and notes up to 500.');
+      }
+    }
     const hardware = object(project.hardware) ? project.hardware : {};
     if (!object(project.hardware)) problem('HARDWARE', 'Hardware settings are missing.');
     if (own(hardware, 'tubing')) validateTubing(hardware.tubing, problem);
@@ -368,6 +378,12 @@
         prepRate(step.flowUlMin, 'Wash discharge rate', step.volumeUl, context);
         actionsCount += integer(step.cycles) && step.cycles > 0 ? step.cycles * 4 : 0;
         afterWash = true;
+      } else if (step.type === 'checkpoint') {
+        if (Object.keys(step).length !== 3 || typeof step.label !== 'string' ||
+            !step.label.trim() || step.label.length > LIMITS.title) {
+          problem('CHECKPOINT', 'A checkpoint requires a 1–120 character instruction and no timing or delivery settings.', context);
+        }
+        actionsCount += 1;
       } else if (step.type === 'wait') {
         if (!finite(step.durationSec) || step.durationSec < 0 || step.durationSec > 604800) problem('WAIT_DURATION', 'Wait duration must be between 0 seconds and 7 days.', context);
         if (typeof step.label !== 'string' || !step.label.trim() || step.label.length > LIMITS.title) problem('WAIT_LABEL', 'The wait step name must contain 1–120 characters.', context);
@@ -379,6 +395,7 @@
     warning('TIME_ESTIMATE', 'Estimated time includes aspiration, delivery, waits, and the final pulse interval. It excludes valve switching, position confirmation, acceleration, and communication delays.');
     warning('INITIAL_STATE', 'Simulation starts with 0 µL in the pump. Line priming, air removal, and fluid state require separate confirmation.');
     if (primeOnly) warning('PRIME_TRAVEL', 'Priming volumes describe piston travel. Check for air manually, including the P1 chip line.');
+    if (steps.some(step => object(step) && step.type === 'checkpoint')) warning('CHECKPOINT_TIME', 'Manual checkpoints require confirmation. Time spent at checkpoints is excluded from estimates.');
     if (steps.some(step => object(step) && step.type === 'infuse')) warning('TRANSITION_UNCALIBRATED', 'Line displacement and new reagent arrival at the chip inlet require calibration with the actual tubing. Default values are examples.');
     return { errors, warnings };
   }
@@ -439,7 +456,7 @@
     }
     if (!finite(elapsedSec)) throw new TypeError('Action elapsed time must be a finite number of seconds.');
     const elapsed = Math.min(action.durationSec, Math.max(0, elapsedSec));
-    const complete = elapsed >= action.durationSec;
+    const complete = action.type !== 'checkpoint' && elapsed >= action.durationSec;
     const fluid = action.type === 'dispense' || action.type === 'aspirate';
     let deliveredUl = 0;
     let on = false;
@@ -494,6 +511,7 @@
     // into the job. A draft may be empty or contain unfinished experimental steps.
     const job = { format: project?.format, version: project?.version, name: project?.name,
       hardware: project?.hardware, ports: project?.ports, steps: [step] };
+    if (project && own(project, 'experiment')) job.experiment = project.experiment;
     return buildPlan(job, assertValid(job, true));
   }
 
@@ -578,6 +596,10 @@
           dispense(step, step.wastePort, step.volumeUl, step.flowUlMin, 'wash');
           totalWasteUl += step.volumeUl;
         }
+      } else if (step.type === 'checkpoint') {
+        // A checkpoint adds no modeled time. Only explicit confirmation may finish it.
+        add(step, { type: 'checkpoint', portId: null, phase: 'checkpoint', durationSec: 0,
+          durationKnown: false, label: step.label });
       } else {
         add(step, { type: 'wait', portId: null, phase: 'wait', durationSec: step.durationSec,
           durationKnown: true, label: step.label });

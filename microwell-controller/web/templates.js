@@ -3,10 +3,11 @@
   'use strict';
   const KEY='microwell-step-templates-v1', Core=window.MicrowellCore, UI=window.MicrowellI18n;
   const $=id=>document.getElementById('template-'+id);
-  const presets={single:'Single infusion',sequence:'Two reagents with a wait',wash:'Wash to waste'};
+  const presets={single:'Single infusion',sequence:'Two reagents with a wait',wash:'Wash to waste',flowcheck:'Switch reagents with a manual check'};
   const fields={
     infuse:['sourcePort','chipPort','wastePort','volumeUl','transitionUl','flowUlMin','pulseVolumeUl','aspirateFlowUlMin','conditioningUl','conditioningCycles'],
     wash:['washPort','wastePort','volumeUl','cycles','aspirateFlowUlMin','flowUlMin'],
+    checkpoint:['label'],
     wait:['label','durationSec']
   };
   let app,custom=[],damaged=false,deleting=false,invalid=false;
@@ -55,6 +56,8 @@
     a.chipPort=b.chipPort=first('chip')[0];
     if(id==='wash')return [wash];
     if(id==='single')return [a];
+    if(id==='flowcheck')return [a,{type:'checkpoint',id:Core.newId('checkpoint'),
+      label:UI.display('Check chip filling and the next fluid path')},wash,b];
     if(id==='sequence')return [a,{type:'wait',id:Core.newId('wait'),label:UI.display('Reaction wait'),durationSec:60},b];
     return [];
   }
@@ -79,7 +82,8 @@
     else for(const s of steps){
       const row=document.createElement('li');
       const name=p=>UI.raw(app.portName(p));
-      const label=s.type==='wait'?UI.message('Wait · {0} s',s.durationSec):
+      const label=s.type==='checkpoint'?UI.message('Checkpoint · {0}',UI.raw(s.label)):
+        s.type==='wait'?UI.message('Wait · {0} s',s.durationSec):
         s.type==='wash'?UI.message('{0} → {1} · {2} µL × {3}',name(s.washPort),name(s.wastePort),s.volumeUl,s.cycles):
         UI.message('{0} → {1} · {2} µL + {3} µL displacement · {4} µL/min',name(s.sourcePort),name(s.chipPort),s.volumeUl,s.transitionUl,s.flowUlMin);
       UI.put(row,label);$('preview').append(row);

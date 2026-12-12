@@ -1,4 +1,4 @@
-Microwell Controller v0.1.6 — Windows portable package
+Microwell Controller v0.1.7 — Windows portable package
 
 1. Extract the complete ZIP. Do not run directly from the ZIP preview.
 2. Double-click Start_Microwell.cmd. The bilingual interface opens in your browser. Use the language switch at the top right.
@@ -54,7 +54,7 @@ Defaults: P1 chip; P2–P6 Reagent 1–5; P7 Wash buffer; P8 Waste.
 Target volume means new reagent at the chip inlet. Line displacement is extra.
 Wash to waste cleans the pump/common path; it does not replace chip inlet liquid.
 
-Microwell_Controller_v0.1.6.html is the offline editor/simulator.
+Microwell_Controller_v0.1.7.html is the offline editor/simulator.
 Use Start_Microwell.cmd for hardware access. Opening the interface never homes
 the pump, primes lines, changes addresses or resumes interrupted operations.
 
@@ -64,3 +64,10 @@ The separate .smoke.json report describes the Windows launch tests for this ZIP.
 
 Full instructions: app/README.md
 繁體中文說明：README_Windows_zh-TW.txt、app/README_zh-TW.md
+
+v0.1.7 flow checks
+Expand Experiment to review the experiment and chip IDs. Try Templates > Switch reagents
+with a manual check in simulation. Checkpoints require explicit confirmation between steps.
+Review reminders refer to this timeline only. Waste flushing does not clear P1.
+Manually prime and verify P1. Search History by ID and export device archives from the
+original computer. Verify flow and stopping on the actual hardware.

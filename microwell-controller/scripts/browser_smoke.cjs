@@ -240,6 +240,93 @@ function pairedAdapters() {
       ...(process.env.MICROWELL_CHROMIUM ? { executablePath: process.env.MICROWELL_CHROMIUM } : {}) });
     report.chromium = browser.version();
 
+    for (const width of [1366, 320]) await check('Linked experiment, manual gate and history at ' + width, async () => {
+      const { page, context, fixture } = await openPage(width, 'light', { language: 'default' });
+      const exp = 'EXP-FLOW-017', chip = 'MW-001', label = '核對 P1 管路與晶片填充狀態';
+      try {
+        await page.locator('#experiment-panel > summary').click();
+        await change(page, '#experiment-id', exp);
+        await change(page, '#experiment-chipId', chip);
+        await change(page, '#experiment-notes', 'PTFE · 0.8 mm');
+        await page.locator('.clip-toolbar summary').click();
+        await page.locator('#add-checkpoint').click();
+        await change(page, '#checkpoint-label', label);
+        const before = await page.evaluate(() => MicrowellUI.getProject());
+        assert.equal(before.experiment.id, exp);
+        assert.equal(before.experiment.chipId, chip);
+        assert.equal(before.steps[1].type, 'checkpoint');
+        assert.equal(before.steps[1].label, label);
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await assertFit(page); await screenshot(page, 'experiment-edit-' + width + '-zh');
+        await page.locator('#lang-en').click();
+        assert.equal(await page.locator('#checkpoint-label').inputValue(), label);
+        await assertFit(page);
+        await page.locator('#lang-zh').click();
+        await page.locator('#review-run').click();
+        assert((await page.locator('#review-summary').innerText()).includes(exp));
+        assert((await page.locator('#review-summary').innerText()).includes(label));
+        assert(await page.locator('#route-review').isVisible());
+        await assertFit(page);
+        await page.locator('#review-back').click();
+        await tab(page, 'run');
+        await page.locator('#simulation-speed').selectOption('600');
+        await openPrime(page);
+        await enterPrimeSettings(page);
+        await page.locator('#prime-simulate').click();
+        await page.waitForFunction(() => MicrowellUI.getRunRecord()?.status === 'completed');
+        const prime = await page.evaluate(() => MicrowellUI.getRunRecord());
+        assert.deepEqual(prime.projectSnapshot.experiment, before.experiment);
+        await tab(page, 'protocol');
+        await page.locator('#run-simulation').click();
+        await page.locator('#sim-confirm-checkpoint').waitFor();
+        assert.equal(await page.locator('#sim-checkpoint-label').innerText(), label);
+        assert.equal(await page.locator('#flow-map').getAttribute('data-motion'), 'checkpoint');
+        assert(await page.locator('#stop-simulation').isEnabled());
+        assert(await page.locator('#experiment-id').isDisabled());
+        assert(await page.locator('#new-experiment').isDisabled());
+        assert((await page.locator('#run-experiment').innerText()).includes(chip));
+        await assertFit(page); await screenshot(page, 'experiment-paused-' + width + '-zh');
+        await page.locator('#lang-en').click();
+        await assertFit(page);
+        await page.locator('#lang-zh').click();
+        const paused = await page.evaluate(() => MicrowellUI.getRunRecord());
+        assert.equal(paused.status, 'paused');
+        assert.equal(paused.events.at(-1).stepId, before.steps[1].id);
+        assert.equal(paused.events.filter(e => e.kind === 'checkpoint_confirmed').length, 0);
+        await page.locator('#sim-confirm-checkpoint').click();
+        await page.waitForFunction(() => MicrowellUI.getRunRecord()?.status === 'completed');
+        const log = await page.evaluate(() => MicrowellUI.getRunRecord());
+        assert.notEqual(log.id, prime.id);
+        assert.deepEqual(log.projectSnapshot.experiment, before.experiment);
+        assert.deepEqual(log.events.filter(e => e.kind === 'checkpoint_confirmed').map(e => e.label), [label]);
+        assert.equal(log.formalVolumeUl, 200);
+        await tab(page, 'history');
+        const rows = page.locator('#history-list button');
+        for (const term of [exp, chip, 'NO-SUCH-CHIP', chip]) {
+          await page.locator('#history-search').fill(term);
+          assert.equal(await rows.count(), term === 'NO-SUCH-CHIP' ? 0 : 2);
+        }
+        await page.locator('#history-task').selectOption('protocol');
+        assert.equal(await rows.count(), 1);
+        await assertFit(page); await screenshot(page, 'experiment-history-' + width + '-zh');
+        const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#history-export-json').click()]);
+        assert.deepEqual(JSON.parse(fs.readFileSync(await download.path(), 'utf8')), log);
+        const csv = await csvDownload(page, '#history-export-events', /^microwell-events-.*\.csv$/);
+        for (const value of [exp, chip, label, 'checkpoint_confirmed']) assert(csv.includes(value));
+        await tab(page, 'protocol');
+        await page.locator('#new-experiment').click();
+        const after = await page.evaluate(() => MicrowellUI.getProject());
+        assert.notEqual(after.experiment.id, exp);
+        assert.equal(after.experiment.chipId, '');
+        assert.deepEqual(after.steps, before.steps);
+        await page.reload(); await page.evaluate(() => MicrowellUI.whenReady());
+        await tab(page, 'history');
+        await page.locator('#history-search').fill(exp);
+        assert.equal(await rows.count(), 2, 'A new experiment must leave previous records intact');
+        assert.deepEqual(fixture.requests.filter(r => r.method === 'POST'), []);
+      } finally { await context.close(); }
+    });
+
     for (const width of [1366, 1024, 736, 320]) for (const theme of ['light', 'dark']) {
       await check('Layout ' + width + ' ' + theme, async () => {
         const { page, context } = await openPage(width, theme);
@@ -669,10 +756,14 @@ function pairedAdapters() {
         await page.locator('#file-input').setInputFiles({ name: 'legacy-v1.json', mimeType: 'application/json',
           buffer: Buffer.from(JSON.stringify(imported)) });
         await page.waitForFunction(() => MicrowellUI.getProject().name === '既有實驗流程');
-        assert.deepEqual(await page.evaluate(() => MicrowellUI.getProject()), imported);
+        const restored = await page.evaluate(() => MicrowellUI.getProject());
+        const { experiment, ...legacy } = restored;
+        assert.deepEqual(legacy, imported, 'The original workflow, port names and device settings must survive import');
+        assert.match(experiment.id, /^EXP-\d{8}-.+$/);
+        assert.deepEqual(experiment, { id: experiment.id, chipId: '', operator: '', notes: '' });
         assert.equal(await page.locator('#field-sourcePort').inputValue(), '2');
         await page.reload(); await page.evaluate(() => MicrowellUI.whenReady());
-        assert.deepEqual(await page.evaluate(() => MicrowellUI.getProject()), imported);
+        assert.deepEqual(await page.evaluate(() => MicrowellUI.getProject()), restored);
       } finally { await context.close(); }
     });
 
