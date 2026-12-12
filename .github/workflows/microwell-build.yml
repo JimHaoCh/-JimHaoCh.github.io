@@ -1,8 +1,8 @@
-name: Microwell v0.1.8 Windows packages
+name: Microwell v0.1.9 Windows packages
 
 on:
   push:
-    branches: [microwell-calibration-v0.1.8]
+    branches: [microwell-recovery-v0.1.9]
     paths:
       - 'microwell-controller/**'
       - '.github/workflows/microwell-build.yml'
@@ -56,11 +56,11 @@ jobs:
           assert hashlib.sha256(source.read_bytes()).hexdigest() == workflow['sha256']
           PY
       - name: Check release version
-        run: python -c "from scripts.build_windows import application_version; assert application_version() == '0.1.8'"
+        run: python -c "from scripts.build_windows import application_version; assert application_version() == '0.1.9'"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Microwell-v0.1.8-Offline
-          path: microwell-controller/Microwell_Controller_v0.1.8.html
+          name: Microwell-v0.1.9-Offline
+          path: microwell-controller/Microwell_Controller_v0.1.9.html
           if-no-files-found: error
           retention-days: 90
 
@@ -89,7 +89,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: Microwell-UI-v0.1.8
+          name: Microwell-UI-v0.1.9
           path: microwell-controller/test-results/browser/
           if-no-files-found: error
           retention-days: 90
@@ -137,12 +137,12 @@ jobs:
         run: >-
           python scripts/smoke_windows.py
           --arch ${{ matrix.arch }}
-          --package dist/Microwell_Controller_v0.1.8_Windows_${{ matrix.arch }}.zip
-          --report dist/Microwell_Controller_v0.1.8_Windows_${{ matrix.arch }}.smoke.json
+          --package dist/Microwell_Controller_v0.1.9_Windows_${{ matrix.arch }}.zip
+          --report dist/Microwell_Controller_v0.1.9_Windows_${{ matrix.arch }}.smoke.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: Microwell-v0.1.8-Windows-${{ matrix.arch }}
+          name: Microwell-v0.1.9-Windows-${{ matrix.arch }}
           path: microwell-controller/dist/*
           if-no-files-found: error
           compression-level: 0

@@ -1,6 +1,7 @@
 """Per-user run snapshots, append-only events and a hardware interruption latch."""
 from __future__ import annotations
 
+from collections import deque
 import hashlib
 import json
 import os
@@ -73,6 +74,9 @@ class RunRecord:
         data = encoded(snapshot)
         write_new(self.runs / (run_id + ".snapshot.json"), data)
         self.snapshot_hash = hashlib.sha256(data).hexdigest()
+        # A fault or power loss can prevent creation of the final manifest.
+        # Save a separate digest for comparing connections on a later launch.
+        write_new(self.runs / (run_id + ".snapshot.sha256"), self.snapshot_hash.encode("ascii"))
         self.events_hash = hashlib.sha256()
         self.count = 0
         self.terminal_written = False
@@ -113,6 +117,136 @@ class RunRecord:
                 raise OSError("The run manifest could not be verified.")
         self.marker.unlink(missing_ok=True)
 
+    def read_connection(self, run_id):
+        """Only compare a checksummed snapshot. Never use this to configure hardware."""
+        validate_run_id(run_id)
+        try:
+            digest = (self.runs / (run_id + ".snapshot.sha256")).read_bytes()
+            raw = (self.runs / (run_id + ".snapshot.json")).read_bytes()
+            if hashlib.sha256(raw).hexdigest().encode("ascii") != digest:
+                return None
+            snapshot = json.loads(raw)
+            if snapshot["runId"] != run_id:
+                return None
+            hardware = snapshot["projectSnapshot"]["hardware"]
+            connection = {key: hardware[key] for key in ("pump", "valve")}
+            if "usbPairing" in hardware:
+                connection["usbPairing"] = hardware["usbPairing"]
+            if all(isinstance(value, dict) for value in connection.values()):
+                return connection
+        except (OSError, KeyError, TypeError, ValueError, RecursionError):
+            pass  # Legacy or damaged snapshot. No original connection inferred.
+        return None
+
+    def record_recovery(self, run_id, entry):
+        """Append under the caller's control lock. Only the caller clears the latch."""
+        validate_run_id(run_id)
+        if self.lock is None or self.log is not None or self.marker.read_bytes().strip() != run_id.encode("ascii"):
+            raise OSError("The interrupted run changed before recovery.")
+        if not isinstance(entry, dict) or entry.get("runId", run_id) != run_id:
+            raise ValueError("Invalid recovery event.")
+        event = {**entry, "runId": run_id}
+        data = encoded({"entry": event, "sha256": hashlib.sha256(encoded(event)).hexdigest()})
+        self.runs.mkdir(exist_ok=True)
+        with (self.runs / (run_id + ".recovery.jsonl")).open("a+b") as log:
+            # A torn final line must not consume the next attempt or become valid.
+            if log.seek(0, os.SEEK_END):
+                log.seek(-1, os.SEEK_END)
+                if log.read(1) != b"\n":
+                    log.write(b"!\n")
+            log.write(data)
+            log.flush()
+            os.fsync(log.fileno())
+
+    def _read_recovery(self, run_id):
+        events = []
+        damaged = False
+        try:
+            with (self.runs / (run_id + ".recovery.jsonl")).open("rb") as log:
+                for line in log:
+                    try:
+                        record = json.loads(line)
+                        entry = record["entry"]
+                        if (line.endswith(b"\n") and entry["runId"] == run_id
+                                and record["sha256"] == hashlib.sha256(encoded(entry)).hexdigest()):
+                            events.append(entry)
+                            continue
+                    except (ValueError, TypeError, KeyError, RecursionError):
+                        pass
+                    damaged = True
+        except FileNotFoundError:
+            return {}  # No recovery attempts, including older records.
+        except OSError:
+            damaged = True
+        result = {"recoveryEvents": events}
+        if damaged or not events:
+            result["recoveryEventsDamaged"] = True
+        return result
+
+    def read_interruption(self, run_id):
+        """Project historical evidence only. Never restore live controls or a pending gate."""
+        validate_run_id(run_id)
+        recent = deque(maxlen=20)
+        truncated = False
+        last = None
+        try:
+            if not self.interrupted(run_id):
+                return {}
+            with (self.runs / (run_id + ".jsonl")).open("rb") as log:
+                # Long pulsed runs can have many thousands of events. Bound startup I/O.
+                tail = 256 * 1024
+                if log.seek(0, os.SEEK_END) > tail:
+                    log.seek(-tail, os.SEEK_END)
+                    log.readline()
+                    truncated = True
+                else:
+                    log.seek(0)
+                for line in log:
+                    last = None
+                    try:
+                        event = json.loads(line)
+                        if not line.endswith(b"\n") or not isinstance(event, dict):
+                            truncated = True
+                            continue
+                        # Reject non-finite numbers and damaged Unicode before returning to HTTP.
+                        encoded(event)
+                    except (TypeError, ValueError, RecursionError):
+                        truncated = True
+                        continue
+                    summary = event.get("summary")
+                    if isinstance(summary, dict) and summary.get("state") == "completed":
+                        truncated = True  # A completion event alone does not prove success.
+                        continue
+                    last = event
+                    truncated |= len(recent) == recent.maxlen
+                    recent.append({k: v for k, v in event.items()
+                                   if k in ("time", "kind", "message", "stepId", "elapsedSeconds")
+                                   and type(v) in (int, float, str)})
+        except (OSError, UnicodeError):
+            return {}
+        result = {"events": list(recent), "eventsTruncated": truncated}
+        if last and last.get("kind") == "motion_intent":
+            # A killed launcher may have logged an intent and no result. Do not
+            # promote this to a device position or an executed motion.
+            if last.get("motion") in ("aspirate", "dispense", "select") and type(last.get("portId")) is int:
+                result.update(lastPlannedMotion=last["motion"], lastPlannedPort=last["portId"])
+        if last and last.get("interrupted") is True:
+            summary = last.get("summary")
+            if isinstance(summary, dict) and summary.get("state") in ("fault", "stopped"):
+                for key in ("stepId", "error", "phase", "stopRequestedAt", "stopResultAt",
+                            "interruptedMotion", "stopError", "lastCompletedStepId", "faultDevice"):
+                    value = summary.get(key, last.get(key))
+                    if isinstance(value, str):
+                        result[key] = value
+                for key in ("stopAttempted", "stopAcknowledged", "stopWritePrevented"):
+                    if type(summary.get(key)) is bool:
+                        result[key] = summary[key]
+                for key in ("elapsedSeconds", "pumpPositionUl", "valvePort", "formalVolumeUl",
+                            "displacedVolumeUl", "primeDischargedUl", "interruptedPort"):
+                    if type(summary.get(key)) in (int, float) and summary[key] >= 0:
+                        result[key] = summary[key]
+        return result
+
     def read(self, run_id):
         """Check both files before reporting completeness, even on a later launch."""
         validate_run_id(run_id)
@@ -120,6 +254,8 @@ class RunRecord:
         snapshot = json.loads(raw)
         if not isinstance(snapshot, dict) or snapshot.get("runId") != run_id:
             raise ValueError("Invalid run ID.")
+        # Recovery attempts are separate evidence, outside the run manifest.
+        recovery = self._read_recovery(run_id)
         events, digest = [], hashlib.sha256()
         try:
             with (self.runs / (run_id + ".jsonl")).open("rb") as log:
@@ -139,13 +275,13 @@ class RunRecord:
                     summary = events[-1].get("summary") if events else None
                     if (isinstance(summary, dict) and summary.get("state") == "completed"
                             and expected == manifest and not self.interrupted(run_id)):
-                        return {**snapshot, "events": events, "archiveState": "complete",
+                        return {**snapshot, **recovery, "events": events, "archiveState": "complete",
                                 "summary": summary, "manifest": manifest}
         except (OSError, ValueError):
             # Keep every recoverable complete event. Never infer success from
             # the final event alone, or from a now-cleared recovery latch.
             pass
-        return {**snapshot, "events": events, "archiveState": "incomplete",
+        return {**snapshot, **recovery, "events": events, "archiveState": "incomplete",
                 "summary": events[-1].get("summary") if events else None}
 
     def interrupted(self, run_id):

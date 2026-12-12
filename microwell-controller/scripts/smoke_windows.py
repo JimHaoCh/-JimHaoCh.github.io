@@ -152,7 +152,7 @@ def smoke(package_zip, arch, report):
                                 api_info = json.loads(body)
                                 if api_info["version"] != info["version"] or api_info["hardware_execution_ready"] is not True or api_info["hardware_validated"] is not False:
                                     raise ValueError("Packaged server reports an unexpected version or execution mode")
-                                required = {"segmented_priming", "manual_checkpoint", "run_archive", "inventory_guard"}
+                                required = {"segmented_priming", "manual_checkpoint", "run_archive", "inventory_guard", "start_interlock"}
                                 if not required.issubset(api_info["capabilities"]):
                                     raise ValueError("Packaged server is missing required flow controls")
                                 http_checks[path]["verified_capabilities"] = sorted(required)

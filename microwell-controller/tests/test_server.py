@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 import app
 import executor
@@ -117,8 +118,9 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(info["hardware_execution_ready"])
         self.assertFalse(info["hardware_validated"])
-        self.assertEqual(info["version"], "0.1.8")
+        self.assertEqual(info["version"], "0.1.9")
         self.assertIn("segmented_priming", info["capabilities"])
+        self.assertIn("start_interlock", info["capabilities"])
         self.assertEqual(self.fake.calls, [])
         self.assertEqual(self.runner.calls, [])
 
@@ -178,7 +180,7 @@ class ServerTests(unittest.TestCase):
     def test_recovery_uses_checked_connections_and_requires_valid_session(self):
         config = self.run_payload()["project"]["hardware"]
         self.runner.status.update(state="fault", recoveryRequired=True)
-        payload = dict(pump=config["pump"], valve=config["valve"], wiring="isolated", confirmed=True)
+        payload = dict(pump=config["pump"], valve=config["valve"], wiring="isolated", confirmed=True, runId=None)
         for endpoint in ("/api/recover", "/api/pair"):
             self.assertEqual(self.request("POST", endpoint, payload, {"X-Microwell-Token": ""})[0], 403)
             self.assertEqual(self.request("POST", endpoint, dict(payload, commands=[1]))[0], 400)
@@ -186,6 +188,51 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/recover", payload)[1]["state"], "idle")
         self.assertEqual(self.runner.calls, [("recover", {"pump": config["pump"], "valve": config["valve"]}, "isolated", True)])
         self.assertEqual(self.fake.calls, [])
+
+    def test_recovery_rejects_stale_or_missing_id_before_device_checks(self):
+        config = self.run_payload()["project"]["hardware"]
+        payload = dict(pump=config["pump"], valve=config["valve"], wiring="isolated", confirmed=True)
+        self.runner.status.update(state="fault", runId="incident-B", recoveryRequired=True)
+        self.assertEqual(self.request("POST", "/api/recover", payload)[0], 400)
+        for value in (False, [], 1, "  "):
+            self.assertEqual(self.request("POST", "/api/recover", dict(payload, runId=value))[0], 400)
+        for value in ("incident-A", None):
+            status, data = self.request("POST", "/api/recover", dict(payload, runId=value, connectionConfirmed=True))
+            self.assertEqual(status, 409)
+            self.assertIn("interrupted run has changed", data["error"])
+        self.assertEqual(self.runner.calls, [])
+        self.assertTrue(self.runner.status["recoveryRequired"])
+        payload.update(runId="incident-B", connectionConfirmed=False)
+        self.assertEqual(self.request("POST", "/api/recover", payload)[0], 200)
+        self.assertEqual(len(self.runner.calls), 1)
+
+    def test_recovery_forwards_explicit_changed_connection_confirmation_only(self):
+        config = self.run_payload()["project"]["hardware"]
+        self.runner.status.update(state="fault", runId="incident-C", recoveryRequired=True)
+        payload = dict(pump=config["pump"], valve=config["valve"], wiring="isolated", confirmed=True,
+                       runId="incident-C", usbPairing={"pump": {}, "valve": {}})
+        with patch.object(self.runner, "recover", return_value={"state": "idle"}) as recover:
+            for value in ("true", 1, None):
+                self.assertEqual(self.request("POST", "/api/recover", dict(payload, connectionConfirmed=value))[0], 400)
+            recover.assert_not_called()
+            self.assertEqual(self.request("POST", "/api/recover", dict(payload, connectionConfirmed=True))[0], 200)
+            recover.assert_called_once_with({key: payload[key] for key in ("pump", "valve", "usbPairing")},
+                                            "isolated", True, connection_confirmed=True)
+
+    def test_manual_stop_forwards_pairing_only_to_stop_and_rejects_null(self):
+        payload = dict(port="COM4", address=128)
+        pairing = {"pump": {"port": "COM4"}, "valve": {"port": "COM5"}}
+        with patch.object(self.fake, "stop_pump", return_value={"command_acknowledged": True}) as stop:
+            for value in (0, False, [], "", None):
+                self.assertEqual(self.request("POST", "/api/stop", dict(payload, usbPairing=value))[0], 400)
+            self.assertEqual(self.request("POST", "/api/probe", dict(payload, device="pump", usbPairing=pairing))[0], 400)
+            stop.assert_not_called()
+            self.assertEqual(self.request("POST", "/api/stop", dict(payload, usbPairing=pairing))[0], 200)
+            stop.assert_called_once_with("COM4", 128, 9600, usb_pairing=pairing)
+            self.runner.status["state"] = "running"
+            self.assertEqual(self.request("POST", "/api/stop", dict(payload, usbPairing=pairing))[1]["state"], "stopping")
+            self.assertEqual(stop.call_count, 1)
+            self.assertEqual(self.runner.calls, [("cancel",)])
 
     def test_stop_ack_is_not_physical_confirmation(self):
         status, data = self.request("POST", "/api/stop", {"port": "COM4", "address": 128})
@@ -277,6 +324,50 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(data["physicalStopConfirmed"])
         self.assertEqual(self.runner.calls, [("cancel",)])
         self.assertEqual(self.fake.calls, [])
+
+    def test_stop_overtakes_delayed_start_body_and_blocks_replay(self):
+        identity = {"startId": "cancel_123456-AB"}
+        payload = dict(self.run_payload(), **identity)
+        body = json.dumps(payload).encode("ascii")
+        delayed = HTTPConnection("127.0.0.1", self.server.server_port, timeout=2)
+        try:
+            delayed.putrequest("POST", "/api/run")
+            delayed.putheader("Origin", self.server.origin)
+            delayed.putheader("X-Microwell-Token", self.server.token)
+            delayed.putheader("Content-Type", "application/json")
+            delayed.putheader("Content-Length", str(len(body)))
+            delayed.endheaders()
+            self.assertEqual(self.request("POST", "/api/run-stop", identity)[1]["state"], "idle")
+            delayed.send(body)
+            reply = delayed.getresponse()
+            self.assertEqual(reply.status, 409)
+            self.assertIn("cancelled", json.loads(reply.read())["error"])
+        finally:
+            delayed.close()
+        self.assertEqual(self.request("POST", "/api/run", payload)[0], 409)
+        self.assertEqual(self.runner.calls, [("cancel",)])
+        self.assertEqual(self.fake.calls, [])
+        self.assertEqual(self.request("POST", "/api/run", dict(payload, startId="A" * 80))[0], 200)
+
+    def test_consumed_start_id_cannot_launch_twice_but_stop_still_cancels(self):
+        identity = {"startId": "used_1234567890-ab"}
+        payload = dict(self.run_payload(), **identity)
+        self.assertEqual(self.request("POST", "/api/run", payload)[0], 200)
+        self.assertEqual(self.request("POST", "/api/run-stop", identity)[1]["state"], "stopping")
+        self.runner.status["state"] = "idle"
+        self.assertEqual(self.request("POST", "/api/run", payload)[0], 409)
+        self.assertEqual([call[0] for call in self.runner.calls], ["run", "cancel"])
+
+    def test_invalid_start_ids_and_unauthenticated_stop_have_no_side_effects(self):
+        payload = self.run_payload()
+        for value in (None, False, 1, {}, [], "x" * 15, "x" * 81, "x" * 16 + "?", "字" * 16):
+            self.assertEqual(self.request("POST", "/api/run", dict(payload, startId=value))[0], 400)
+            self.assertEqual(self.request("POST", "/api/run-stop", dict(startId=value))[0], 400)
+        identity = {"startId": "secure_1234567890-ab"}
+        self.assertEqual(self.request("POST", "/api/run-stop", identity, {"X-Microwell-Token": ""})[0], 403)
+        self.assertEqual(self.request("POST", "/api/run-stop", dict(identity, other=0))[0], 400)
+        self.assertEqual(self.runner.calls, [])
+        self.assertEqual(self.request("POST", "/api/run", dict(payload, **identity))[0], 200)
 
     def test_manual_stop_during_run_is_routed_to_worker(self):
         self.runner.status["state"] = "running"

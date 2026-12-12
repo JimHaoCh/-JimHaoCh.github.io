@@ -33,20 +33,19 @@ def enumerate_ports() -> list[dict]:
         raise HardwareError(f"Could not enumerate serial ports: {exc}") from exc
 
 
-def _selected_adapters(ports: list[str]) -> list[dict]:
-    """Resolve user-selected ports only, never a free-form serial path."""
+def _validate_ports(ports: list[str]) -> None:
     if (not isinstance(ports, list) or len(ports) != 2
             or not all(isinstance(p, str) and p.strip() for p in ports)
             or ports[0].strip().casefold() == ports[1].strip().casefold()):
         raise ValueError("Select two different serial ports for the USB adapters.")
-    available = enumerate_ports()
-    selected = []
-    for port in ports:
-        matches = [p for p in available if p["port"].casefold() == port.strip().casefold()]
-        if len(matches) != 1:
-            raise HardwareError("A selected serial port is missing or duplicated. Refresh the port list.")
-        selected.append(matches[0])
-    return selected
+
+
+def _adapter_on(available: list[dict], port: str) -> dict:
+    """Resolve one user-selected port only, never a free-form serial path."""
+    matches = [p for p in available if p["port"].casefold() == port.strip().casefold()]
+    if len(matches) != 1:
+        raise HardwareError("A selected serial port is missing or duplicated. Refresh the port list.")
+    return matches[0]
 
 
 def _binding(adapter: dict, device: dict) -> dict:
@@ -55,18 +54,29 @@ def _binding(adapter: dict, device: dict) -> dict:
             **{key: adapter.get(key) for key in (*_USB_FIELDS, "hardware_id")}}
 
 
+def _verify_adapter(available: list[dict], role: str, device: dict, pairing: dict) -> None:
+    try:
+        adapter = _adapter_on(available, device["port"])
+        if (not isinstance(pairing, dict) or "address" not in device
+                or pairing.get(role) != _binding(adapter, device)):
+            raise HardwareError(_PAIRING_CHANGED)
+    except HardwareError as exc:
+        exc.device = role  # The other adapter can disappear during a write.
+        raise
+
+
 def verify_pairing(config: dict) -> None:
-    """Check the USB side of a saved pairing. Preflight also verifies RTU identity."""
+    """Compare both saved USB bindings with one fresh enumeration."""
     if "usbPairing" not in config:
         return  # Older projects and manual connections have no pairing record.
     pairing = config["usbPairing"]
     if not isinstance(pairing, dict) or not all(isinstance(config.get(k), dict) for k in ("pump", "valve")):
         raise HardwareError(_PAIRING_CHANGED)
     roles = ("pump", "valve")
-    adapters = _selected_adapters([config[role].get("port") for role in roles])
-    for role, adapter in zip(roles, adapters):
-        if "address" not in config[role] or pairing.get(role) != _binding(adapter, config[role]):
-            raise HardwareError(_PAIRING_CHANGED)
+    _validate_ports([config[role].get("port") for role in roles])
+    available = enumerate_ports()
+    for role in roles:
+        _verify_adapter(available, role, config[role], pairing)
 
 
 def pair_adapters(pump: dict, valve: dict, ports: list[str]) -> dict:
@@ -75,7 +85,9 @@ def pair_adapters(pump: dict, valve: dict, ports: list[str]) -> dict:
     Both adapters can have the same VID/PID or lack a serial number. Never
     infer the device role from USB descriptors, port order or old COM names.
     """
-    adapters = _selected_adapters(ports)
+    _validate_ports(ports)
+    available = enumerate_ports()
+    adapters = [_adapter_on(available, port) for port in ports]
     devices = {"pump": pump, "valve": valve}
     endpoints = {}
     for role, device in devices.items():
@@ -154,7 +166,7 @@ def read_snapshot(port: str, address: int, device: str, baudrate: int = 9600) ->
             "warnings": warnings}
 
 
-def stop_pump(port: str, address: int, baudrate: int = 9600) -> dict:
+def stop_pump(port: str, address: int, baudrate: int = 9600, *, usb_pairing: dict | None = None) -> dict:
     """Identify this 250 µL pump, then send FC06 0008=0000 once.
 
     This only addresses the pump. The valve manual supplies no independent stop
@@ -166,6 +178,11 @@ def stop_pump(port: str, address: int, baudrate: int = 9600) -> dict:
             raise HardwareError("The reported address does not match. STOP was not sent; check the pump serial port and address.")
         if identity[2] >> 8 != 2:
             raise HardwareError("The reported type does not match the 250 µL pump. STOP was not sent to avoid writing to a valve or another device model.")
+        if usb_pairing is not None:
+            # A disconnected valve must not prevent stopping the original pump.
+            # Check after opening this handle and reading the RTU identity.
+            device = {"port": port, "address": address, "baudrate": baudrate}
+            _verify_adapter(enumerate_ports(), "pump", device, usb_pairing)
         client.write_register(0x0008, 0)
     return {"device": "pump", "port": port, "address": address,
             "command": "STOP", "command_acknowledged": True,

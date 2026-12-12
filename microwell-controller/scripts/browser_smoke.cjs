@@ -49,7 +49,7 @@ async function openPage(width = 1366, theme = 'light', options = {}) {
   const context = await browser.newContext({ viewport: { width, height: 768 }, colorScheme: theme,
     deviceScaleFactor: 1, reducedMotion: 'reduce', acceptDownloads: true,
     hasTouch: width === 320, isMobile: width === 320 });
-  const fixture = { project: options.project || Core.defaultProject(), state: { state: 'idle', events: [] },
+  const fixture = { project: options.project || Core.defaultProject(), state: options.initialStatus || { state: 'idle', events: [] },
     requests: [], loseStart: Boolean(options.loseStart), unknownInitial: Boolean(options.unknownInitial) };
   if (options.language !== 'default') await context.addInitScript(language => {
     if (!localStorage.getItem('microwell-ui-language')) localStorage.setItem('microwell-ui-language', language);
@@ -74,12 +74,16 @@ async function openPage(width = 1366, theme = 'light', options = {}) {
     }
     if (url.pathname === '/api/info') {
       await json({ token: 'browser-fixture-token', hardware_execution_ready: true, hardware_validated: false,
-        capabilities: options.oldService ? [] : ['segmented_priming', 'manual_checkpoint', 'run_archive', 'inventory_guard'] }); return;
+        capabilities: options.oldService ? [] : ['segmented_priming', 'manual_checkpoint', 'run_archive', 'inventory_guard', 'start_interlock'] }); return;
     }
     if (url.pathname === '/api/ports') { await json({ ports: options.ports || [] }); return; }
     if (url.pathname === '/api/pair' && options.pairing) {
       fixture.pairRequest = request.postDataJSON();
       await json(options.pairing); return;
+    }
+    if (url.pathname === '/api/run-archive' && options.archive) {
+      fixture.archiveRequest = request.postDataJSON();
+      await json(options.archive); return;
     }
     if (url.pathname === '/api/recover' && fixture.state.recoveryRequired) {
       fixture.recoveryRequest = request.postDataJSON();
@@ -89,6 +93,7 @@ async function openPage(width = 1366, theme = 'light', options = {}) {
     if (url.pathname === '/api/run') {
       const body = request.postDataJSON(); fixture.project = body.project;
       fixture.wiring = body.wiring;
+      fixture.startId = body.startId;
       const step = fixture.project.steps[0];
       const prime = step.type === 'prime';
       assert.deepEqual(body.acknowledgements, prime
@@ -109,9 +114,12 @@ async function openPage(width = 1366, theme = 'light', options = {}) {
         primeStrokeUl: Math.min(step.volumeUl, step.strokeUl), primeDischargedUl: 0,
         events: [{ time: '00:00:00', message: 'Hardware run started.' }]
       });
-      await json(fixture.state); return;
+      const initialReply = fixture.state;
+      if (options.delayStartReply) await options.delayStartReply;
+      await json(initialReply); return;
     }
     if (url.pathname === '/api/run-stop') {
+      fixture.stopRequest = request.postDataJSON();
       fixture.state = { ...fixture.state, state: 'stopped', action: 'Further commands cancelled.',
         physicalStopConfirmed: false, stopAcknowledged: true };
       await json(fixture.state); return;
@@ -764,6 +772,7 @@ function pairedAdapters() {
         await page.locator('#prime-start').click();
         await page.locator('#flow-map[data-motion="aspirate"]').waitFor();
         assert.deepEqual(commands(), ['/api/run']);
+        assert.match(fixture.startId, /^[A-Za-z0-9_-]{16,80}$/);
         assert.equal(fixture.wiring, 'isolated');
         assert.equal(fixture.project.steps.length, 1);
         const { id, ...step } = fixture.project.steps[0];
@@ -1086,7 +1095,9 @@ function pairedAdapters() {
 
         // The last reported valve port still says P1. Losing communication must
         // invalidate the visible readback and keep another hardware run locked.
+        const { pump, valve, usbPairing } = fixture.project.hardware;
         fixture.state = { ...fixture.state, state: 'fault', error: 'The device response timed out or its frame is incomplete.',
+          interruptedConnection: { pump, valve, usbPairing },
           recoveryRequired: true, sleepProtected: false, valveAgeSeconds: 9, stopAcknowledged: false };
         await page.waitForFunction(() => MicrowellUI.getHardwareStatus()?.recoveryRequired);
         assert.equal(await page.locator('#flow-map').getAttribute('data-motion'), 'fault');
@@ -1108,6 +1119,7 @@ function pairedAdapters() {
         await page.locator('[name="bus-mode"][value="isolated"]').check();
         assert(await page.locator('#ack-recovery').isVisible());
         assert(!(await page.locator('#ack-recovery').isChecked()));
+        assert(await page.locator('#ack-connection-change').isHidden(), 'Matching adapters require no extra confirmation');
         assert(await page.locator('#recover-hardware').isDisabled());
         await assertFit(page);
         // Keep the sticky status bar at the top of the full-page capture.
@@ -1118,6 +1130,7 @@ function pairedAdapters() {
         await page.locator('#recover-hardware').click();
         await page.waitForFunction(() => MicrowellUI.getHardwareStatus()?.recoveryRequired === false);
         assert.equal(fixture.recoveryRequest.confirmed, true);
+        assert.equal(fixture.recoveryRequest.runId, 'browser-fixture-run');
         assert.equal(fixture.recoveryRequest.wiring, 'isolated');
         assert.equal(fixture.recoveryRequest.pump.port, 'COM12');
         assert.equal(fixture.recoveryRequest.valve.port, 'COM8');
@@ -1126,6 +1139,104 @@ function pairedAdapters() {
         assert.equal(await page.evaluate(() => MicrowellUI.getHardwareStatus().state), 'idle');
         assert(await page.locator('#run-hardware').isEnabled());
       } finally { await context.close(); }
+    });
+
+    for (const width of [1366, 320]) await check('Restarted service preserves interruption details and archive at ' + width, async () => {
+      const runId = '40a3b768-db75-45ff-ac5a-dd8b50ee59a5';
+      const project = Core.defaultProject(), { pairing } = pairedAdapters();
+      for (const role of ['pump', 'valve']) project.hardware[role].port = pairing[role].port;
+      project.hardware.usbPairing = pairing;
+      // A launcher restart returns historical readbacks, without restoring
+      // the interrupted hardware configuration to the current browser draft.
+      const initialStatus = {
+        state: 'fault', restarted: true, recoveryRequired: true, runId, faultDevice: 'valve',
+        phase: 'delivery', interruptedMotion: 'dispense', interruptedPort: 1,
+        pumpPositionUl: 37, valvePort: 1, stopAttempted: true, stopAcknowledged: false,
+        stopRequestedAt: '2026-12-13T01:25:30.100Z', stopResultAt: '2026-12-13T01:25:31.200Z',
+        physicalStopConfirmed: false, archiveState: 'incomplete',
+        error: 'The device response timed out or its frame is incomplete.', events: []
+      };
+      // Compare a paired adapter that changed COM numbers with an old record
+      // that has no saved connection details.
+      const changedPort = width === 1366;
+      if (changedPort) {
+        const { pump, valve, usbPairing } = structuredClone(project.hardware);
+        pump.port = usbPairing.pump.port = 'COM10';
+        initialStatus.interruptedConnection = { pump, valve, usbPairing };
+      }
+      const archive = { format: 'microwell-run-archive', version: 1, runId,
+        archiveState: 'incomplete', events: [{ interrupted: true, faultDevice: 'valve' }] };
+      const { page, context, fixture } = await openPage(width, 'light', { project, initialStatus, archive, language: 'default' });
+      const posts = () => fixture.requests.filter(r => r.method === 'POST').map(r => r.path);
+      try {
+        assert(await page.locator('#recovery-panel').isVisible());
+        assert(await page.locator('#run-hardware').isDisabled());
+        assert(await page.locator('#recover-hardware').isDisabled());
+        assert(!(await page.locator('#ack-recovery').isChecked()));
+        for (const language of ['zh', 'en']) {
+          if (language === 'en') await page.locator('#lang-en').click();
+          const details = await page.locator('#recovery-report').innerText();
+          assert.match(details, /37\s*µL/);
+          assert.match(details, /P1\b/);
+          assert.match(details, language === 'zh' ? /閥/ : /valve/i);
+          assert.match(details, /STOP/i);
+          assert(await page.locator('#export-interruption').isVisible());
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await assertFit(page);
+          await screenshot(page, 'recovery-detail-' + width + '-' + language);
+        }
+        assert.deepEqual(posts(), [], 'Reopening or translating must not issue any commands');
+        const [download] = await Promise.all([
+          page.waitForEvent('download'), page.locator('#export-interruption').click()
+        ]);
+        assert.deepEqual(fixture.archiveRequest, { runId });
+        assert.deepEqual(JSON.parse(fs.readFileSync(await download.path(), 'utf8')), archive);
+        assert(await page.locator('#recover-hardware').isDisabled(), 'Downloading does not confirm recovery');
+        const connectionCheck = page.locator('#ack-connection-change');
+        assert.equal(await connectionCheck.isVisible(), changedPort);
+        await page.locator('#ack-recovery').check();
+        if (changedPort) {
+          assert(await page.locator('#recover-hardware').isDisabled(), 'Changed connections need separate confirmation');
+          await connectionCheck.check();
+        }
+        await page.locator('#recover-hardware').click();
+        await page.waitForFunction(() => MicrowellUI.getHardwareStatus()?.state === 'idle');
+        assert.equal(fixture.recoveryRequest.runId, runId);
+        assert.equal(fixture.recoveryRequest.confirmed, true);
+        assert.equal(fixture.recoveryRequest.connectionConfirmed === true, changedPort);
+        assert.equal(fixture.recoveryRequest.pump.port, 'COM12', 'Do not silently restore interrupted COM assignments');
+        assert.deepEqual(posts(), ['/api/run-archive', '/api/recover'], 'Unlock must not start or resume a run');
+        assert(await page.locator('#recovery-panel').isHidden());
+      } finally { await context.close(); }
+    });
+
+    await check('Stop during a pending start takes priority over a late running reply', async () => {
+      let releaseStart;
+      const delayStartReply = new Promise(resolve => { releaseStart = resolve; });
+      const { page, context, fixture } = await openPage(1366, 'light', { delayStartReply });
+      try {
+        await configureAndReview(page);
+        await Promise.all([
+          page.waitForRequest(request => request.url() === origin + '/api/run'),
+          page.locator('#run-hardware').click()
+        ]);
+        const stop = page.locator('#stop-hardware');
+        await stop.waitFor();
+        assert(await stop.isEnabled(), 'A pending HTTP response must not block STOP');
+        await stop.click();
+        await page.waitForFunction(() => MicrowellUI.getHardwareStatus()?.state === 'stopped');
+        assert.match(fixture.startId, /^[A-Za-z0-9_-]{16,80}$/);
+        assert.equal(fixture.stopRequest.startId, fixture.startId);
+        const startResponse = page.waitForResponse(response => response.url() === origin + '/api/run');
+        releaseStart();
+        assert.equal((await (await startResponse).json()).state, 'running');
+        // Let pending fetch handlers and rendering process the stale reply.
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.equal(await page.evaluate(() => MicrowellUI.getHardwareStatus().state), 'stopped');
+        assert(await page.locator('#global-run-alert').isVisible());
+        assert.deepEqual(fixture.requests.filter(r => r.method === 'POST').map(r => r.path),
+          ['/api/run', '/api/run-stop'], 'The late response must not trigger another command');
+      } finally { releaseStart(); await context.close(); }
     });
 
     await check('Lost start reply remains unknown without replay', async () => {

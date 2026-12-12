@@ -1,12 +1,21 @@
-# Microwell Flow v0.1.8
+# Microwell Flow v0.1.9
 
 A Traditional Chinese / English timeline interface for a 250 µL plunger pump and an eight-port selector valve over USB–RS485. Build a sequential protocol, name each port, simulate delivery, and explicitly start a hardware run through the local service.
 
 **Below 60 µL/min, delivery is pulsed and may be unstable. The set rate is a time average.** Pump position is used to estimate delivered volume; the application does not measure flow or reagent concentration. Hardware calibration and physical stop verification remain outstanding.
 
-## Flow tools in v0.1.8
+## Stopping and recovery in v0.1.9
 
-Export your previous JSON before upgrading. Previous releases share the browser draft but cannot enforce the supply checks. Keep the old package and JSON for rollback.
+- Stop remains available while the start reply is pending. The matching launcher consumes the start ID once. A cancellation received first prevents a delayed start. A later cancellation stops scheduling new actions. In-flight commands may still execute.
+- For separate USB adapters, use **Pair two USB adapters**. Paired endpoints are compared before each valve, speed and target write, and on a subsequent read when at least 0.5 s has elapsed since the previous comparison. Manual unpaired and shared-bus configurations lack this check. Adapters with identical visible descriptors and matching device identities may be indistinguishable.
+- After an attempted pump motion, cancellation or a fault triggers at most one pump STOP attempt. STOP checks the pump independently so a disconnected valve alone does not prevent this attempt. A missing or mismatched pump may prevent a write. Verify both devices physically, even after a reply. Timestamps describe software handling only.
+- Unexpected target changes, reversed motion or out-of-stroke readings suspend volume updates. Final position estimates require two matching endpoint readings and a valve check. This cannot detect every reset or measure actual delivery.
+- **Device setup** shows the interrupted action, historical readings, run ID and STOP outcome when available. An intent alone does not establish execution. Check the wiring manually when original settings are unavailable. Restore pairing if previously paired, and confirm changes separately. Two successful read-only checks unlock the controller. There is no automatic homing, resumption or top-up.
+- Download the interrupted archive there, or export the same device archive again from history after recovery. For valid IDs, `<runId>.recovery.jsonl` holds separate checks. JSON exports include `recoveryEvents` when available. Check the original files if `recoveryEventsDamaged` is present. The original run stays incomplete. Files may contain device identifiers. An abrupt shutdown can lose recent events.
+
+## Flow tools
+
+Export your previous JSON before upgrading. Both versions share the browser draft. Resolve interrupted runs in the new launcher before rolling back. Keep the old package and JSON for rollback.
 
 - **Displacement check.** Select an infusion step. Enter the cumulative volume at first arrival and at your stable reading at the chip inlet, both measured from the start of dispensing. Save the observations and note your method. Confirm the preview to update only this step's displacement, rounded up to a whole µL. The dose is unchanged. The dose plus displacement must fit one usable stroke. The geometric estimates A+B and B+C share the common tube. They are not calibration measurements. All tubing uses one configured inner diameter.
 - **Flow calibration.** Enter collection time in seconds and either volume in µL or net mass in mg with density in g/mL. Include pulse intervals and exclude aspiration and valve travel. Rate is 60 × volume / seconds. The mean, relative error and sample CV (two readings or more) use the same step and matching settings, potentially across experiments. No rate adjustment is automatic. Each page stores up to 100 entries. CSV includes all entries of that type, including original experiment and chip IDs. Save the protocol JSON for complete settings.
@@ -24,11 +33,11 @@ Export your previous JSON before upgrading. Previous releases share the browser 
 
 ## Start on Windows
 
-Download the matching `Windows_arm64.zip`, `Windows_x64.zip`, or `Windows_x86.zip` from the v0.1.8 test build. Extract the entire ZIP and double-click **Start_Microwell.cmd**. Keep its console open while using the interface. Python and pyserial are included; the USB–RS485 adapter still requires the manufacturer's appropriate Windows driver.
+Download the matching `Windows_arm64.zip`, `Windows_x64.zip`, or `Windows_x86.zip` from the v0.1.9 test build. Extract the entire ZIP and double-click **Start_Microwell.cmd**. Keep its console open while using the interface. Python and pyserial are included; the USB–RS485 adapter still requires the manufacturer's appropriate Windows driver.
 
 The service opens `http://127.0.0.1:8765` in the default browser. Using the same browser and address preserves the existing local draft. Export the protocol as JSON for a portable backup. The x86 package is tested under WOW64 on x64 Windows; it has not been verified on a physical 32-bit Windows installation. The packages are portable ZIPs, not signed installers or single-file executables.
 
-`Microwell_Controller_v0.1.8.html` supports offline editing and simulation. Hardware operations require the local service started by the launcher.
+`Microwell_Controller_v0.1.9.html` supports offline editing and simulation. Hardware operations require the local service started by the launcher.
 
 The first launch uses Traditional Chinese. Use **繁中 / English** in the header to switch in place. Port and protocol names are operator data and keep their original spelling. Live language changes do not send device commands.
 
@@ -127,7 +136,7 @@ Before starting an infusion protocol, confirm the tubing, primed and air-free li
 
 ## Development and evidence
 
-The v0.1.8 test branch is `microwell-calibration-v0.1.8`. The preceding version is available on `microwell-flow-v0.1.7`.
+The v0.1.9 test branch is `microwell-recovery-v0.1.9`. The preceding version is available on `microwell-calibration-v0.1.8`.
 
 ```sh
 python -m pip install -r requirements-hardware.txt

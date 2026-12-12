@@ -100,7 +100,7 @@
   let mutationInProgress=false, inspectorStep=null, inspectorType=null, renderedPorts=[];
   const detailsOpen=new Set(), deviceProbe={pump:null,valve:null};
   let hardwareStatus=null,hardwareTimer=null,hardwareStarting=false,hardwareDiscovering=false,hardwareStopRequested=false,hardwareFollow=false,hardwareEpoch=0;
-  let runInteractionEpoch=null, checkpointPress=null;
+  let runInteractionEpoch=null, checkpointPress=null, pendingStartId=null;
   const HARDWARE_STATES=['idle','preflight','running','stopping','completed','stopped','fault'];
   if(!Core){$('notice').hidden=false;UI.put($('notice'),'core.js is missing. Keep the complete program folder together, then open index.html.');$('notice').classList.add('error');return;}
   project=Core.defaultProject();project.experiment=freshExperiment();
@@ -398,7 +398,7 @@
     let alert='';
     if(data&&data.state==='unknown')alert='Device status unknown. Start and stop commands were not retried. Physical stop is unconfirmed. Refresh run status and check the device.';
     else if(uncertain){
-      const ack=UI.system(data.stopAcknowledged?'STOP acknowledged.':'Stop acknowledgement is unconfirmed.');
+      const ack=UI.system(stopOutcome(data));
       const physical=UI.system('Physical stop is unconfirmed. Check the device before continuing.');
       alert=failed?msg('Hardware fault: {0} {1} {2}',faultMessage(data),ack,physical):msg('{0} {1}',ack,physical);
     }
@@ -522,9 +522,11 @@
     $('run-hardware').disabled=offline||editingLocked||recoveryRequired()||hardwareLimits().length>0||(activeTab==='review'&&!reviewSupplyReady);
     $('pair-usb').disabled=offline||editingLocked||wiring()==='shared';
     $('recovery-panel').hidden=!recoveryRequired()||hardwareActive();
+    const connectionBlocked=!$('recovery-panel').hidden&&renderRecovery();
+    $('ack-connection-change').disabled=offline||editingLocked;
     $('ack-recovery').disabled=offline||editingLocked;
-    $('recover-hardware').disabled=offline||editingLocked||!recoveryRequired()||!$('ack-recovery').checked;
-    $('stop-hardware').disabled=apiBusy||!hardwareActive()||hardwareStopRequested;
+    $('recover-hardware').disabled=offline||editingLocked||!recoveryRequired()||!$('ack-recovery').checked||connectionBlocked;
+    $('stop-hardware').disabled=(apiBusy&&!hardwareStarting)||!hardwareActive()||hardwareStopRequested||hardwareStatus?.state==='stopping';
     $('refresh-hardware').disabled=offline||apiBusy||hardwareDiscovering||runInteractionEpoch===hardwareEpoch;
     const pending=hardwareCheckpoint();
     $('hw-checkpoint').hidden=!pending;
@@ -844,7 +846,7 @@
     if(!compiled.actions.length){showNotice('The protocol has no steps to simulate.',true);return;}
     if(animationId)cancelAnimationFrame(animationId);
     saveDraft();
-    lastRecord={format:'microwell-simulation-log',version:1,softwareVersion:'0.1.8',id:uid(),startedAt:new Date().toISOString(),status:'running',mode:'simulation',projectSnapshot:clone(compiled.projectSnapshot||project),timeBasis:'Modeled action time includes pulse intervals and excludes communication, valve switching, and position confirmation.',warnings:clone(compiled.warnings||[]),deliveryPlans:compiled.actions.filter(action=>action.phase==='delivery'&&action.type==='dispense').map(action=>({stepId:action.stepId,deliveryMode:action.deliveryMode||'continuous',averageFlowUlMin:action.flowUlMin,pulse:action.pulse?clone(action.pulse):null})),events:[]};
+    lastRecord={format:'microwell-simulation-log',version:1,softwareVersion:'0.1.9',id:uid(),startedAt:new Date().toISOString(),status:'running',mode:'simulation',projectSnapshot:clone(compiled.projectSnapshot||project),timeBasis:'Modeled action time includes pulse intervals and excludes communication, valve switching, and position confirmation.',warnings:clone(compiled.warnings||[]),deliveryPlans:compiled.actions.filter(action=>action.phase==='delivery'&&action.type==='dispense').map(action=>({stepId:action.stepId,deliveryMode:action.deliveryMode||'continuous',averageFlowUlMin:action.flowUlMin,pulse:action.pulse?clone(action.pulse):null})),events:[]};
     if(!lastRecord.projectSnapshot.experiment)lastRecord.projectSnapshot.experiment=clone(currentExperiment());
     if(compiled.strokes)lastRecord.primeDischargedUl=0;
     if(compiled.actions.some(a=>a.type==='checkpoint'))lastRecord.timeBasis+=' Manual confirmation time is excluded.';
@@ -960,6 +962,7 @@
     deviceProbe.valve=null;
     $('pairing-result').hidden=true;
     $('ack-recovery').checked=false;
+    $('ack-connection-change').checked=false;
     $('recovery-feedback').hidden=true;
   }
   function renderDevices(){
@@ -1097,21 +1100,104 @@
     UI.put(result,msg('Pump {0} · Valve {1} · Identities verified',pairing.pump.port,pairing.valve.port));
     showNotice('');
   }
+  function recoveryConnection(){
+    const original=hardwareStatus?.interruptedConnection;
+    const current=project.hardware;
+    const key=obj=>JSON.stringify([obj.pump,obj.valve,obj.usbPairing],
+      (name,value)=>value&&typeof value==='object'&&!Array.isArray(value)
+        ? Object.fromEntries(Object.keys(value).sort().map(k=>[k,value[k]])):value);
+    return {original,changed:Boolean(original&&key(original)!==key(current)),
+      missingPair:Boolean(original?.usbPairing&&!current.usbPairing)};
+  }
+  function stopOutcome(data){
+    if(data.stopAcknowledged===true)return 'STOP acknowledged.';
+    if(data.stopAttempted===false)return 'No pump STOP attempted';
+    if(data.stopWritePrevented)return 'STOP write blocked';
+    return 'Stop acknowledgement is unconfirmed.';
+  }
+  function renderRecovery(){
+    const data=hardwareStatus;
+    const {original,changed,missingPair}=recoveryConnection();
+    const report=$('recovery-report');
+    clear(report);
+    const item=(label,value,wide=false)=>{
+      const box=el('div',null,wide?'rec-wide':'rec-cell');
+      box.append(el('dt',label),el('dd',value));
+      report.append(box);
+    };
+    const stamp=value=>{
+      const d=new Date(value);
+      if(!value||!Number.isFinite(d.getTime()))return '—';
+      const pad=(x,n=2)=>String(x).padStart(n,'0');
+      return UI.raw(d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+' '+
+        [d.getHours(),d.getMinutes(),d.getSeconds()].map(x=>pad(x)).join(':')+'.'+pad(d.getMilliseconds(),3));
+    };
+    const motion={aspirate:'Aspirating',dispense:'Dispensing',select:'Switching valve'}[data.interruptedMotion];
+    const phase={wait:'Waiting',pulse_off:'Between pulses',checkpoint:'Manual confirmation required',
+      prime:'Segmented priming',preparation:'Filling',delivery:'Delivering',wash:'Wash to waste',conditioning:'Reagent conditioning'}[data.phase];
+    const code=port=>Number.isInteger(port)&&port>=1&&port<=8?'P'+port:'—';
+    const before=motion&&data.interruptedPort?msg('{0} · {1}',UI.system(motion),code(data.interruptedPort)):motion||phase||'—';
+    item('Interrupted action',before);
+    if(data.lastPlannedMotion){
+      const planned={aspirate:'Aspirating',dispense:'Dispensing',select:'Switching valve'}[data.lastPlannedMotion];
+      if(planned)item('Last planned action · execution unknown',msg('{0} · {1}',UI.system(planned),code(data.lastPlannedPort)),true);
+    }
+    item('Fault reported by',data.faultDevice==='pump'?'Pump':data.faultDevice==='valve'?'Valve':'—');
+    item('Last pump reading',Number.isFinite(data.pumpPositionUl)?fmt(data.pumpPositionUl)+' µL':'—');
+    item('Last valve reading',code(data.valvePort));
+    item('Pump STOP',stopOutcome(data),true);
+    if(data.stopRequestedAt||data.stopResultAt){
+      item('Stop requested · local time',stamp(data.stopRequestedAt));
+      item('STOP result · local time',stamp(data.stopResultAt));
+    }
+    if(data.stopError)item('STOP details',UI.report(data.stopError),true);
+    if(data.runId)item('Run ID',UI.raw(data.runId),true);
+    if(data.error)UI.put($('recovery-cause'),faultMessage(data));
+    $('recovery-cause').hidden=!data.error;
+    $('ack-change-row').hidden=!changed||missingPair;
+    $('connection-review').hidden=Boolean(original&&!changed);
+    const note=$('connection-review');
+    clear(note);
+    if(!original)note.append(el('p','Original connections unavailable. Check both cable labels and settings.'));
+    if(changed){
+      note.append(el('p',missingPair?'Pair both USB adapters again before recovery.':
+        'Connections changed. Verify both devices before unlocking.'));
+      for(const role of ['pump','valve']){
+        const fields=h=>{
+          const d=h[role],a=h.usbPairing?.[role];
+          return [d?.port,d?.address,d?.baudrate,a?.serial_number,a?.location,a?.vid,a?.pid,a?.hardware_id];
+        };
+        const labels=['Serial port','Address','Baud rate','USB serial number','USB location','VID','PID','USB ID'];
+        const from=fields(original),to=fields(project.hardware);
+        from.forEach((value,i)=>{
+          if(value===to[i])return;
+          note.append(el('p',msg('{0} · {1}   {2} → {3}',UI.system(role==='pump'?'Pump':'Valve'),
+            UI.system(labels[i]),UI.raw(value??'—'),UI.raw(to[i]??'—'))));
+        });
+      }
+    }
+    $('export-interruption').hidden=!data.runId||location.protocol==='file:';
+    return missingPair||(changed&&!$('ack-connection-change').checked);
+  }
   function openRecovery(){
     chooseTab('setup');
     $('recovery-panel').scrollIntoView({block:'center'});
-    $('ack-recovery').focus();
+    $('recovery-title').focus();
   }
   async function recoverHardware(){
     if(locked()||apiBusy||location.protocol==='file:'||!recoveryRequired()||!$('ack-recovery').checked)return;
+    const {changed,missingPair}=recoveryConnection();
+    if(missingPair||(changed&&!$('ack-connection-change').checked))return;
+    const runId=hardwareStatus.runId??null;
     $('ack-recovery').checked=false;
+    $('ack-connection-change').checked=false;
     const feedback=$('recovery-feedback');
     feedback.hidden=false;
     UI.put(feedback,'Checking devices and initial positions');
     await diagnostic(async()=>{
       const mode=verifyConnections();
       const {pump,valve,usbPairing}=project.hardware;
-      const status=await fetchApi('/api/recover',{pump,valve,wiring:mode,confirmed:true,usbPairing});
+      const status=await fetchApi('/api/recover',{pump,valve,wiring:mode,confirmed:true,usbPairing,runId,connectionConfirmed:changed});
       if(status.state!=='idle'||status.recoveryRequired!==false){
         throw new Error('Recovery is required before starting another run.');
       }
@@ -1134,7 +1220,7 @@
       UI.put($('diagnostic-summary'),UI.lines((data.warnings||[]).map(UI.system)));UI.put($('api-status'),'Read-only query completed. Pumping was not started.');UI.put($('diagnostic-output'),JSON.stringify(data,null,2));showNotice((device==='pump'?'Pump':'Valve')+' read-only query completed.');
     });
   }
-  async function stopPump(){if(hardwareActive()){await stopHardware();return;}await diagnostic(async()=>{const body=connectionGuard('pump');await getApiInfo();let data;try{data=await fetchApi('/api/stop',{port:body.port,address:body.address,baudrate:body.baudrate},true);}catch(error){const sent=error.responseData&&error.responseData.command_may_have_executed;if(sent===false){error.message='No STOP write was sent. Device status still requires confirmation. '+error.message;}else if(sent!==true&&error.status>=400&&error.status<500){error.message='The service did not accept the stop request. No STOP write was sent; device status still requires confirmation. '+error.message;}else{error.message='STOP acknowledgement is unconfirmed. The device may have received the command; status is unknown and the command was not retried. '+error.message;}manualStopWarning=error.message;renderGlobalRunState();throw error;}UI.put($('diagnostic-output'),JSON.stringify(data,null,2));if(HARDWARE_STATES.includes(data.state)){hardwareStopRequested=true;acceptHardwareStatus(data);chooseTab('devices');queueHardwarePoll();showNotice('The service is handling the hardware stop request. Physical stop still requires confirmation.');}else{manualStopWarning=data.physical_stop_confirmed?'':'STOP was processed. Physical stop is unconfirmed; check the devices.';showNotice(data.physical_stop_confirmed?'The service reports physical stop confirmation.':manualStopWarning,!data.physical_stop_confirmed);renderGlobalRunState();}});}
+  async function stopPump(){if(hardwareActive()){await stopHardware();return;}await diagnostic(async()=>{const body=connectionGuard('pump');await getApiInfo();let data;try{data=await fetchApi('/api/stop',{port:body.port,address:body.address,baudrate:body.baudrate,usbPairing:project.hardware.usbPairing},true);}catch(error){const sent=error.responseData&&error.responseData.command_may_have_executed;if(sent===false){error.message='No STOP write was sent. Device status still requires confirmation. '+error.message;}else if(sent!==true&&error.status>=400&&error.status<500){error.message='The service did not accept the stop request. No STOP write was sent; device status still requires confirmation. '+error.message;}else{error.message='STOP acknowledgement is unconfirmed. The device may have received the command; status is unknown and the command was not retried. '+error.message;}manualStopWarning=error.message;renderGlobalRunState();throw error;}UI.put($('diagnostic-output'),JSON.stringify(data,null,2));if(HARDWARE_STATES.includes(data.state)){hardwareStopRequested=true;acceptHardwareStatus(data);chooseTab('devices');queueHardwarePoll();showNotice('The service is handling the hardware stop request. Physical stop still requires confirmation.');}else{manualStopWarning=data.physical_stop_confirmed?'':'STOP was processed. Physical stop is unconfirmed; check the devices.';showNotice(data.physical_stop_confirmed?'The service reports physical stop confirmation.':manualStopWarning,!data.physical_stop_confirmed);renderGlobalRunState();}});}
 
   function renderHardwareReadbacks(data,snapshot){
     const uncertain=['unknown','fault','stopped','stopping'].includes(data.state);
@@ -1162,7 +1248,7 @@
     const data=hardwareStatus;if(!data)return;
     const titles={idle:'No active hardware run',preflight:'Checking devices and initial positions',running:'Hardware run in progress',stopping:'Stop requested · Awaiting service readback',completed:'Completed — position-based estimate',stopped:'Hardware run stopped · No automatic resume',fault:'Hardware run fault',unknown:'Hardware status unknown · Commands not retried'};
     const phases={checkpoint:data.checkpoint?'Manual confirmation required':data.action==='Manual checkpoint confirmed.'?'Checkpoint confirmed.':'Checkpoint',prime:'Segmented priming',preflight:'Preflight checks',select:'Switching valve',preparation:'Filling',conditioning:'Reagent conditioning',wash:'Wash to waste',delivery:'Delivering',transition:'Line displacement',formal:'New reagent delivery',wait:'Waiting',pulse_on:'Delivering pulse',pulse_off:'Between pulses',completed:'Completed'};
-    const snapshot=data.projectSnapshot&&Array.isArray(data.projectSnapshot.steps)&&Array.isArray(data.projectSnapshot.ports)?data.projectSnapshot:project;
+    const snapshot=data.projectSnapshot&&Array.isArray(data.projectSnapshot.steps)&&Array.isArray(data.projectSnapshot.ports)?data.projectSnapshot:{steps:[],ports:[]};
     const step=snapshot.steps.find(item=>item.id===data.stepId);
     UI.put($('hardware-run-state'),hardwareCheckpoint()?'Manual confirmation required':titles[data.state]||titles.unknown);
     UI.put($('hardware-current-route'),step?routeDescription(step,snapshot):data.projectSnapshot?UI.raw(snapshot.name):'No active protocol snapshot');
@@ -1174,7 +1260,7 @@
     const priming=snapshot.steps[0]?.type==='prime';
     UI.put($('hardware-dose-title'),priming?'Completed strokes to P8':'New reagent estimate · Protocol total');
     const total=snapshot.steps.filter(item=>item.type==='infuse').reduce((n,item)=>n+item.volumeUl,0);
-    UI.put($('hardware-volume'),Number.isFinite(data.formalVolumeUl)?fmt(data.formalVolumeUl)+' / '+fmt(total)+' µL':'—');
+    UI.put($('hardware-volume'),Number.isFinite(data.formalVolumeUl)?fmt(data.formalVolumeUl)+(data.projectSnapshot?' / '+fmt(total):'')+' µL':'—');
     UI.put($('hardware-elapsed'),Number.isFinite(data.elapsedSeconds)?clock(data.elapsedSeconds):'—');
     UI.put($('hardware-average-flow'),step&&step.type==='infuse'?fmt(step.flowUlMin)+' µL/min':'—');
     UI.put($('hardware-displacement'),Number.isFinite(data.displacedVolumeUl)?'Protocol line displacement estimate: '+fmt(data.displacedVolumeUl)+' µL':'');
@@ -1194,7 +1280,7 @@
     if(data.action)lines.push(msg('Current action: {0}',data.phase==='wait'?UI.raw(data.action):UI.system(data.action)));
     if(data.phase)lines.push(msg('Current phase: {0}',UI.system(phases[data.phase]||data.phase)));
     const historical=['unknown','fault','stopped','stopping'].includes(data.state);
-    if(Number.isInteger(data.valvePort))lines.push(msg(historical?'Last valve reading · {0}':'Valve position readback: {0}',portName(data.valvePort,snapshot)));
+    if(Number.isInteger(data.valvePort))lines.push(msg(historical?'Last valve reading · {0}':'Valve position readback: {0}',data.projectSnapshot?portName(data.valvePort,snapshot):'P'+data.valvePort));
     if(Number.isFinite(data.pumpPositionUl))lines.push(msg(historical?'Last pump reading · {0}':'Pump position readback: {0}',fmt(data.pumpPositionUl)+' µL'));
     if(Number.isFinite(data.formalVolumeUl))lines.push(msg('New reagent volume (position-derived): {0}',fmt(data.formalVolumeUl)+' µL'));
     if(Number.isFinite(data.displacedVolumeUl))lines.push(msg('Line displacement (position-derived): {0}',fmt(data.displacedVolumeUl)+' µL'));
@@ -1202,7 +1288,8 @@
     if(warning)lines.push(msg('Warning: {0}',UI.system(warning)));
     if(data.error)lines.push(msg('Error: {0}',UI.system(typeof data.error==='string'?data.error:JSON.stringify(data.error))));
     if(['stopping','stopped','fault','unknown'].includes(data.state)){
-      lines.push(msg('STOP acknowledgement: {0}',UI.system(data.stopAcknowledged?'Received':'Unconfirmed')));
+      if(data.stopWritePrevented||data.stopAttempted===false)lines.push(stopOutcome(data));
+      else lines.push(msg('STOP acknowledgement: {0}',UI.system(data.stopAcknowledged?'Received':'Unconfirmed')));
       lines.push(data.physicalStopConfirmed?'The service reported physical stop confirmation.':'Physical stop unconfirmed. Check the physical device.');
     }
     if(Array.isArray(data.events)&&data.events.length){
@@ -1271,7 +1358,7 @@
       const compiled=priming?Core.compilePrime(job,job.steps[0]):Core.compile(job);
       if(!Stock.check(compiled)){showNotice('Check the available supply and waste space.',true);return;}
     }
-    let dispatched=false;apiBusy=true;renderLocks();
+    let dispatched=false,epoch;apiBusy=true;renderLocks();
     try{
       const mode=verifyConnections();
       const service=await getApiInfo();
@@ -1282,20 +1369,29 @@
         throw new Error('This service does not support manual checkpoints. Start the matching launcher.');
       }
       if(priming&&!service.capabilities?.includes('segmented_priming'))throw new Error('This service does not support segmented priming. Start the matching launcher.');
-      cancelHardwarePoll();hardwareStarting=true;hardwareStopRequested=false;
+      if(service.version&&!service.capabilities?.includes('start_interlock')){
+        throw new Error('Launch the matching version to protect pending starts.');
+      }
+      cancelHardwarePoll();epoch=hardwareEpoch;
+      hardwareStarting=true;hardwareStopRequested=false;
+      pendingStartId=service.capabilities?.includes('start_interlock')?uid():null;
+      // A delayed reply must never attach the previous job's STOP or volume to this start.
+      hardwareStatus={state:'preflight',events:[],physicalStopConfirmed:false};
+      renderHardwareState();
       for(const id of ['routing','primed','pulsed'])$('ack-'+id).checked=false;
       Prime.reset();
       renderLocks();monitorMode='hardware';chooseTab('run');dispatched=true;
       saveDraft();
       const snapshot=clone(job);
       if(!snapshot.experiment)snapshot.experiment=clone(currentExperiment());
-      const data=await fetchApi('/api/run',{project:snapshot,acknowledgements,wiring:mode},true);
-      hardwareStarting=false;hardwareFollow=true;acceptHardwareStatus(data);
+      const data=await fetchApi('/api/run',{project:snapshot,acknowledgements,wiring:mode,startId:pendingStartId||undefined},true);
+      if(epoch!==hardwareEpoch)return;
+      hardwareStarting=false;hardwareFollow=true;acceptHardwareStatus(data);pendingStartId=null;
       if(hardwareActive())showNotice(priming?'Priming started. Only P8 receives the discharge.':'Hardware run submitted. Progress uses service readback; low-flow average delivery still requires calibration.');
       queueHardwarePoll();
     }
-    catch(error){hardwareStarting=false;if(dispatched&&(error.status===409||!(error.status>=400&&error.status<500))){unknownHardwareStatus(error);}else{UI.put($('hardware-run-state'),'The hardware run was not started.');UI.put($('hardware-run-output'),error.responseData?JSON.stringify(error.responseData,null,2):error.message);showNotice(error.message,true);}}
-    finally{apiBusy=false;renderLocks();}
+    catch(error){if(dispatched&&epoch!==hardwareEpoch)return;hardwareStarting=false;if(dispatched&&(error.status===409||!(error.status>=400&&error.status<500))){unknownHardwareStatus(error);}else{if(dispatched){hardwareStatus=null;pendingStartId=null;}UI.put($('hardware-run-state'),'The hardware run was not started.');UI.put($('hardware-run-output'),error.responseData?JSON.stringify(error.responseData,null,2):error.message);showNotice(error.message,true);}}
+    finally{if(!dispatched||epoch===hardwareEpoch){apiBusy=false;renderLocks();}}
   }
   function hardwareCheckpoint(){
     const data=hardwareStatus, pending=data?.checkpoint;
@@ -1376,7 +1472,25 @@
       renderLocks();
     }
   }
-  async function stopHardware(){if(apiBusy||!hardwareActive()||hardwareStopRequested)return;cancelHardwarePoll();hardwareStopRequested=true;apiBusy=true;renderLocks();renderFlow();try{hardwareFollow=true;acceptHardwareStatus(await fetchApi('/api/run-stop',{},true));showNotice('Stop requested. A STOP acknowledgement does not confirm physical stopping.');queueHardwarePoll();}catch(error){unknownHardwareStatus(error);}finally{apiBusy=false;renderLocks();}}
+  async function stopHardware(){
+    if((apiBusy&&!hardwareStarting)||!hardwareActive()||hardwareStopRequested||hardwareStatus?.state==='stopping')return;
+    // A pending start may reach the service after STOP. The server consumes
+    // this ID even when idle. Invalidate the old HTTP reply in either order.
+    cancelHardwarePoll();
+    const startId=pendingStartId;
+    hardwareStarting=false;hardwareStopRequested=true;apiBusy=true;
+    if(hardwareStatus?.state==='preflight')hardwareStatus.state='stopping';
+    renderLocks();renderFlow();
+    try{
+      hardwareFollow=true;
+      const data=await fetchApi('/api/run-stop',{startId:startId||undefined},true);
+      acceptHardwareStatus(data);pendingStartId=null;
+      showNotice(startId&&data.state==='idle'?'Start cancelled. No active run reported. Check the devices.':
+        'Stop requested. A STOP acknowledgement does not confirm physical stopping.');
+      queueHardwarePoll();
+    }catch(error){unknownHardwareStatus(error);}
+    finally{apiBusy=false;renderLocks();}
+  }
 
   document.querySelectorAll('[data-tab]').forEach(button=>button.addEventListener('click',()=>chooseTab(button.dataset.tab)));
   $('review-run').addEventListener('click',openReview);
@@ -1435,12 +1549,14 @@
   $('pair-usb').addEventListener('click',pairUsb);
   $('open-recovery').addEventListener('click',openRecovery);
   $('ack-recovery').addEventListener('change',renderLocks);
+  $('ack-connection-change').addEventListener('change',renderLocks);
+  $('export-interruption').addEventListener('click',()=>exportHardwareArchive(hardwareStatus?.runId));
   $('recover-hardware').addEventListener('click',recoverHardware);
   $('refresh-ports').addEventListener('click',refreshPorts);$('probe-pump').addEventListener('click',()=>probe('pump'));$('probe-valve').addEventListener('click',()=>probe('valve'));$('stop-pump').addEventListener('click',stopPump);
   $('hw-confirm-checkpoint').addEventListener('pointerdown',rememberCheckpointPress);
   $('hw-confirm-checkpoint').addEventListener('keydown',rememberCheckpointPress);
   $('hw-confirm-checkpoint').addEventListener('click',confirmHardwareCheckpoint);
-  $('run-hardware').addEventListener('click',startHardware);$('stop-hardware').addEventListener('click',stopHardware);$('refresh-hardware').addEventListener('click',refreshHardware);$('export-hardware-log').addEventListener('click',()=>{if(hardwareStatus)download('microwell-hardware-'+filename(hardwareStatus.runId||'status')+'.json',JSON.stringify({format:'microwell-hardware-log',softwareVersion:'0.1.8',exportedAt:new Date().toISOString(),status:hardwareStatus},null,2));});
+  $('run-hardware').addEventListener('click',startHardware);$('stop-hardware').addEventListener('click',stopHardware);$('refresh-hardware').addEventListener('click',refreshHardware);$('export-hardware-log').addEventListener('click',()=>{if(hardwareStatus)download('microwell-hardware-'+filename(hardwareStatus.runId||'status')+'.json',JSON.stringify({format:'microwell-hardware-log',softwareVersion:'0.1.9',exportedAt:new Date().toISOString(),status:hardwareStatus},null,2));});
   document.addEventListener('keydown',event=>{if(event.target.matches('input,textarea,select'))return;if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'){event.preventDefault();if(event.shiftKey)redo();else undo();}else if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();exportProject();}});
   window.addEventListener('beforeunload',event=>{if(locked()||unsaved){event.preventDefault();event.returnValue='';}});
   function switchLanguage(language){

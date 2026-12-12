@@ -10,6 +10,7 @@ import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import re
 import secrets
 import sys
 import threading
@@ -20,7 +21,7 @@ import hardware
 import executor
 from run_record import state_directory
 
-VERSION = "0.1.8"
+VERSION = "0.1.9"
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 BODY_LIMIT = 2_097_152
 STATIC_FILES = {
@@ -44,6 +45,15 @@ def reject_constant(value):
     raise ValueError(f"JSON does not accept {value}.")
 
 
+def start_id(data):
+    if "startId" not in data:
+        return None  # Older clients do not attach a request ID.
+    value = data["startId"]
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,80}", value):
+        raise ValueError("Invalid start ID.")
+    return value
+
+
 class LocalServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -54,6 +64,9 @@ class LocalServer(ThreadingHTTPServer):
         self.runner = runner if runner is not None else executor.Runner(storage=state_directory(), app_version=VERSION)
         self.control_lock = threading.RLock()
         self.token = secrets.token_urlsafe(32)
+        # Retain both consumed and cancelled IDs for this launcher session.
+        # A delayed POST must never become valid again after another run.
+        self.used_start_ids: set[str] = set()
         super().__init__(("127.0.0.1", port), Handler)
 
     def server_close(self):
@@ -107,7 +120,7 @@ class Handler(BaseHTTPRequestHandler):
                              "hardware_execution_ready": True, "hardware_validated": False,
                              "capabilities": ["editor", "simulation", "serial_read", "pump_stop", "hardware_workflow",
                                               "pulsed_average", "usb_pairing", "recovery", "dual_monitor", "segmented_priming",
-                                              "manual_checkpoint", "run_archive", "inventory_guard"],
+                                              "manual_checkpoint", "run_archive", "inventory_guard", "start_interlock"],
                              "message": "The local execution service is available. Hardware testing and flow calibration have not been completed."})
         elif path == "/api/run-status":
             self._send(200, self.server.runner.snapshot())
@@ -159,13 +172,18 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("The request must be a JSON object.")
             if path == "/api/run":
-                if set(data) - {"wiring"} != {"project", "acknowledgements"}:
+                if set(data) - {"wiring", "startId"} != {"project", "acknowledgements"}:
                     raise ValueError("A run request must include the protocol and all three acknowledgements.")
-                if "wiring" in data:
-                    if not isinstance(data["project"], dict) or data["wiring"] not in ("isolated", "shared"):
-                        raise ValueError("Select the current RS485 wiring arrangement first.")
-                    executor.validate_connection(data["project"].get("hardware"), data["wiring"])
+                request_id = start_id(data)
                 with self.server.control_lock:
+                    if request_id is not None:
+                        if request_id in self.server.used_start_ids:
+                            raise executor.ExecutionError("This start request was already used or cancelled. Refresh hardware status.")
+                        self.server.used_start_ids.add(request_id)
+                    if "wiring" in data:
+                        if not isinstance(data["project"], dict) or data["wiring"] not in ("isolated", "shared"):
+                            raise ValueError("Select the current RS485 wiring arrangement first.")
+                        executor.validate_connection(data["project"].get("hardware"), data["wiring"])
                     result = self.server.runner.start(data["project"], data["acknowledgements"])
                 self._send(200, result)
                 return
@@ -193,21 +211,38 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, result)
                 return
             if path == "/api/recover":
-                if set(data) - {"usbPairing"} != {"pump", "valve", "wiring", "confirmed"} or data["wiring"] not in ("shared", "isolated"):
+                required = {"pump", "valve", "wiring", "confirmed", "runId"}
+                if (set(data) - {"usbPairing", "connectionConfirmed"} != required
+                        or data["wiring"] not in ("shared", "isolated")
+                        or not isinstance(data.get("connectionConfirmed", False), bool)):
                     raise ValueError("Confirm physical stop, routing and zero position before recovery.")
+                run_id = data["runId"]
+                if run_id is not None and (not isinstance(run_id, str) or not run_id.strip()):
+                    raise ValueError("Invalid run ID.")
                 config = {k: data[k] for k in ("pump", "valve", "usbPairing") if k in data}
+                confirmation = {"connection_confirmed": True} if data.get("connectionConfirmed") is True else {}
                 with self.server.control_lock:
-                    result = self.server.runner.recover(config, data["wiring"], data["confirmed"])
+                    if self.server.runner.snapshot().get("runId") != run_id:
+                        raise executor.ExecutionError("The interrupted run has changed. Refresh hardware status before recovery.")
+                    result = self.server.runner.recover(config, data["wiring"], data["confirmed"], **confirmation)
                 self._send(200, result)
                 return
             if path == "/api/run-stop":
-                if data:
+                if set(data) - {"startId"}:
                     raise ValueError("A stop request does not accept additional commands.")
+                request_id = start_id(data)
                 with self.server.control_lock:
+                    if request_id is not None:
+                        # This request may arrive before the matching start.
+                        self.server.used_start_ids.add(request_id)
                     result = self.server.runner.stop()
                 self._send(200, result)
                 return
             allowed = {"port", "address", "baudrate", "device"}
+            if path == "/api/stop":
+                allowed.add("usbPairing")
+                if "usbPairing" in data and not isinstance(data["usbPairing"], dict):
+                    raise ValueError("Invalid USB pairing.")
             if set(data) - allowed:
                 raise ValueError("The request contains unsupported fields.")
             port, address = data.get("port"), data.get("address")
@@ -235,6 +270,8 @@ class Handler(BaseHTTPRequestHandler):
                         result = {**status, "command_acknowledged": False,
                                   "physical_stop_confirmed": False,
                                   "message": "Stop requested. Check hardware run status for the STOP acknowledgement."}
+                    elif "usbPairing" in data:
+                        result = self.server.hardware.stop_pump(port, address, baudrate, usb_pairing=data["usbPairing"])
                     else:
                         result = self.server.hardware.stop_pump(port, address, baudrate)
             self._send(200, result)

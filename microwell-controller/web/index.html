@@ -20,7 +20,7 @@
 <body>
   <div class="app-shell">
     <header class="app-header">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">μ</span><h1>Microwell Flow</h1><span class="version">v0.1.8</span></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">μ</span><h1>Microwell Flow</h1><span class="version">v0.1.9</span></div>
       <nav class="app-tabs" aria-label="Workspaces">
         <button class="tab active" type="button" data-tab="protocol" aria-current="page">Protocol</button>
         <button class="tab" type="button" data-tab="tubing">Tubing</button>
@@ -622,7 +622,13 @@
               <section class="device-form"><div class="section-heading"><h3>Valve</h3><span id="valve-probe-state" class="secondary small">Not checked</span></div><div class="device-fields"><label>Serial port<input id="valve-port" list="available-ports" placeholder="e.g. COM4" autocomplete="off" data-edit></label><label>Address<input id="valve-address" type="number" min="1" max="247" data-edit></label></div><p id="valve-adapter" class="small secondary adapter-note" hidden></p><button type="button" id="probe-valve">Read valve status</button></section>
             </div>
             <section id="recovery-panel" class="run-checks" aria-labelledby="recovery-title" hidden>
-              <h3 id="recovery-title">Verify before unlocking</h3>
+              <h3 id="recovery-title" tabindex="-1">Verify before unlocking</h3>
+              <p id="recovery-cause" class="rec-cause" hidden></p>
+              <dl id="recovery-report"></dl>
+              <p class="small">Readings are historical. A STOP reply does not confirm that either device has stopped.</p>
+              <button type="button" id="export-interruption" hidden>Download interrupted run (JSON)</button>
+              <div id="connection-review" class="small" hidden></div>
+              <label id="ack-change-row" hidden><input id="ack-connection-change" type="checkbox"> I checked the changed connections against the original equipment.</label>
               <p>Check the pump and valve connections above. If power failed during motion, follow the manufacturer’s reset procedure with a safe outlet first.</p>
               <label><input id="ack-recovery" type="checkbox"> I verified both devices are stopped, the fluid path is safe and the pump is at zero.</label>
               <button type="button" id="recover-hardware" class="primary" disabled>Verify and unlock</button>

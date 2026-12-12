@@ -295,3 +295,57 @@ test('a lost start acknowledgement remains globally unknown across tabs and lock
   }
   assert.equal(app.requests.filter(([path])=>path==='/api/run').length,1);
 });
+
+test('an unknown new start cannot reuse the preceding STOP receipt or position', async ()=>{
+  const app=await prepare();
+  service(app,()=>response(state(app,'stopped',{stopAcknowledged:true})));
+  await app.send('run-hardware');
+  assert.equal(app.status().stopAcknowledged,true);
+  for(const name of ['routing','primed','pulsed'])app.$('ack-'+name).checked=true;
+  service(app,()=>{throw new Error('lost response');});
+  await app.send('run-hardware');
+  assert.equal(app.status().state,'unknown');
+  assert.equal(app.status().stopAcknowledged,undefined);
+  assert.equal(app.status().runId,undefined);
+  assert.doesNotMatch(app.$('hardware-run-output').textContent,/98 µL|STOP acknowledgement: Received/);
+});
+
+test('a delayed start reply cannot replace a cancelled job when STOP arrived first', async ()=>{
+  const app=await prepare();
+  let resolveStart, startId;
+  app.context.fetch=async(path,options)=>{
+    if(path==='/api/info')return response({token:'test',capabilities:['start_interlock']});
+    if(path==='/api/run'){
+      startId=JSON.parse(options.body).startId;
+      return new Promise(resolve=>{resolveStart=resolve;});
+    }
+    assert.equal(path,'/api/run-stop');
+    assert.equal(JSON.parse(options.body).startId,startId);
+    return response({state:'idle',events:[]});
+  };
+  const pending=app.send('run-hardware');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(startId);
+  assert.equal(app.$('stop-hardware').disabled,false);
+  await app.send('stop-hardware');
+  resolveStart(response({error:'This start request was already used or cancelled.'},409));
+  await pending;
+  assert.equal(app.status().state,'idle');
+  assert.equal(app.getState().locked,false);
+  assert.match(app.$('notice').textContent,/cancelled/);
+  assert.equal(app.timers.size,0);
+});
+
+test('after a launcher restart historical readbacks never borrow a route or total from the draft',async()=>{
+  const app=await prepare();
+  const p=app.getProject();
+  service(app,()=>response({state:'fault',runId:'interrupted',restarted:true,recoveryRequired:true,
+    stepId:p.steps[0].id,formalVolumeUl:9,valvePort:1,pumpPositionUl:37,stopWritePrevented:true,events:[]}));
+  await app.send('refresh-hardware');
+  assert.equal(app.$('hardware-volume').textContent,'9 µL');
+  assert.equal(app.$('hardware-average-flow').textContent,'—');
+  assert.equal(app.$('hardware-current-route').textContent,'No active protocol snapshot');
+  assert.ok(!app.$('hardware-run-output').textContent.includes(p.ports[0].name));
+  assert.match(app.$('recovery-report').textContent,/STOP write blocked/);
+  assert.match(app.$('recovery-report').textContent,/37 µL/);
+});

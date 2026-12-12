@@ -117,7 +117,7 @@ test('device log requires a selected UUID, explicit request and local session au
   const archive = {format:'microwell-run-archive',version:1,runId:uuid,archiveState:'complete',
     projectSnapshot:snapshot(),events:status.events,summary:{state:'completed'}};
   const app = createApp({protocol:'http:',fetch:async(path,options)=>{
-    const data = {'/api/run-status':status,'/api/info':{token:'test',version:'0.1.8'},'/api/run-archive':archive}[path];
+    const data = {'/api/run-status':status,'/api/info':{token:'test',version:'0.1.9'},'/api/run-archive':archive}[path];
     assert(data);
     if (path === '/api/run-archive') {
       assert.equal(options.method,'POST');
