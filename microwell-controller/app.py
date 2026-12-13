@@ -21,7 +21,7 @@ import hardware
 import executor
 from run_record import state_directory
 
-VERSION = "0.1.9"
+VERSION = "0.2.0"
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 BODY_LIMIT = 2_097_152
 STATIC_FILES = {
@@ -37,6 +37,8 @@ STATIC_FILES = {
     "/calibration.js": ("calibration.js", "application/javascript; charset=utf-8"),
     "/inventory.js": ("inventory.js", "application/javascript; charset=utf-8"),
     "/liquids.js": ("liquids.js", "application/javascript; charset=utf-8"),
+    "/acceptance.js": ("acceptance.js", "application/javascript; charset=utf-8"),
+    "/dashboard.js": ("dashboard.js", "application/javascript; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
 }
 
@@ -120,7 +122,7 @@ class Handler(BaseHTTPRequestHandler):
                              "hardware_execution_ready": True, "hardware_validated": False,
                              "capabilities": ["editor", "simulation", "serial_read", "pump_stop", "hardware_workflow",
                                               "pulsed_average", "usb_pairing", "recovery", "dual_monitor", "segmented_priming",
-                                              "manual_checkpoint", "run_archive", "inventory_guard", "start_interlock"],
+                                              "manual_checkpoint", "run_archive", "inventory_guard", "start_interlock", "segment_diameters"],
                              "message": "The local execution service is available. Hardware testing and flow calibration have not been completed."})
         elif path == "/api/run-status":
             self._send(200, self.server.runner.snapshot())

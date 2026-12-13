@@ -1,10 +1,20 @@
-# Microwell Flow v0.1.9
+# Microwell Flow v0.2.0
 
 A Traditional Chinese / English timeline interface for a 250 µL plunger pump and an eight-port selector valve over USB–RS485. Build a sequential protocol, name each port, simulate delivery, and explicitly start a hardware run through the local service.
 
 **Below 60 µL/min, delivery is pulsed and may be unstable. The set rate is a time average.** Pump position is used to estimate delivered volume; the application does not measure flow or reagent concentration. Hardware calibration and physical stop verification remain outstanding.
 
-## Stopping and recovery in v0.1.9
+## Experiment overview and flow setup in v0.2.0
+
+- **Home** shows the draft's dose, displacement, direct waste, estimated duration and amounts by port. Separate priming and chip effluent are excluded. Select a row to review it. Matching calibration records indicate availability, not an assessment of measurement quality.
+- **Protocol** remains the default startup page. To change this, select **Open this page on startup** on Home. Active runs and interrupted runs take priority. **Review & run** clears previous confirmations and opens preflight without starting a device.
+- The timeline scales steps by estimated duration. Drag a step or use Alt + Left / Right to reorder it without changing the parameters. Use the buttons below for short steps or manual checkpoints. Time estimates exclude communication, valve movement, position checks and manual confirmation.
+- **Device tests** records manual observations of communication, position readback and stopping. Measure physical stop separately from software response (ms). Leave untested items pending. The page issues no device commands and cannot unlock hardware. Home uses the latest assessment per check for the current experiment, chip and device settings. Export these local browser records separately as CSV or JSON.
+- Each segment A, B and C can use its own bore. Blanks inherit the default (initially 0.8 mm). Review calibration after changing effective diameters. Tube geometry does not change programmed volumes or initiate priming. Prime P1 manually.
+
+**Back up the protocol JSON before upgrading.** v0.2.0 reads v0.1.9 protocols. Files retain schema 1 when all overrides are blank. Any explicit segment diameter changes the file and browser draft to schema 2, which requires v0.2.0 or a compatible later reader. For rollback, use the original backup with the v0.1.9 package.
+
+## Stopping and recovery
 
 - Stop remains available while the start reply is pending. The matching launcher consumes the start ID once. A cancellation received first prevents a delayed start. A later cancellation stops scheduling new actions. In-flight commands may still execute.
 - For separate USB adapters, use **Pair two USB adapters**. Paired endpoints are compared before each valve, speed and target write, and on a subsequent read when at least 0.5 s has elapsed since the previous comparison. Manual unpaired and shared-bus configurations lack this check. Adapters with identical visible descriptors and matching device identities may be indistinguishable.
@@ -17,7 +27,7 @@ A Traditional Chinese / English timeline interface for a 250 µL plunger pump an
 
 Export your previous JSON before upgrading. Both versions share the browser draft. Resolve interrupted runs in the new launcher before rolling back. Keep the old package and JSON for rollback.
 
-- **Displacement check.** Select an infusion step. Enter the cumulative volume at first arrival and at your stable reading at the chip inlet, both measured from the start of dispensing. Save the observations and note your method. Confirm the preview to update only this step's displacement, rounded up to a whole µL. The dose is unchanged. The dose plus displacement must fit one usable stroke. The geometric estimates A+B and B+C share the common tube. They are not calibration measurements. All tubing uses one configured inner diameter.
+- **Displacement check.** Select an infusion step. Enter the cumulative volume at first arrival and at your stable reading at the chip inlet, both measured from the start of dispensing. Save the observations and note your method. Confirm the preview to update only this step's displacement, rounded up to a whole µL. The dose is unchanged. The dose plus displacement must fit one usable stroke. The geometric estimates A+B and B+C share the common tube. They are not calibration measurements. Each segment uses its effective inner diameter.
 - **Flow calibration.** Enter collection time in seconds and either volume in µL or net mass in mg with density in g/mL. Include pulse intervals and exclude aspiration and valve travel. Rate is 60 × volume / seconds. The mean, relative error and sample CV (two readings or more) use the same step and matching settings, potentially across experiments. No rate adjustment is automatic. Each page stores up to 100 entries. CSV includes all entries of that type, including original experiment and chip IDs. Save the protocol JSON for complete settings.
 - **Applicability.** Review previous measurements when geometry, port selection, prior liquid source, hardware settings, conditioning or rate changes. Incompatible records cannot be directly applied. Existing displacement settings remain in place. Check physical changes that the software cannot detect, including fittings, replacements and initial fluid.
 - **Supply & waste.** Enter current volumes, optional reserves and free waste space in µL. The planned draw includes displacement, conditioning and wash. Hardware start is blocked for known shortages in the submitted job. The combined forecast for independent priming followed by the protocol is advisory. Blank amounts and changed port identities require manual verification. Blank reserve means zero. Only direct discharge is counted. Account for chip effluent and shared containers separately. Re-enter amounts after every operation or refill. There is no automatic deduction.
@@ -33,11 +43,11 @@ Export your previous JSON before upgrading. Both versions share the browser draf
 
 ## Start on Windows
 
-Download the matching `Windows_arm64.zip`, `Windows_x64.zip`, or `Windows_x86.zip` from the v0.1.9 test build. Extract the entire ZIP and double-click **Start_Microwell.cmd**. Keep its console open while using the interface. Python and pyserial are included; the USB–RS485 adapter still requires the manufacturer's appropriate Windows driver.
+Download the matching `Windows_arm64.zip`, `Windows_x64.zip`, or `Windows_x86.zip` from the v0.2.0 test build. Extract the entire ZIP and double-click **Start_Microwell.cmd**. Keep its console open while using the interface. Python and pyserial are included; the USB–RS485 adapter still requires the manufacturer's appropriate Windows driver.
 
 The service opens `http://127.0.0.1:8765` in the default browser. Using the same browser and address preserves the existing local draft. Export the protocol as JSON for a portable backup. The x86 package is tested under WOW64 on x64 Windows; it has not been verified on a physical 32-bit Windows installation. The packages are portable ZIPs, not signed installers or single-file executables.
 
-`Microwell_Controller_v0.1.9.html` supports offline editing and simulation. Hardware operations require the local service started by the launcher.
+`Microwell_Controller_v0.2.0.html` supports offline editing and simulation. Hardware operations require the local service started by the launcher.
 
 The first launch uses Traditional Chinese. Use **繁中 / English** in the header to switch in place. Port and protocol names are operator data and keep their original spelling. Live language changes do not send device commands.
 
@@ -76,7 +86,7 @@ For two adapters on a USB hub, choose separate adapters and select **Pair two US
 
 ### Tubing
 
-Choose a source and its corresponding outlet. Enter the source, common and outlet tube lengths in cm. All three PTFE tubes use one inside diameter in mm, initially 0.8 mm. Leave an unknown length blank. Enter 0 only if the segment is absent. Branch lengths stay with the physical port numbers when you rename them. Workflow JSON retains schema version 1 and supports earlier protocols.
+Choose a source and its corresponding outlet. Enter the source, common and outlet tube lengths in cm. Enter the default PTFE inside diameter in mm (initially 0.8) and override individual segments as needed. Leave an unknown length blank. Enter 0 only if the segment is absent. Branch lengths stay with the physical port numbers when you rename them. The common tube has a single override shared across routes.
 
 Each tube holds `π × (inside diameter in mm / 2)² × length in cm × 10` µL. The example below uses a 0.8 mm bore and source, common and outlet lengths of 10, 5 and 15 cm, respectively.
 
@@ -136,7 +146,7 @@ Before starting an infusion protocol, confirm the tubing, primed and air-free li
 
 ## Development and evidence
 
-The v0.1.9 test branch is `microwell-recovery-v0.1.9`. The preceding version is available on `microwell-calibration-v0.1.8`.
+The v0.2.0 test branch is `microwell-workspace-v0.2.0`. The preceding version is available on `microwell-recovery-v0.1.9`.
 
 ```sh
 python -m pip install -r requirements-hardware.txt

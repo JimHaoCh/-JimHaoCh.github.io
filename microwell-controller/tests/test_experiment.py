@@ -24,7 +24,7 @@ GATE = {"type": "checkpoint", "id": "verify", "label": "核對 P1 管路"}
 def experiment():
     job = project()
     job["experiment"] = DETAILS.copy()
-    job["hardware"]["tubing"] = {"idMm": 0.8, "commonCm": 20}
+    job["hardware"]["tubing"] = {"innerDiameterMm": 0.8, "commonCm": 20, "portsCm": {}}
     job["steps"].insert(0, GATE.copy())
     return job
 

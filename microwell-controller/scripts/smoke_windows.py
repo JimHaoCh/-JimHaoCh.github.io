@@ -124,7 +124,7 @@ def smoke(package_zip, arch, report):
                     http_checks = {}
                     # /api/ports is deliberately not requested: only static
                     # files and info are necessary to prove the packaged UI.
-                    scripts = ("i18n.js", "core.js", "archive.js", "flowmap.js", "templates.js", "prime.js", "calibration.js", "inventory.js", "liquids.js", "app.js")
+                    scripts = ("i18n.js", "core.js", "archive.js", "flowmap.js", "templates.js", "prime.js", "calibration.js", "inventory.js", "liquids.js", "acceptance.js", "dashboard.js", "app.js")
                     for path in ("/", "/style.css", *("/" + name for name in scripts), "/api/info", "/api/run-status"):
                         with urllib.request.urlopen(origin + path, timeout=10) as response:
                             body = response.read()
@@ -152,7 +152,7 @@ def smoke(package_zip, arch, report):
                                 api_info = json.loads(body)
                                 if api_info["version"] != info["version"] or api_info["hardware_execution_ready"] is not True or api_info["hardware_validated"] is not False:
                                     raise ValueError("Packaged server reports an unexpected version or execution mode")
-                                required = {"segmented_priming", "manual_checkpoint", "run_archive", "inventory_guard", "start_interlock"}
+                                required = {"segmented_priming", "manual_checkpoint", "run_archive", "inventory_guard", "start_interlock", "segment_diameters"}
                                 if not required.issubset(api_info["capabilities"]):
                                     raise ValueError("Packaged server is missing required flow controls")
                                 http_checks[path]["verified_capabilities"] = sorted(required)

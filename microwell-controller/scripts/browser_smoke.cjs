@@ -10,7 +10,7 @@ const { chromium } = require('playwright');
 const root = path.resolve(process.env.MICROWELL_PROJECT_ROOT || path.join(__dirname, '..'));
 const output = path.resolve(process.env.MICROWELL_BROWSER_OUTPUT || path.join(root, 'dist', 'browser-review'));
 const Core = require(path.join(root, 'web', 'core.js'));
-const workspaces = ['protocol', 'setup', 'tubing', 'tools', 'run', 'history'];
+const workspaces = ['protocol', 'home', 'acceptance', 'setup', 'tubing', 'tools', 'run', 'history'];
 const flowTools = ['dead', 'rate', 'stock', 'liquid'];
 fs.mkdirSync(output, { recursive: true });
 const report = {
@@ -26,6 +26,7 @@ const server = http.createServer((req, res) => {
     '/archive.js': ['archive.js', 'text/javascript'], '/flowmap.js': ['flowmap.js', 'text/javascript'],
     '/templates.js': ['templates.js', 'text/javascript'], '/prime.js': ['prime.js', 'text/javascript'],
     '/calibration.js': ['calibration.js', 'text/javascript'], '/inventory.js': ['inventory.js', 'text/javascript'],
+    '/dashboard.js': ['dashboard.js', 'text/javascript'], '/acceptance.js': ['acceptance.js', 'text/javascript'],
     '/liquids.js': ['liquids.js', 'text/javascript'],
     '/app.js': ['app.js', 'text/javascript'] };
   if (pathname === '/favicon.ico') { res.writeHead(204); res.end(); return; }
@@ -74,7 +75,7 @@ async function openPage(width = 1366, theme = 'light', options = {}) {
     }
     if (url.pathname === '/api/info') {
       await json({ token: 'browser-fixture-token', hardware_execution_ready: true, hardware_validated: false,
-        capabilities: options.oldService ? [] : ['segmented_priming', 'manual_checkpoint', 'run_archive', 'inventory_guard', 'start_interlock'] }); return;
+        capabilities: options.oldService ? [] : ['segmented_priming', 'manual_checkpoint', 'run_archive', 'inventory_guard', 'start_interlock', 'segment_diameters'] }); return;
     }
     if (url.pathname === '/api/ports') { await json({ ports: options.ports || [] }); return; }
     if (url.pathname === '/api/pair' && options.pairing) {
@@ -180,6 +181,12 @@ async function assertFit(page) {
   assert.equal(layout.unlabelled.length, 0, 'Unlabelled visible inputs: ' + layout.unlabelled.join(', '));
   return layout;
 }
+async function assertNavigation(page) {
+  const clipped = await page.locator('.app-tabs .tab').evaluateAll(nodes => nodes
+    .filter(n => n.scrollWidth > n.clientWidth + 2 || n.scrollHeight > n.clientHeight + 2)
+    .map(n => n.dataset.tab));
+  assert.deepEqual(clipped, [], 'Navigation labels must fit');
+}
 async function configureAdapters(page) {
   await tab(page, 'setup');
   await expandFor(page, '#pump-port'); await change(page, '#pump-port', 'COM3');
@@ -261,6 +268,208 @@ function pairedAdapters() {
     browser = await chromium.launch({ headless: true,
       ...(process.env.MICROWELL_CHROMIUM ? { executablePath: process.env.MICROWELL_CHROMIUM } : {}) });
     report.chromium = browser.version();
+
+    for (const width of [1366, 320]) await check('Dashboard shortcuts, launch preference and interrupted hardware at ' + width, async () => {
+      const { page, context, fixture } = await openPage(width, 'light', { language: 'default' });
+      try {
+        const active = () => page.evaluate(() => MicrowellUI.getState().activeTab);
+        const reload = async () => {
+          await page.reload();
+          await page.evaluate(() => MicrowellUI.whenReady());
+        };
+        assert.equal(await active(), 'protocol');
+        await tab(page, 'home');
+        const title = page.locator('#home-title'), pin = page.locator('#home-pin');
+        assert.match(await title.innerText(), /[\u3400-\u9fff]/u);
+        for (const name of ['home', 'acceptance']) {
+          assert.match(await page.locator('[data-tab="' + name + '"]').innerText(), /[\u3400-\u9fff]/u);
+        }
+        await assertNavigation(page);
+        assert(!await pin.isChecked(), 'Opening the dashboard must not change the launch preference');
+        await assertFit(page);
+        await screenshot(page, 'dashboard-' + width + '-zh');
+        await page.locator('#lang-en').click();
+        assert.doesNotMatch(await title.innerText(), /[\u3400-\u9fff]/u);
+        await assertFit(page);
+        for (const [shortcut, target] of [['plan','protocol'],['tubing','tubing'],['supply','tools'],['acceptance','acceptance']]) {
+          await page.locator('#home-' + shortcut).click();
+          assert.equal(await active(), target, 'Dashboard link ' + shortcut);
+          if (shortcut === 'supply') assert(await page.locator('#tool-stock-body').isVisible());
+          await tab(page, 'home');
+        }
+        await configureAdapters(page);
+        await tab(page, 'home');
+        await page.locator('#home-review').click();
+        assert.equal(await active(), 'review');
+        for (const id of ['routing','primed','pulsed']) assert(!await page.locator('#ack-' + id).isChecked());
+        await tab(page, 'home');
+        await pin.check();
+        await reload();
+        assert.equal(await active(), 'home');
+        assert(await pin.isChecked());
+        // A pinned dashboard must yield to both a live run and an interruption.
+        fixture.state = { state: 'running', runId: 'test-hardware', phase: 'wait', events: [] };
+        await reload();
+        assert.equal(await active(), 'run');
+        assert(await page.locator('#stop-hardware').isVisible());
+        fixture.state = { state: 'fault', runId: 'test-hardware', recoveryRequired: true, events: [] };
+        await reload();
+        assert.equal(await active(), 'setup');
+        assert(await page.locator('#recovery-panel').isVisible());
+        assert.deepEqual(fixture.requests.filter(r => r.method === 'POST'), []);
+      } finally { await context.close(); }
+    });
+
+    for (const width of [1366, 320]) await check('Mixed tubing, port inheritance and priming geometry at ' + width, async () => {
+      const { page, context, fixture } = await openPage(width, 'light', { language: 'default' });
+      try {
+        const original = await page.evaluate(() => MicrowellUI.getProject().steps);
+        await tab(page, 'tubing');
+        const route = page.locator('#tube-route'), total = page.locator('#tube-total');
+        for (const [name, length, diameter] of [['source',10,0.4],['common',5,0.6],['outlet',15,0.5]]) {
+          const id = '#tube-' + name;
+          await change(page, id, length);
+          await expandFor(page, id + '-id');
+          await change(page, id + '-id', diameter);
+        }
+        for (const [key, expected] of Object.entries({
+          'source-volume':'12.57', 'common-volume':'14.14', 'outlet-volume':'29.45',
+          'in-volume':'26.70', 'out-volume':'43.59', total:'56.16'
+        })) {
+          const text = await page.locator('#tube-' + key).innerText();
+          assert(text.includes(expected), key + ' expected ' + expected + ' µL, saw ' + text);
+        }
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await assertFit(page);
+        await screenshot(page, 'tubing-mixed-' + width + '-zh');
+        await page.locator('#lang-en').click();
+        await assertFit(page);
+        await route.selectOption('3');
+        assert.equal(await page.locator('#tube-source-id').inputValue(), '');
+        assert.equal(await page.locator('#tube-outlet-id').inputValue(), '0.5');
+        await route.selectOption('7');
+        assert.equal(await page.locator('#tube-common-id').inputValue(), '0.6');
+        assert.equal(await page.locator('#tube-outlet-id').inputValue(), '');
+        await route.selectOption('2');
+        await change(page, '#tube-id', 0.7);
+        assert.match(await total.innerText(), /56\.16/, 'Overrides must be independent of the default diameter');
+        await change(page, '#tube-source-id', '');
+        assert.match(await total.innerText(), /82\.07/, 'Blank must revert to the new default');
+        await page.locator('#tube-undo').click();
+        assert.equal(await page.locator('#tube-source-id').inputValue(), '0.4');
+        await page.reload(); await page.evaluate(() => MicrowellUI.whenReady());
+        await tab(page, 'tubing');
+        assert.match(await total.innerText(), /56\.16/);
+        await page.locator('#tube-prime-open').click();
+        assert.match(await page.locator('#prime-geometry').innerText(), /26\.70/);
+        assert.equal(await page.locator('#prime-total').inputValue(), '', 'Geometry is not approval to use a stroke');
+        await page.locator('#prime-copy').click();
+        assert.equal(await page.locator('#prime-total').inputValue(), '27');
+        assert.deepEqual(await page.evaluate(() => MicrowellUI.getProject().steps), original);
+        assert.deepEqual(fixture.requests.filter(r => r.method === 'POST'), []);
+      } finally { await context.close(); }
+    });
+
+    for (const width of [1366, 320]) await check('Proportional time track and reversible pointer reordering at ' + width, async () => {
+      const { page, context, fixture } = await openPage(width, 'light', { language: 'default' });
+      try {
+        const steps = () => page.evaluate(() => MicrowellUI.getProject().steps);
+        const before = await steps();
+        const track = page.locator('#overview-segments'), segments = track.locator('.time-segment');
+        assert.equal(await segments.count(), 3);
+        const parts = await segments.evaluateAll(nodes => nodes.map(n => [Number(n.dataset.seconds), n.getBoundingClientRect().width]));
+        assert.deepEqual(parts.map(p => p[0]), [780, 100, 780]);
+        const full = parts.reduce((sum, p) => sum + p[1], 0);
+        for (const [seconds, px] of parts) assert(Math.abs(px - full * seconds / 1660) < 1.1, 'Segment widths should follow modeled time');
+        await track.scrollIntoViewIfNeeded();
+        const bounds = await track.boundingBox(), y = bounds.y + bounds.height / 2;
+        const start = bounds.x + bounds.width * 0.23, end = bounds.x + bounds.width * 0.92;
+        await assertFit(page);
+        if (width === 320) {
+          // One touch gesture tests the mobile PointerEvent path, including
+          // capture across other segments and suppression of browser scrolling.
+          const session = await context.newCDPSession(page);
+          const touch = (type, x) => session.send('Input.dispatchTouchEvent', {
+            type, touchPoints: x === undefined ? [] : [{ x, y }]
+          });
+          await touch('touchStart', start);
+          for (let i = 1; i <= 6; i++) await touch('touchMove', start + (end - start) * i / 6);
+          await touch('touchEnd');
+          await session.detach();
+        } else {
+          await page.mouse.move(start, y);
+          await page.mouse.down();
+          await page.mouse.move(end, y, { steps: 10 });
+          assert(await page.locator('#timeline-insertion').isVisible());
+          await screenshot(page, 'timeline-drag-' + width + '-zh');
+          await page.mouse.up();
+        }
+        assert.deepEqual(await steps(), [before[1],before[2],before[0]], 'Dragging changes only step order');
+        await page.locator('#undo').click();
+        assert.deepEqual(await steps(), before);
+        await segments.first().focus();
+        await page.keyboard.press('Alt+ArrowRight');
+        assert.deepEqual(await steps(), [before[1],before[0],before[2]]);
+        await page.locator('#undo').click();
+        assert.deepEqual(await steps(), before);
+        await page.locator('.clip-toolbar summary').click();
+        await page.locator('#add-checkpoint').click();
+        const checkpoint = page.locator('#timeline-short button[data-kind=checkpoint]');
+        await checkpoint.click();
+        const selected = await page.evaluate(() => MicrowellUI.getState().selectedId);
+        assert.equal((await steps()).find(s => s.id === selected)?.type, 'checkpoint');
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await assertFit(page);
+        await screenshot(page, 'timeline-' + width + '-zh');
+        await page.locator('#lang-en').click(); await assertFit(page);
+        assert.deepEqual(fixture.requests.filter(r => r.method === 'POST'), []);
+      } finally { await context.close(); }
+    });
+
+    for (const width of [1366, 320]) await check('Manual acceptance records separate software and physical response at ' + width, async () => {
+      const { page, context, fixture } = await openPage(width, 'light', { language: 'default' });
+      try {
+        await configureAdapters(page);
+        const draft = await page.evaluate(() => MicrowellUI.getProject());
+        await tab(page, 'acceptance');
+        const entry = name => page.locator('#accept-' + name);
+        await entry('kind').selectOption('stop');
+        await entry('outcome').selectOption('pass');
+        await entry('operator').fill('QA');
+        await entry('notes').fill('模擬資料 · UI test');
+        await entry('software-ms').fill('230');
+        await entry('observed').check();
+        assert(await entry('save').isDisabled(), 'Software response alone does not establish physical stop');
+        await entry('physical-ms').fill('490');
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await assertFit(page);
+        await screenshot(page, 'acceptance-' + width + '-zh');
+        await page.locator('#lang-en').click();
+        assert.equal(await entry('physical-ms').inputValue(), '490', 'Translation must preserve the measurement');
+        await assertFit(page);
+        await entry('save').click();
+        await page.reload(); await page.evaluate(() => MicrowellUI.whenReady());
+        await tab(page, 'acceptance');
+        const exportData = async name => {
+          const [download] = await Promise.all([page.waitForEvent('download'), entry(name).click()]);
+          return fs.readFileSync(await download.path(), 'utf8').replace(/^\uFEFF/, '');
+        };
+        const archive = JSON.parse(await exportData('json'));
+        assert.equal(archive.format, 'microwell-acceptance');
+        assert.equal(archive.records.length, 1);
+        const item = archive.records[0];
+        assert.equal(item.kind, 'stop');
+        assert.equal(item.outcome, 'pass');
+        assert.equal(item.softwareMs, 230);
+        assert.equal(item.physicalMs, 490);
+        assert.equal(item.operator, 'QA');
+        const csv = await exportData('csv');
+        assert.match(csv, /software_ms/); assert.match(csv, /physical_ms/);
+        assert(csv.includes('230') && csv.includes('490'));
+        assert.deepEqual(await page.evaluate(() => MicrowellUI.getProject()), draft, 'Recording checks must not alter the job');
+        assert.deepEqual(fixture.requests.filter(r => r.method === 'POST'), [], 'Manual records must not command a device');
+      } finally { await context.close(); }
+    });
 
     for (const width of [1366, 320]) await check('Route-specific displacement and timed collection at ' + width, async () => {
       const { page, context, fixture } = await openPage(width, 'light', { language: 'default' });
@@ -506,7 +715,14 @@ function pairedAdapters() {
           const history = await assertFit(page);
           assert(await page.locator('#history-panel').isVisible());
           assert.doesNotMatch(await page.locator('#history-panel').innerText(), /[\u3400-\u9fff]/u, 'Unexpected Chinese history text');
-          return { protocol, setup, tubing, tools, run, history };
+          await assertNavigation(page);
+          await tab(page, 'home');
+          const home = await assertFit(page);
+          assert.doesNotMatch(await page.locator('#home-panel').innerText(), /[\u3400-\u9fff]/u, 'Unexpected Chinese dashboard text');
+          await tab(page, 'acceptance');
+          const acceptance = await assertFit(page);
+          assert.doesNotMatch(await page.locator('#acceptance-panel').innerText(), /[\u3400-\u9fff]/u, 'Unexpected Chinese acceptance text');
+          return { protocol, setup, tubing, tools, run, history, home, acceptance };
         } finally { await context.close(); }
       });
     }
@@ -809,6 +1025,22 @@ function pairedAdapters() {
         assert(!await page.locator('#ack-primed').isChecked(), 'P1 must be checked independently');
         assert.match(await page.locator('label:has(#ack-primed)').innerText(), /P1\b/);
         assert.deepEqual(commands(), ['/api/run'], 'The operator must explicitly start the protocol after priming');
+      } finally { await context.close(); }
+    });
+
+    await check('Legacy service cannot receive individual tube diameters', async () => {
+      const { page, context, fixture } = await openPage(1366, 'light', { oldService:true });
+      try {
+        await configureAdapters(page);
+        await tab(page, 'tubing');
+        await expandFor(page, '#tube-source-id');
+        await change(page, '#tube-source-id', 0.4);
+        await reviewAndConfirm(page);
+        await page.locator('#run-hardware').click();
+        await page.locator('#notice.error').waitFor();
+        assert.match(await page.locator('#notice').innerText(), /diameters/i);
+        assert(fixture.requests.some(r => r.path === '/api/info'));
+        assert.deepEqual(fixture.requests.filter(r => r.method === 'POST'), []);
       } finally { await context.close(); }
     });
 

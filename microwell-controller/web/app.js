@@ -8,13 +8,23 @@
   const Prime = window.MicrowellPrime, Templates = window.MicrowellTemplates;
   const Archive = window.MicrowellArchive;
   const Cal=window.MicrowellCalibration, Stock=window.MicrowellInventory, Liquids=window.MicrowellLiquids;
+  const Dashboard=window.MicrowellDashboard,Acceptance=window.MicrowellAcceptance;
   let toolsPage='dead',reviewSupplyReady=true;
   // Measurement identity is independent of display language and target dose.
   // Both the common line and the chosen outlet can retain a previous liquid.
   function routeKey(p,step){
     const h=p.hardware,t=h.tubing||Core.defaultTubing();
-    const tube=id=>{const port=p.ports.find(item=>item.id===id);
-      return port?[id,port.role,port.name,t.portsCm?.[id]??null]:null;};
+    // A uniform route retains its legacy calibration key, even if that bore
+    // was entered explicitly. Only the effective IDs for this route matter.
+    const commonID=Core.tubingDiameter(t);
+    const tube=id=>{
+      const port=p.ports.find(item=>item.id===id);
+      if(!port)return null;
+      const segment=[id,port.role,port.name,t.portsCm?.[id]??null];
+      const diameter=Core.tubingDiameter(t,id);
+      if(diameter!==commonID)segment.push(diameter);
+      return segment;
+    };
     const device=key=>{
       const port=h[key], paired=h.usbPairing?.[key];
       return [h[key+'Model'],port?.port,port?.address,port?.baudrate,
@@ -29,7 +39,7 @@
       }else if(prior.type==='wash')previousCommon=prior.washPort;
     }
     return JSON.stringify(['route-v1',tube(step.sourcePort),tube(step.chipPort),
-      t.innerDiameterMm,t.commonCm??null,tube(previousOutlet),tube(previousCommon),
+      commonID,t.commonCm??null,tube(previousOutlet),tube(previousCommon),
       h.usableCapacityUl,device('pump'),device('valve'),step.flowUlMin,step.aspirateFlowUlMin,
       step.flowUlMin<60?(step.pulseVolumeUl??1):null,step.conditioningCycles||0,
       step.conditioningUl||0,step.conditioningCycles?tube(step.wastePort):null]);
@@ -205,7 +215,7 @@
   function showNotice(message,error=false){UI.put($('notice'),error&&message&&typeof message==='string'?UI.report(message):message);$('notice').classList.toggle('error',error);$('notice').hidden=!message;}
   function saveDraft(){
     if(readValidation().errors.length){unsaved=true;UI.put($('save-status'),'The draft has missing or conflicting settings and was not saved. The previous valid draft is retained.');$('save-status').classList.add('error');return;}
-    try{localStorage.setItem(STORAGE_KEY,JSON.stringify({...project,experiment:currentExperiment()}));unsaved=false;UI.put($('save-status'),'Draft saved in this browser · '+new Date().toLocaleTimeString('en-US'));$('save-status').classList.remove('error');}catch(error){unsaved=true;UI.put($('save-status'),'This browser could not save the draft. Use File → Export JSON to keep a backup.');$('save-status').classList.add('error');}
+    try{localStorage.setItem(STORAGE_KEY,Core.serialize({...project,experiment:currentExperiment()},true));unsaved=false;UI.put($('save-status'),'Draft saved in this browser · '+new Date().toLocaleTimeString('en-US'));$('save-status').classList.remove('error');}catch(error){unsaved=true;UI.put($('save-status'),'This browser could not save the draft. Use File → Export JSON to keep a backup.');$('save-status').classList.add('error');}
   }
   function remember(){undoStack.push(JSON.stringify(project));if(undoStack.length>80)undoStack.shift();redoStack=[];}
   function mutate(fn){
@@ -226,7 +236,7 @@
   function selectStep(id){selectedId=id;renderClips();renderInspector();renderOverview();renderLocks();}
   function chooseTab(name){
     name=({workflow:'protocol',ports:'setup',devices:'run'})[name]||name;
-    const tabs=['protocol','tubing','tools','run','history','setup','review'];
+    const tabs=['home','acceptance','protocol','tubing','tools','run','history','setup','review'];
     if(!tabs.includes(name))return;
     if(name!=='tubing')Prime.close();
     if(name!=='protocol')Templates.close();
@@ -235,10 +245,14 @@
     for(const tab of tabs)$(tab+'-panel').hidden=tab!==name;
     if(name==='tubing'&&!Prime.openNow())renderTubing(true);
     if(name==='tools')renderTools();
+    if(name==='home')Dashboard.render();
+    if(name==='acceptance')Acceptance.render();
+    if(name==='home'||name==='acceptance')window.scrollTo?.(0,0);
     if(name==='run'){renderMonitorMode();window.scrollTo?.(0,0);}
   }
   // Route selection is a view. Only measured dimensions belong in the protocol.
-  const tubeFields = ['tube-id', 'tube-source', 'tube-common', 'tube-outlet'];
+  const tubeFields = ['tube-id', 'tube-source', 'tube-common', 'tube-outlet',
+    'tube-source-id', 'tube-common-id', 'tube-outlet-id'];
   // The port index is schematic. Keep the common connection fixed on the right.
   function drawValve(phase, port) {
     const angle = (port - 2) * 45;
@@ -285,6 +299,9 @@
     UI.put($('tube-outlet-label'), wash ? 'Waste line' : 'Chip line');
     const t = project.hardware.tubing || Core.defaultTubing();
     $('tube-id').value = t.innerDiameterMm;
+    $('tube-source-id').value = t.portsDiameterMm?.[source.id] ?? '';
+    $('tube-common-id').value = t.commonDiameterMm ?? '';
+    $('tube-outlet-id').value = t.portsDiameterMm?.[outlet.id] ?? '';
     $('tube-source').value = t.portsCm[source.id] ?? '';
     $('tube-common').value = t.commonCm ?? '';
     $('tube-outlet').value = t.portsCm[outlet.id] ?? '';
@@ -298,6 +315,13 @@
     const put = (key, value) => UI.put($('tube-' + key), UI.raw(value));
     const ul = n => n === null ? '—' : tubeNumber(n) + ' µL';
     put('rate', v.perCm === null ? '—' : tubeNumber(v.perCm) + ' µL/cm');
+    const idText = d => Number.isFinite(d) && d > 0 ? String(d) : '—';
+    for (const key of ['source','common','outlet']) {
+      UI.attr($('tube-'+key+'-id'), 'placeholder', UI.raw(idText(t.innerDiameterMm)));
+    }
+    UI.put($('tube-ids'), msg('Inner diameter (mm) · A {0} / B {1} / C {2}',
+      idText(Core.tubingDiameter(t,source)), idText(Core.tubingDiameter(t)), idText(Core.tubingDiameter(t,outlet))));
+    $('tube-version-note').hidden = !Core.hasSegmentDiameters({hardware:{tubing:t}});
     for (const key of ['source','common','outlet']) put(key+'-volume', tubeNumber(v[key]));
     for (const [key, cm, volume] of [['in-source', t.portsCm[source], v.source],
         ['in-common', t.commonCm, v.common], ['out-common', t.commonCm, v.common],
@@ -333,7 +357,18 @@
     const input = $(field);
     const value = input.validity?.badInput ? NaN : input.value === '' ? null : Number(input.value);
     if (field === 'tube-id') t.innerDiameterMm = value;
-    else if (field === 'tube-common') t.commonCm = value;
+    else if (field === 'tube-common-id') {
+      if (value === null) delete t.commonDiameterMm;
+      else t.commonDiameterMm = value;
+    } else if (field === 'tube-source-id' || field === 'tube-outlet-id') {
+      const port = $(field === 'tube-source-id' ? 'tube-route' : 'tube-destination').value;
+      if (value === null) {
+        delete t.portsDiameterMm?.[port];
+        if (!Object.keys(t.portsDiameterMm || {}).length) delete t.portsDiameterMm;
+      } else {
+        (t.portsDiameterMm ??= {})[port] = value;
+      }
+    } else if (field === 'tube-common') t.commonCm = value;
     else t.portsCm[$(field === 'tube-source' ? 'tube-route' : 'tube-destination').value] = value;
     let error = '';
     Core.validateTubing(t, (code, message) => { error = message; });
@@ -495,12 +530,16 @@
       renderTubing();
     }
     if(activeTab==='tools')renderTools();
+    if(activeTab==='acceptance')Acceptance.render();
     Templates.preview();
     if(inspected)renderValidation();else $('validation-box').hidden=true;
   }
   function renderLocks(){
     const busy=locked(),editingLocked=busy||apiBusy,offline=location.protocol==='file:';document.querySelectorAll('[data-edit]').forEach(node=>{node.disabled=editingLocked;});
     Prime.locks(editingLocked,recoveryRequired());
+    lockTimeline(editingLocked);
+    Acceptance.locks(editingLocked);
+    if(activeTab==='home')Dashboard.render();
     Templates.setLocked(editingLocked);
     lockTools(editingLocked);
     $('undo').disabled=editingLocked||!undoStack.length;$('redo').disabled=editingLocked||!redoStack.length;
@@ -776,25 +815,192 @@
     list.append(el('li','Refill or reagent changes occur only after the full step. Pause after step is available in simulation only.'));
     details.append(list,el('p','Timing is a planning estimate. Communication, acceleration and position confirmation add time. Calibrate actual average flow using collected volume and elapsed time.'));parent.append(details);
   }
-  function renderOverview(){
-    const segments=$('overview-segments'),ruler=$('timeline-ruler');clear(segments);clear(ruler);const compiled=compiledOrNull(),total=compiled?compiled.totalSeconds:0;
-    for(let i=0;i<=4;i++)ruler.append(el('span',clock(total*i/4)));
-    if(!compiled)return;
-    const labels=[];
-    for(const step of project.steps){
-      const seconds=compiled.actions.filter(action=>action.stepId===step.id).reduce((n,action)=>n+action.durationSec,0);
-      if(step.type==='checkpoint'){
-        const marker=el('span',null,'time-segment checkpoint');
-        marker.style.flex='0 0 4px';marker.classList.toggle('selected',step.id===selectedId);
-        marker.setAttribute('aria-hidden','true');segments.append(marker);
-        labels.push(msg('{0}: {1}',stepTitle(step),UI.system('Until confirmed')));
-        continue;
-      }
-      if(!(seconds>0))continue;
-      const segment=el('span',null,'time-segment '+step.type);segment.style.flex=String(seconds)+' 1 0';segment.classList.toggle('selected',step.id===selectedId);segment.setAttribute('aria-hidden','true');segments.append(segment);
-      labels.push(msg('{0}: {1}',stepTitle(step),clock(seconds)));
+  // Keep the time axis independent of the editor card grid. Only the compiled
+  // intervals consume horizontal space. Manual gates sit on their boundary.
+  let timelineDrag=null, timelineItems=[];
+  function timeLabel(seconds){
+    // Keep fractional waits visible even when both ends fall in one second.
+    if(seconds>0&&seconds<1)return msg('{0} s',seconds<0.001?Number(seconds.toPrecision(3)):fmt(seconds));
+    const millis=Math.round(seconds*1000);
+    const fraction=String(millis%1000).padStart(3,'0').replace(/0+$/,'');
+    return clock(Math.floor(millis/1000))+(fraction?'.'+fraction:'');
+  }
+  function lockTimeline(busy){
+    $('overview-track').classList.toggle('time-locked',busy);
+    if(busy)cancelTimelineDrag();
+  }
+  function cancelTimelineDrag(){
+    if(!timelineDrag)return;
+    const {button,pointer}=timelineDrag;
+    timelineDrag=null;
+    button.classList.remove('time-moving');
+    if(button.hasPointerCapture?.(pointer))button.releasePointerCapture(pointer);
+    $('timeline-insertion').hidden=true;
+    $('timeline-drop').hidden=true;
+    $('timeline-selection').hidden=false;
+  }
+  function reorderTimeline(id,to){
+    const from=project.steps.findIndex(s=>s.id===id);
+    if(locked()||apiBusy||from<0||to<0||to>=project.steps.length||from===to)return;
+    mutate(()=>{
+      const [step]=project.steps.splice(from,1);
+      project.steps.splice(to,0,step);
+      selectedId=id;
+    });
+    const item=timelineItems[to];
+    if(item)(item.shortcut.hidden?item.bar:item.shortcut).focus({preventScroll:true});
+  }
+  function trackInsertion(event){
+    const drag=timelineDrag;
+    if(!drag||event.pointerId!==drag.pointer)return;
+    if(locked()||apiBusy||activeTab!=='protocol')return cancelTimelineDrag();
+    const rect=$('overview-track').getBoundingClientRect();
+    if(!rect.width||Math.abs(event.clientX-drag.startX)<6&&!drag.moving)return;
+    drag.moving=true;
+    drag.button.classList.add('time-moving');
+    const x=Math.min(1,Math.max(0,(event.clientX-rect.left)/rect.width));
+    const from=drag.index;
+    // Boundaries are calculated on the original scale until pointer-up.
+    // Releasing off the track cancels the action instead of moving to an end.
+    let slot=timelineItems.findIndex(item=>x<item.left+item.width/2);
+    if(slot===-1)slot=timelineItems.length;
+    if(x===0)slot=0;
+    const to=slot>from?slot-1:slot;
+    const outside=event.clientY<rect.top-22||event.clientY>rect.bottom+22||
+      event.clientX<rect.left-22||event.clientX>rect.right+22;
+    drag.to=outside||to===from?null:to;
+    const marker=$('timeline-insertion');
+    marker.hidden=drag.to===null;
+    marker.style.left=(100*(timelineItems[slot]?.left??1))+'%';
+    $('timeline-selection').hidden=true;
+    $('timeline-drop').hidden=false;
+    UI.put($('timeline-drop'),drag.to===null?'Release to keep the current order':
+      msg('Move step {0} to position {1}',from+1,to+1));
+  }
+  function timelineButton(id,shortcut){
+    const button=el('button');
+    button.type='button';button.dataset.id=id;
+    button.setAttribute('aria-keyshortcuts','Alt+ArrowLeft Alt+ArrowRight');
+    let suppressClick=false;
+    button.addEventListener('click',event=>{
+      if(suppressClick&&event.detail){suppressClick=false;return;}
+      selectStep(id);
+    });
+    button.addEventListener('keydown',event=>{
+      if(!event.altKey||!['ArrowLeft','ArrowRight'].includes(event.key))return;
+      event.preventDefault();
+      cancelTimelineDrag();
+      const index=project.steps.findIndex(s=>s.id===id);
+      if(index>=0)reorderTimeline(id,index+(event.key==='ArrowLeft'?-1:1));
+    });
+    button.addEventListener('pointerdown',event=>{
+      suppressClick=false;
+      if(timelineDrag||event.button!==0||event.isPrimary===false||locked()||apiBusy)return;
+      // Commit a focused inspector field first. The render preserves buttons
+      // by step ID even when the preceding edit changes their relative widths.
+      button.focus({preventScroll:true});
+      const index=timelineItems.findIndex(item=>item.step.id===id);
+      if(index<0||timelineItems.length<2||$('overview-track').hidden)return;
+      timelineDrag={button,index,pointer:event.pointerId,startX:event.clientX,moving:false,to:null};
+      button.setPointerCapture?.(event.pointerId);
+    });
+    button.addEventListener('pointermove',trackInsertion);
+    button.addEventListener('pointerup',event=>{
+      if(!timelineDrag||timelineDrag.pointer!==event.pointerId)return;
+      trackInsertion(event);
+      if(!timelineDrag)return;
+      const {moving,to}=timelineDrag;
+      suppressClick=moving;
+      cancelTimelineDrag();
+      if(moving&&to!==null)reorderTimeline(id,to);
+    });
+    for(const type of ['pointercancel','lostpointercapture'])button.addEventListener(type,event=>{
+      if(timelineDrag?.pointer===event.pointerId)cancelTimelineDrag();
+    });
+    button.className=shortcut?'timeline-shortcut':'time-segment';
+    return button;
+  }
+  document.addEventListener('keydown',event=>{
+    if(timelineDrag&&event.key==='Escape')cancelTimelineDrag();
+  });
+  window.addEventListener('blur',cancelTimelineDrag);
+  function fitTimeline(){
+    const width=$('overview-track').clientWidth||0;
+    let count=0;
+    for(const item of timelineItems){
+      const small=item.width===0||(width?width*item.width<40:item.width<0.04);
+      item.shortcut.hidden=!small;
+      item.bar.tabIndex=small?-1:0;
+      if(small)count++;
     }
-    UI.attr(segments,'aria-label',msg('Estimated step durations. {0}',UI.lines(labels)));
+    $('timeline-short').hidden=count===0;
+  }
+  if(typeof ResizeObserver==='function')new ResizeObserver(fitTimeline).observe($('overview-track'));
+  function renderOverview(){
+    cancelTimelineDrag();
+    const segments=$('overview-segments'),ruler=$('timeline-ruler'),short=$('timeline-short');
+    const compiled=compiledOrNull(),total=compiled?.totalSeconds||0;
+    const previous=new Map(timelineItems.map(item=>[item.step.id,item]));
+    const reuse=compiled&&timelineItems.length===project.steps.length&&
+      project.steps.every((s,i)=>s.id===timelineItems[i].step.id);
+    if(!reuse){clear(segments);clear(short);}
+    timelineItems=[];
+    clear(ruler);
+    ruler.hidden=$('overview-track').hidden=!total;
+    const selection=$('timeline-selection');
+    if(!compiled){
+      short.hidden=true;
+      UI.put(selection,project.steps.length?'Parameters need attention. Check the protocol.':'');
+      return;
+    }
+    for(let i=0;i<=4;i++)ruler.append(el('span',total<4?timeLabel(total*i/4):clock(total*i/4)));
+    const durations=new Map();
+    for(const action of compiled.actions){
+      durations.set(action.stepId,(durations.get(action.stepId)||0)+action.durationSec);
+    }
+    let start=0;
+    project.steps.forEach((step,index)=>{
+      const seconds=durations.get(step.id)||0,end=start+seconds;
+      const left=total?start/total:0,width=total?seconds/total:0;
+      const manual=step.type==='checkpoint';
+      const duration=manual?UI.system('Until confirmed'):timeLabel(seconds);
+      const selected=step.id===selectedId;
+      const route=step.type==='infuse'?'P'+step.sourcePort+' → P'+step.chipPort:
+        step.type==='wash'?'P'+step.washPort+' → P'+step.wastePort:UI.system(stepType(step));
+      const detail=msg('Step {0} · {1}',index+1,stepTitle(step));
+      const span=manual?msg('{0} · {1}',timeLabel(start),duration):
+        msg('{0} – {1}   ({2})',timeLabel(start),timeLabel(end),duration);
+      if(selected)UI.put(selection,msg('{0} · {1}',detail,span));
+      const old=previous.get(step.id);
+      const bar=old?.bar||timelineButton(step.id,false);
+      const shortcut=old?.shortcut||timelineButton(step.id,true);
+      timelineItems.push({step,bar,shortcut,left,width});
+      for(const button of [bar,shortcut]){
+        button.dataset.kind=step.type;
+        button.classList.toggle('selected',selected);
+        button.setAttribute('aria-pressed',String(selected));
+        UI.attr(button,'aria-label',msg('{0} · {1}',routeDescription(step,project),span));
+        UI.attr(button,'title',msg('{0} · {1}',detail,span));
+      }
+      bar.className='time-segment '+step.type+(selected?' selected':'');
+      bar.dataset.start=start;bar.dataset.seconds=seconds;
+      bar.style.left=(left*100)+'%';bar.style.width=(width*100)+'%';
+      // A zero-width gate always has an independently selectable shortcut.
+      bar.hidden=seconds===0;
+      clear(bar);
+      bar.append(el('b',index+1),el('span',route),el('small',duration));
+      UI.put(shortcut,msg('{0} · {1} · {2}',index+1,route,manual?UI.system('Until confirmed'):duration));
+      if(!reuse){segments.append(bar);short.append(shortcut);}
+      start=end;
+    });
+    // A border or flex gap here would shorten all timed steps as gates are added.
+    const marks=$('timeline-markers');
+    clear(marks);
+    for(const item of timelineItems)if(item.step.type==='checkpoint'){
+      const mark=el('span',null,'time-gate');
+      mark.style.left=(item.left*100)+'%';marks.append(mark);
+    }
+    fitTimeline();
   }
   function renderSummary(){
     const target=$('plan-summary');clear(target);const compiled=compiledOrNull();if(!compiled){target.append(el('span','Parameters need attention. Check the protocol.'));return;}
@@ -846,7 +1052,7 @@
     if(!compiled.actions.length){showNotice('The protocol has no steps to simulate.',true);return;}
     if(animationId)cancelAnimationFrame(animationId);
     saveDraft();
-    lastRecord={format:'microwell-simulation-log',version:1,softwareVersion:'0.1.9',id:uid(),startedAt:new Date().toISOString(),status:'running',mode:'simulation',projectSnapshot:clone(compiled.projectSnapshot||project),timeBasis:'Modeled action time includes pulse intervals and excludes communication, valve switching, and position confirmation.',warnings:clone(compiled.warnings||[]),deliveryPlans:compiled.actions.filter(action=>action.phase==='delivery'&&action.type==='dispense').map(action=>({stepId:action.stepId,deliveryMode:action.deliveryMode||'continuous',averageFlowUlMin:action.flowUlMin,pulse:action.pulse?clone(action.pulse):null})),events:[]};
+    lastRecord={format:'microwell-simulation-log',version:1,softwareVersion:'0.2.0',id:uid(),startedAt:new Date().toISOString(),status:'running',mode:'simulation',projectSnapshot:clone(compiled.projectSnapshot||project),timeBasis:'Modeled action time includes pulse intervals and excludes communication, valve switching, and position confirmation.',warnings:clone(compiled.warnings||[]),deliveryPlans:compiled.actions.filter(action=>action.phase==='delivery'&&action.type==='dispense').map(action=>({stepId:action.stepId,deliveryMode:action.deliveryMode||'continuous',averageFlowUlMin:action.flowUlMin,pulse:action.pulse?clone(action.pulse):null})),events:[]};
     if(!lastRecord.projectSnapshot.experiment)lastRecord.projectSnapshot.experiment=clone(currentExperiment());
     if(compiled.strokes)lastRecord.primeDischargedUl=0;
     if(compiled.actions.some(a=>a.type==='checkpoint'))lastRecord.timeBasis+=' Manual confirmation time is excluded.';
@@ -1362,6 +1568,9 @@
     try{
       const mode=verifyConnections();
       const service=await getApiInfo();
+      if(Core.hasSegmentDiameters(job)&&!service.capabilities?.includes('segment_diameters')){
+        throw new Error('Open the v0.2.0 launcher to use individual tube diameters.');
+      }
       if(job.inventory&&!service.capabilities?.includes('inventory_guard')){
         throw new Error('This service cannot check the available supply. Start the matching launcher.');
       }
@@ -1556,11 +1765,12 @@
   $('hw-confirm-checkpoint').addEventListener('pointerdown',rememberCheckpointPress);
   $('hw-confirm-checkpoint').addEventListener('keydown',rememberCheckpointPress);
   $('hw-confirm-checkpoint').addEventListener('click',confirmHardwareCheckpoint);
-  $('run-hardware').addEventListener('click',startHardware);$('stop-hardware').addEventListener('click',stopHardware);$('refresh-hardware').addEventListener('click',refreshHardware);$('export-hardware-log').addEventListener('click',()=>{if(hardwareStatus)download('microwell-hardware-'+filename(hardwareStatus.runId||'status')+'.json',JSON.stringify({format:'microwell-hardware-log',softwareVersion:'0.1.9',exportedAt:new Date().toISOString(),status:hardwareStatus},null,2));});
+  $('run-hardware').addEventListener('click',startHardware);$('stop-hardware').addEventListener('click',stopHardware);$('refresh-hardware').addEventListener('click',refreshHardware);$('export-hardware-log').addEventListener('click',()=>{if(hardwareStatus)download('microwell-hardware-'+filename(hardwareStatus.runId||'status')+'.json',JSON.stringify({format:'microwell-hardware-log',softwareVersion:'0.2.0',exportedAt:new Date().toISOString(),status:hardwareStatus},null,2));});
   document.addEventListener('keydown',event=>{if(event.target.matches('input,textarea,select'))return;if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'){event.preventDefault();if(event.shiftKey)redo();else undo();}else if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();exportProject();}});
   window.addEventListener('beforeunload',event=>{if(locked()||unsaved){event.preventDefault();event.returnValue='';}});
   function switchLanguage(language){
     UI.setLanguage(language);
+    if(activeTab==='home')Dashboard.render();
     $('lang-zh').setAttribute('aria-pressed',String(language==='zh-TW'));
     $('lang-en').setAttribute('aria-pressed',String(language==='en'));
   }
@@ -1599,9 +1809,23 @@
     showNotice('Template applied. Review the timeline before starting. Undo restores the previous steps.');
   }});
   Archive.init({download,showNotice,exportHardwareArchive});
+  Acceptance.init({...editor,currentExperiment,download,getStatus:()=>hardwareStatus,
+    notify:showNotice,setup:()=>chooseTab('setup'),home:()=>chooseTab('home'),busy:editor.isBusy});
+  Dashboard.init({...editor,compile:compiledOrNull,fmt,clock,experimentText,currentExperiment,routeKey,
+    acceptance:()=>Acceptance.summary(),busy:editor.isBusy,notify:showNotice,review:openReview,recover:openRecovery,
+    open:chooseTab,tools:openTool,monitor:()=>$('view-active-run').click(),
+    validate:()=>{chooseTab('protocol');inspected=true;renderValidation();$('validation-box').scrollIntoView({block:'nearest'});},
+    tubing:id=>{if(id&&!editor.isBusy())selectStep(id);chooseTab('tubing');},
+    calibration:(kind,id)=>{if(id)Cal.selectStep(id);openTool(kind);},
+    state:()=>({hardware:hardwareActive(),unknown:hardwareStatus?.state==='unknown',
+      simulating:Boolean(run&&(run.running||run.paused)),offline:location.protocol==='file:',
+      discovering:hardwareDiscovering,recovery:recoveryRequired(),unsaved,limits:hardwareLimits().length,
+      probes:['pump','valve'].map(k=>UI.source($(k+'-probe-state')))})
+  });
   switchLanguage(UI.language());
   renderAll();renderRunState();
   if(location.hash==='#tubing')chooseTab('tubing');
+  else if(location.hash==='#home'||Dashboard.pinned())chooseTab('home');
   if(location.protocol==='file:')UI.put($('hardware-current-route'),'Open Start_Microwell.cmd for device access. This file supports offline planning and simulation.');
   const ready=initializeHardwareStatus();
   // Small read-only test surface: helps verify that names stay tied to IDs.

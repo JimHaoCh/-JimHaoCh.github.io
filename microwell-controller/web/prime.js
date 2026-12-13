@@ -39,7 +39,8 @@
     UI.put($('waste-name'),msg('Pump → {0}',name(8)));
     UI.put($('geometry'),basis===null?'—':basis.toFixed(2)+' µL');
     UI.put($('dimensions'),basis===null?'Measure A and B on the Tubing page or enter a total below.':
-      msg('A {0} cm + B {1} cm · ID {2} mm',t.portsCm[step.sourcePort],t.commonCm,t.innerDiameterMm));
+      msg('A {0} cm (ID {1} mm) + B {2} cm (ID {3} mm)',t.portsCm[step.sourcePort],
+          Core.tubingDiameter(t,step.sourcePort),t.commonCm,Core.tubingDiameter(t)));
     UI.put($('copy'),basis>0?msg('Use {0} µL (round up)',Math.ceil(basis)):'Use estimate rounded up to 1 µL');
     UI.put($('max'),msg('Up to {0} µL per stroke · 100 strokes maximum. Same rate in both directions.',Math.floor(cap||0)));
     let error='';

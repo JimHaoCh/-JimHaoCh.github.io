@@ -69,6 +69,13 @@
     return { innerDiameterMm: 0.8, commonCm: null, portsCm: {} };
   }
 
+  // No port argument refers to the fixed common line. Existing v1 records
+  // omit both overrides and therefore keep their original bore throughout.
+  function tubingDiameter(tubing, portId) {
+    const override = portId === undefined ? tubing?.commonDiameterMm : tubing?.portsDiameterMm?.[portId];
+    return override ?? tubing?.innerDiameterMm;
+  }
+
   function tubingPerCm(diameterMm) {
     if (!finite(diameterMm) || diameterMm <= 0) return null;
     // One centimetre is 10 mm, and 1 mm³ is 1 µL.
@@ -89,13 +96,13 @@
     function branch(id) {
       if (!object(ports) || !(integer(id) || typeof id === 'string') ||
           !/^[1-8]$/.test(id) || !own(ports, id)) return null;
-      return segmentVolume(perCm, ports[id]);
+      return segmentVolume(tubingPerCm(tubingDiameter(tubing, id)), ports[id]);
     }
     function sum(a, b) {
       return a !== null && b !== null && finite(a + b) ? a + b : null;
     }
     const source = branch(sourceId);
-    const common = segmentVolume(perCm, tubing?.commonCm);
+    const common = segmentVolume(tubingPerCm(tubingDiameter(tubing)), tubing?.commonCm);
     const outlet = branch(outletId);
     const intake = sum(source, common);
     const delivery = sum(common, outlet);
@@ -109,7 +116,14 @@
       problem('TUBING_PORTS', 'Tubing settings must include a port length map for P1–P8.');
       return;
     }
-    if (!finite(tubing.innerDiameterMm) || tubing.innerDiameterMm <= 0) {
+    if (own(tubing, 'portsDiameterMm') && (!object(tubing.portsDiameterMm) ||
+        Object.keys(tubing.portsDiameterMm).some(key => !/^[1-8]$/.test(key)))) {
+      problem('TUBING_DIAMETERS', 'Tubing diameter overrides must use physical ports P1–P8.');
+      return;
+    }
+    const diameters = [tubing.innerDiameterMm, tubingDiameter(tubing),
+      ...Object.keys(tubing.portsDiameterMm || {}).map(id => tubingDiameter(tubing, id))];
+    if (diameters.some(value => !finite(value) || value <= 0)) {
       problem('TUBING_DIAMETER', 'Tubing inner diameter must be a positive number in mm.');
       return;
     }
@@ -118,12 +132,12 @@
       problem('TUBING_LENGTH', 'Tubing lengths must be nonnegative numbers in cm or blank.');
       return;
     }
-    const perCm = tubingPerCm(tubing.innerDiameterMm);
-    const common = segmentVolume(perCm, tubing.commonCm ?? 0);
-    const branches = lengths.map(length => segmentVolume(perCm, length ?? 0));
+    const common = segmentVolume(tubingPerCm(tubingDiameter(tubing)), tubing.commonCm ?? 0);
+    const branches = Object.entries(tubing.portsCm).map(([id, length]) =>
+      segmentVolume(tubingPerCm(tubingDiameter(tubing, id)), length ?? 0));
     // Check the largest possible route, including ports not used by the current steps.
     branches.sort((a, b) => b - a);
-    if (common === null || branches.includes(null) ||
+    if (diameters.some(value => tubingPerCm(value) === null) || common === null || branches.includes(null) ||
         !finite((branches[0] ?? 0) + common + (branches[1] ?? 0))) {
       problem('TUBING_RANGE', 'Tubing volume is outside the supported numeric range.');
     }
@@ -624,9 +638,17 @@
       perPortConsumption, projectSnapshot, warnings: report.warnings, excludesValveTime: true };
   }
 
-  function serialize(project) {
+  // Keep the in-memory planner / hardware job at v1. Files with explicit
+  // segment IDs use a v2 envelope so older readers cannot silently apply
+  // the default diameter to every segment.
+  function hasSegmentDiameters(project) {
+    const t = project?.hardware?.tubing;
+    return t?.commonDiameterMm != null || Object.values(t?.portsDiameterMm || {}).some(n => n != null);
+  }
+  function serialize(project, compact = false) {
     assertValid(project);
-    return JSON.stringify(project, null, 2) + '\n';
+    const file = hasSegmentDiameters(project) ? {...project, version:2} : project;
+    return compact ? JSON.stringify(file) : JSON.stringify(file, null, 2) + '\n';
   }
 
   function parse(json) {
@@ -636,11 +658,12 @@
     let project;
     try { project = JSON.parse(json); }
     catch (_) { throw new Error('The JSON text could not be parsed.'); }
+    if (project?.version === 2 && hasSegmentDiameters(project)) project.version = VERSION;
     assertValid(project);
     return project;
   }
 
   return Object.freeze({ FORMAT, VERSION, ROLES, BAUDRATES, LIMITS,
     PULSE_BASE_FLOW_UL_MIN, LOW_FLOW_WARNING, newId, portLabel, deliveryAt,
-    defaultProject, defaultTubing, tubingVolumes, validateTubing, validate, hardwareStepIssues, compile, compilePrime, serialize, parse });
+    defaultProject, defaultTubing, tubingDiameter, tubingVolumes, validateTubing, validate, hardwareStepIssues, compile, compilePrime, hasSegmentDiameters, serialize, parse });
 });

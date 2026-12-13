@@ -111,6 +111,53 @@ def _fits_text(text, limit):
     return isinstance(text, str) and len(text.encode("utf-16-le")) <= 2 * limit
 
 
+def _validate_tubing(tubing):
+    """Mirror the planner's geometry checks. Never derive a command from tubing."""
+    ports = {str(pid) for pid in range(1, 9)}
+    if (not isinstance(tubing, dict) or not isinstance(tubing.get("portsCm"), dict)
+            or not tubing["portsCm"].keys() <= ports):
+        raise ValueError("Tubing settings must include a port length map for P1–P8.")
+    overrides = tubing.get("portsDiameterMm", {})
+    if not isinstance(overrides, dict) or not overrides.keys() <= ports:
+        raise ValueError("Tubing diameter overrides must use physical ports P1–P8.")
+    range_error = "Tubing volume is outside the supported numeric range."
+
+    def per_cm(diameter):
+        invalid = "Tubing inner diameter must be a positive number in mm."
+        try:
+            radius = number(diameter, "Diameter") / 2
+        except ValueError:
+            raise ValueError(invalid) from None
+        if diameter == 0:
+            raise ValueError(invalid)
+        result = math.pi * (radius * radius) * 10
+        if not math.isfinite(result) or result <= 0:
+            raise ValueError(range_error)
+        return result
+
+    def volume(length, ul_per_cm):
+        if length is None:
+            return 0.0  # Unknown lengths do not contribute to this range check.
+        try:
+            cm = number(length, "Length")
+        except ValueError:
+            raise ValueError("Tubing lengths must be nonnegative numbers in cm or blank.") from None
+        result = cm * ul_per_cm
+        if not math.isfinite(result) or (cm > 0 and result == 0):
+            raise ValueError(range_error)
+        return result
+
+    default = per_cm(tubing.get("innerDiameterMm"))
+    common_diameter = tubing.get("commonDiameterMm")
+    common = volume(tubing.get("commonCm"), default if common_diameter is None else per_cm(common_diameter))
+    # Include unused ports and overrides whose lengths have not been entered yet.
+    by_port = {pid: per_cm(d) for pid, d in overrides.items() if d is not None}
+    branches = [volume(cm, by_port.get(pid, default)) for pid, cm in tubing["portsCm"].items()]
+    largest, second = sorted(branches + [0.0, 0.0], reverse=True)[:2]
+    if not math.isfinite(largest + common + second):
+        raise ValueError(range_error)
+
+
 def _validate_inventory(inventory, ports, required):
     """Check only known balances for this job. Never mutate the saved estimates."""
     fields = {"name", "role", "availableUl", "reserveUl"}
@@ -167,6 +214,8 @@ def validate_project(project, acknowledgements):
         raise ValueError("Only this 250 µL device configuration is supported.")
     capacity = number(config.get("usableCapacityUl"), "Usable capacity", 0.000001, 250)
     validate_connection(config)
+    if "tubing" in config:
+        _validate_tubing(config["tubing"])
     entries = project.get("ports")
     if not isinstance(entries, list) or len(entries) != 8:
         raise ValueError("All eight physical ports are required.")
