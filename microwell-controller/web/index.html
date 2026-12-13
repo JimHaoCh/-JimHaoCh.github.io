@@ -17,12 +17,14 @@
   <script src="liquids.js" defer></script>
   <script src="acceptance.js" defer></script>
   <script src="dashboard.js" defer></script>
+  <script src="tubeprofiles.js" defer></script>
+  <script src="tubing.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
   <div class="app-shell">
     <header class="app-header">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">μ</span><h1>Microwell Flow</h1><span class="version">v0.2.0</span></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">μ</span><h1>Microwell Flow</h1><span class="version">v0.2.1</span></div>
       <nav class="app-tabs" aria-label="Workspaces">
         <button class="tab" type="button" data-tab="home">Home</button>
         <button class="tab active" type="button" data-tab="protocol" aria-current="page">Protocol</button>
@@ -419,6 +421,13 @@
             <button type="button" class="primary" id="tube-prime-open">Segmented priming</button>
           </div>
         </div>
+        <div class="tube-subnav" role="group" aria-label="Tubing views">
+          <button id="tube-tab-route" aria-controls="tube-route-panel" aria-pressed="true" type="button">Route</button>
+          <button id="tube-tab-all" aria-controls="tube-all-panel" aria-pressed="false" type="button">All lines</button>
+          <button id="tube-tab-profiles" aria-controls="tube-profiles-panel" aria-pressed="false" type="button">Profiles</button>
+        </div>
+        <ul id="tube-cal-review" class="small" hidden></ul>
+        <div id="tube-route-panel">
         <div id="tube-no-route" hidden>
           <p>Assign a reagent and chip inlet, or a wash and waste port, in Setup to view a route.</p>
           <button type="button" id="tube-setup">Open Setup</button>
@@ -456,13 +465,14 @@
               </div>
             </div>
             <p id="tube-error" class="tube-error" role="alert" hidden></p>
-            <p class="secondary small" id="tube-id-note">A blank ID uses the default. Leave unknown lengths blank. Enter 0 cm only for a direct connection.</p>
+            <p class="secondary small" id="tube-id-note">Use the arrow to pick a bore or type a value. A blank bore inherits the default. Leave unknown lengths blank. Use 0 cm only for a direct connection.</p>
             <p class="small" id="tube-version-note" hidden>Individual diameters require v0.2.0 or later to open this protocol.</p>
             <p class="small" id="tube-saved" role="status"></p>
           </section>
           <section class="tube-map" aria-label="Fluid path schematic">
             <div class="tube-map-header"><h3>Fluid path</h3><span class="small secondary">One valve · Schematic port positions</span></div>
             <p class="small" id="tube-ids"></p>
+            <div id="tube-conversion" class="tube-rates" aria-label="Volume per centimetre"></div>
             <svg aria-hidden="true" class="tube-symbols" width="0" height="0" xmlns="http://www.w3.org/2000/svg">
               <defs>
                 <symbol id="tube-bottle-icon" viewBox="0 0 84 64">
@@ -525,8 +535,77 @@
             </div>
           </section>
         </div>
+        </div>
+        <section id="tube-all-panel" aria-labelledby="tube-tab-all" hidden>
+          <div class="tube-all-head">
+            <div>
+              <h3>Port and common line dimensions</h3>
+              <p class="secondary small" id="tube-count"></p>
+            </div>
+            <div class="tube-bulk">
+              <label for="tube-all-default">Default ID (mm)</label>
+              <input type="number" id="tube-all-default" min="0" step="any" required inputmode="decimal" data-edit>
+              <button type="button" id="tube-reset-open">Apply default to all</button>
+            </div>
+          </div>
+          <div id="tube-reset-question" role="group" hidden>
+            <p id="tube-reset-info"></p>
+            <button type="button" id="tube-reset-cancel">Cancel</button>
+            <button type="button" id="tube-reset-confirm" class="primary" data-edit>Confirm all lines</button>
+          </div>
+          <p id="tube-all-error" role="alert" class="tube-error" hidden></p>
+          <p id="tube-all-status" class="small" role="status"></p>
+          <div class="tube-all-row tube-all-labels" aria-hidden="true">
+            <span>Line</span><span>Length (cm)</span><span>ID (mm)</span><span>Volume per cm (µL)</span><span>Volume (µL)</span>
+          </div>
+          <div id="tube-all-rows"></div>
+          <p class="small secondary">Blank lengths are unknown. Use 0 cm only for a direct connection.</p>
+        </section>
+        <section id="tube-profiles-panel" aria-labelledby="tube-tab-profiles" hidden>
+          <!-- profiles start -->
+          <div class="profile-grid">
+            <section class="profile-library" aria-labelledby="profile-title">
+              <h3 id="profile-title">Tubing profiles</h3>
+              <p class="secondary">Save the default bore, P1–P8 and common line dimensions in this browser. Profiles exclude port names and protocol steps.</p>
+              <label for="profile-name">New profile name</label>
+              <div class="profile-save-row">
+                <input id="profile-name" maxlength="64" type="text" autocomplete="off" placeholder="e.g. Bench 1">
+                <button type="button" id="profile-save">Save current</button>
+              </div>
+              <label for="profile-select">Compare with</label>
+              <select id="profile-select" disabled></select>
+              <div class="profile-actions">
+                <button type="button" class="primary" id="profile-apply" disabled>Apply profile</button>
+                <button type="button" id="profile-delete" disabled>Delete profile</button>
+              </div>
+              <div id="profile-prompt" hidden>
+                <p id="profile-question" role="status"></p>
+                <div class="profile-actions">
+                  <button type="button" id="profile-confirm"></button>
+                  <button type="button" id="profile-cancel">Cancel</button>
+                </div>
+              </div>
+              <p id="profile-status" role="status" hidden></p>
+            </section>
+            <section class="profile-results" aria-labelledby="profile-route">
+              <h3 id="profile-route"></h3>
+              <p class="secondary" id="profile-help"></p>
+              <table id="profile-comparison" aria-labelledby="profile-route">
+                <thead><tr><th scope="col">Volume (µL)</th><th scope="col">Current setup</th><th scope="col">Saved setup</th><th scope="col">Change</th></tr></thead>
+                <tbody id="profile-rows"></tbody>
+              </table>
+              <p id="profile-explanation" class="secondary">Change = saved − current, calculated before rounding. A dash indicates missing data. The total counts the common line once.</p>
+              <div id="profile-differences" hidden>
+                <p id="profile-changes"></p>
+                <ul id="profile-dimensions"></ul>
+              </div>
+            </section>
+          </div>
+          <!-- profiles end -->
+        </section>
         <div class="tube-note">
           <p><strong>Geometric estimate only</strong> <span>Excludes fittings, valve passages, residual pump volume and chip channels. Priming and mixing affect the actual displacement. This tool leaves the protocol doses unchanged.</span></p>
+          <p>Smaller bores reduce internal volume but increase flow resistance. Check actual flow separately.</p>
           <details><summary>Volume formula</summary><p>V (µL) = π × [ID (mm) / 2]² × L (cm) × 10</p><p>At 0.8 mm ID, 10 cm of tubing holds 50.27 µL.</p></details>
         </div>
         </div>

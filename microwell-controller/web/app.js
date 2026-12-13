@@ -243,7 +243,7 @@
     activeTab=name;
     for(const button of document.querySelectorAll('[data-tab]')){const active=button.dataset.tab===(name==='review'?'protocol':name);button.classList.toggle('active',active);if(active)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');}
     for(const tab of tabs)$(tab+'-panel').hidden=tab!==name;
-    if(name==='tubing'&&!Prime.openNow())renderTubing(true);
+    if(name==='tubing'&&!Prime.openNow()){Tubing.selectView('route');renderTubing(true);}
     if(name==='tools')renderTools();
     if(name==='home')Dashboard.render();
     if(name==='acceptance')Acceptance.render();
@@ -251,8 +251,7 @@
     if(name==='run'){renderMonitorMode();window.scrollTo?.(0,0);}
   }
   // Route selection is a view. Only measured dimensions belong in the protocol.
-  const tubeFields = ['tube-id', 'tube-source', 'tube-common', 'tube-outlet',
-    'tube-source-id', 'tube-common-id', 'tube-outlet-id'];
+  const Tubing=window.MicrowellTubing;
   // The port index is schematic. Keep the common connection fixed on the right.
   function drawValve(phase, port) {
     const angle = (port - 2) * 45;
@@ -271,7 +270,11 @@
     $('tube-no-route').hidden = Boolean(sources.length);
     $('tube-layout').hidden = !sources.length;
     $('tube-tools').disabled=true;
-    if (!sources.length) return;
+    if (!sources.length) {
+      route.replaceChildren();destination.replaceChildren();
+      Tubing.render();
+      return;
+    }
     function options(node, ports, preferred) {
       const port = ports.find(p => p.id === Number(preferred)) || ports[0];
       node.replaceChildren(...ports.map(p => {
@@ -308,13 +311,14 @@
     UI.put($('tube-saved'), unsaved ? 'Draft not saved. Check the protocol or export JSON.' :
       project.hardware.tubing ? 'Tubing saved in this browser draft.' : '');
     drawTubing(t);
+    Tubing.render();
   }
   function drawTubing(t, error='') {
     const source = $('tube-route').value, outlet = $('tube-destination').value;
     const v = Core.tubingVolumes(t, source, outlet);
+    Tubing.rates(t,source,outlet);
     const put = (key, value) => UI.put($('tube-' + key), UI.raw(value));
     const ul = n => n === null ? '—' : tubeNumber(n) + ' µL';
-    put('rate', v.perCm === null ? '—' : tubeNumber(v.perCm) + ' µL/cm');
     const idText = d => Number.isFinite(d) && d > 0 ? String(d) : '—';
     for (const key of ['source','common','outlet']) {
       UI.attr($('tube-'+key+'-id'), 'placeholder', UI.raw(idText(t.innerDiameterMm)));
@@ -350,43 +354,6 @@
     UI.put($('tube-capacity'),UI.lines(warnings));
     $('tube-error').hidden = !error;
     UI.put($('tube-error'), error);
-  }
-  function editTubing(field, commit) {
-    if (locked() || apiBusy) { renderTubing(); return; }
-    const t = clone(project.hardware.tubing || Core.defaultTubing());
-    const input = $(field);
-    const value = input.validity?.badInput ? NaN : input.value === '' ? null : Number(input.value);
-    if (field === 'tube-id') t.innerDiameterMm = value;
-    else if (field === 'tube-common-id') {
-      if (value === null) delete t.commonDiameterMm;
-      else t.commonDiameterMm = value;
-    } else if (field === 'tube-source-id' || field === 'tube-outlet-id') {
-      const port = $(field === 'tube-source-id' ? 'tube-route' : 'tube-destination').value;
-      if (value === null) {
-        delete t.portsDiameterMm?.[port];
-        if (!Object.keys(t.portsDiameterMm || {}).length) delete t.portsDiameterMm;
-      } else {
-        (t.portsDiameterMm ??= {})[port] = value;
-      }
-    } else if (field === 'tube-common') t.commonCm = value;
-    else t.portsCm[$(field === 'tube-source' ? 'tube-route' : 'tube-destination').value] = value;
-    let error = '';
-    Core.validateTubing(t, (code, message) => { error = message; });
-    if (!commit) {
-      UI.put($('tube-saved'), '');
-      drawTubing(t, error);
-    } else if (error) {
-      renderTubing();
-      UI.put($('tube-error'), msg('{0} Previous value restored.', UI.system(error)));
-      $('tube-error').hidden = false;
-    } else {
-      if (JSON.stringify(project.hardware.tubing) === JSON.stringify(t)) renderTubing();
-      else mutate(() => { project.hardware.tubing = t; });
-    }
-  }
-  for (const id of tubeFields) {
-    $(id).addEventListener('input', () => editTubing(id, false));
-    $(id).addEventListener('change', () => editTubing(id, true));
   }
   for (const id of ['tube-route', 'tube-destination']) $(id).addEventListener('change', () => renderTubing());
   $('tube-undo').addEventListener('click', undo);
@@ -539,6 +506,7 @@
     Prime.locks(editingLocked,recoveryRequired());
     lockTimeline(editingLocked);
     Acceptance.locks(editingLocked);
+    Tubing.locks(editingLocked);
     if(activeTab==='home')Dashboard.render();
     Templates.setLocked(editingLocked);
     lockTools(editingLocked);
@@ -1052,7 +1020,7 @@
     if(!compiled.actions.length){showNotice('The protocol has no steps to simulate.',true);return;}
     if(animationId)cancelAnimationFrame(animationId);
     saveDraft();
-    lastRecord={format:'microwell-simulation-log',version:1,softwareVersion:'0.2.0',id:uid(),startedAt:new Date().toISOString(),status:'running',mode:'simulation',projectSnapshot:clone(compiled.projectSnapshot||project),timeBasis:'Modeled action time includes pulse intervals and excludes communication, valve switching, and position confirmation.',warnings:clone(compiled.warnings||[]),deliveryPlans:compiled.actions.filter(action=>action.phase==='delivery'&&action.type==='dispense').map(action=>({stepId:action.stepId,deliveryMode:action.deliveryMode||'continuous',averageFlowUlMin:action.flowUlMin,pulse:action.pulse?clone(action.pulse):null})),events:[]};
+    lastRecord={format:'microwell-simulation-log',version:1,softwareVersion:'0.2.1',id:uid(),startedAt:new Date().toISOString(),status:'running',mode:'simulation',projectSnapshot:clone(compiled.projectSnapshot||project),timeBasis:'Modeled action time includes pulse intervals and excludes communication, valve switching, and position confirmation.',warnings:clone(compiled.warnings||[]),deliveryPlans:compiled.actions.filter(action=>action.phase==='delivery'&&action.type==='dispense').map(action=>({stepId:action.stepId,deliveryMode:action.deliveryMode||'continuous',averageFlowUlMin:action.flowUlMin,pulse:action.pulse?clone(action.pulse):null})),events:[]};
     if(!lastRecord.projectSnapshot.experiment)lastRecord.projectSnapshot.experiment=clone(currentExperiment());
     if(compiled.strokes)lastRecord.primeDischargedUl=0;
     if(compiled.actions.some(a=>a.type==='checkpoint'))lastRecord.timeBasis+=' Manual confirmation time is excluded.';
@@ -1765,7 +1733,7 @@
   $('hw-confirm-checkpoint').addEventListener('pointerdown',rememberCheckpointPress);
   $('hw-confirm-checkpoint').addEventListener('keydown',rememberCheckpointPress);
   $('hw-confirm-checkpoint').addEventListener('click',confirmHardwareCheckpoint);
-  $('run-hardware').addEventListener('click',startHardware);$('stop-hardware').addEventListener('click',stopHardware);$('refresh-hardware').addEventListener('click',refreshHardware);$('export-hardware-log').addEventListener('click',()=>{if(hardwareStatus)download('microwell-hardware-'+filename(hardwareStatus.runId||'status')+'.json',JSON.stringify({format:'microwell-hardware-log',softwareVersion:'0.2.0',exportedAt:new Date().toISOString(),status:hardwareStatus},null,2));});
+  $('run-hardware').addEventListener('click',startHardware);$('stop-hardware').addEventListener('click',stopHardware);$('refresh-hardware').addEventListener('click',refreshHardware);$('export-hardware-log').addEventListener('click',()=>{if(hardwareStatus)download('microwell-hardware-'+filename(hardwareStatus.runId||'status')+'.json',JSON.stringify({format:'microwell-hardware-log',softwareVersion:'0.2.1',exportedAt:new Date().toISOString(),status:hardwareStatus},null,2));});
   document.addEventListener('keydown',event=>{if(event.target.matches('input,textarea,select'))return;if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'){event.preventDefault();if(event.shiftKey)redo();else undo();}else if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();exportProject();}});
   window.addEventListener('beforeunload',event=>{if(locked()||unsaved){event.preventDefault();event.returnValue='';}});
   function switchLanguage(language){
@@ -1788,6 +1756,8 @@
   const toolsEditor={...editor,currentExperiment,fmt,mutate,download,showNotice,routeKey,selectedId:()=>selectedId,
     goStock:()=>openTool('stock'),
     goStep:id=>{chooseTab('protocol');selectStep(id);window.scrollTo?.(0,0);}};
+  Tubing.init({...toolsEditor,drawTubing,renderTubing,tubeNumber,checkMeasurements,
+    unsaved:()=>unsaved,applyTubing:t=>mutate(()=>{project.hardware.tubing=clone(t);})});
   Cal.init(toolsEditor);Stock.init(toolsEditor);Liquids.init(toolsEditor);
   for(const id of ['dead','rate','stock','liquid'])$('tool-'+id).addEventListener('click',()=>openTool(id));
   $('tools-undo').addEventListener('click',undo);

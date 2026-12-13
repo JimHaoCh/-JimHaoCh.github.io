@@ -2,9 +2,9 @@
 
 ## 產物
 
-v0.2.0 使用官方 CPython 3.14.11 embeddable distribution，分別帶入 ARM64、x64、x86 的原生 `python.exe`、DLL 與標準函式庫；`pyserial==3.5` 以純 Python wheel 內容隨包提供。使用者完整解壓 ZIP 後執行 `Start_Microwell.cmd`，即可在預設瀏覽器使用本機介面，無需安裝 Python 或執行 pip。
+v0.2.1 使用官方 CPython 3.14.11 embeddable distribution，分別帶入 ARM64、x64、x86 的原生 `python.exe`、DLL 與標準函式庫；`pyserial==3.5` 以純 Python wheel 內容隨包提供。使用者完整解壓 ZIP 後執行 `Start_Microwell.cmd`，即可在預設瀏覽器使用本機介面，無需安裝 Python 或執行 pip。
 
-啟動器使用應用程式預設的 `http://127.0.0.1:8765`，保留穩定網址，讓同一瀏覽器能讀取先前草稿與自訂孔位名稱。更換埠號或瀏覽器會使用不同的草稿保存空間；請以介面的 JSON 匯出保存流程，必要時再匯入。
+啟動器使用應用程式預設的 `http://127.0.0.1:8765`，保留穩定網址，讓同一瀏覽器能讀取先前草稿與自訂孔位名稱。更換埠號或瀏覽器會使用不同的儲存空間。升級前請匯出流程 JSON。該檔包含目前使用的管路尺寸，另存的具名配置只保留在原瀏覽器。若要移轉多個配置，請逐組套用並分別匯出流程。
 
 此選擇是為了讓三個架構的 runtime 來源、相依與雜湊明確。PyInstaller 本身也支援 Windows ARM64，本案沒有將它列為不支援。此版提供可攜 ZIP，未建立安裝程式、單一凍結 EXE 或數位簽章。
 
@@ -32,15 +32,15 @@ python scripts/build_windows.py --arch x86
 
 ## Windows CI
 
-Repository 根的 `.github/workflows/microwell-build.yml` 使用 `microwell-controller/` 為工作目錄。推送至 `microwell-workspace-v0.2.0` 且變更涉及該目錄或工作流本身時，會自動執行以下檢查。也可手動執行工作流。
+Repository 根的 `.github/workflows/microwell-build.yml` 使用 `microwell-controller/` 為工作目錄。推送至 `microwell-tubing-v0.2.1` 且變更涉及該目錄或工作流本身時，會自動執行以下檢查。也可手動執行工作流。
 
 1. Linux 上的全部 Python 與 JavaScript 回歸測試，以及離線 HTML 建置。
 2. `windows-11-arm` 上 ARM64 包、`windows-2022` 上 x64 包，以及相同 x64 runner 上的 x86 包。
 3. 每個 Windows runner 執行 JavaScript 測試，建立可攜 ZIP，再解壓到含中文、空白及括號的新路徑。
 4. 使用包內的 Python 執行原有 Python 測試，檢查實際指標寬度、CPython／pyserial 版本與隔離路徑，透過真正的 `Start_Microwell.cmd --no-browser --port 0` 啟動本機服務。只有 CI 測試指定隨機埠，以避免測試環境的埠號衝突。
-5. 讀取首頁、CSS、十個 JavaScript 檔、`/api/info` 與 `/api/run-status`。核對六個工作區、指令碼載入順序、版本、分段排氣功能標記與待機狀態。服務須回報執行器可用（`hardware_execution_ready: true`）、設備尚未實測（`hardware_validated: false`）。測試不呼叫串口列舉、讀取、STOP 或其他實機操作。
+5. 讀取首頁、CSS、全部前端指令碼、`/api/info` 與 `/api/run-status`。核對工作區、指令碼載入順序、版本、分段排氣與個別管徑等功能標記，以及待機狀態。服務須回報執行器可用（`hardware_execution_ready: true`）、設備尚未實測（`hardware_validated: false`）。測試不呼叫串口列舉、讀取、STOP 或其他實機操作。
 
-另有獨立 Chromium 工作執行 `scripts/browser_smoke.cjs`，檢查雙語操作、各孔備液量與不同畫面寬度，保存真實瀏覽器截圖及 `browser-report.json`。此工作只使用靜態頁面與模擬 API，不連接設備。
+另有獨立 Chromium 工作執行 `scripts/browser_smoke.cjs`，檢查雙語操作、管徑選單、全部管路、配置比較、各孔備液量與不同畫面寬度，保存真實瀏覽器截圖及 `browser-report.json`。此工作只使用靜態頁面與模擬 API，不連接設備。
 
 CI 上傳三種架構的 Windows 可攜包、對應建置與啟動測試紀錄、離線 HTML，以及瀏覽器截圖。這個測試分支的工作流只建立測試產物。
 

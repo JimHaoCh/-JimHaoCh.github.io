@@ -21,7 +21,7 @@ import hardware
 import executor
 from run_record import state_directory
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 BODY_LIMIT = 2_097_152
 STATIC_FILES = {
@@ -38,6 +38,8 @@ STATIC_FILES = {
     "/inventory.js": ("inventory.js", "application/javascript; charset=utf-8"),
     "/liquids.js": ("liquids.js", "application/javascript; charset=utf-8"),
     "/acceptance.js": ("acceptance.js", "application/javascript; charset=utf-8"),
+    "/tubeprofiles.js": ("tubeprofiles.js", "application/javascript; charset=utf-8"),
+    "/tubing.js": ("tubing.js", "application/javascript; charset=utf-8"),
     "/dashboard.js": ("dashboard.js", "application/javascript; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
 }

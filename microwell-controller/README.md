@@ -1,18 +1,18 @@
-# Microwell Flow v0.2.0
+# Microwell Flow v0.2.1
 
 A Traditional Chinese / English timeline interface for a 250 µL plunger pump and an eight-port selector valve over USB–RS485. Build a sequential protocol, name each port, simulate delivery, and explicitly start a hardware run through the local service.
 
 **Below 60 µL/min, delivery is pulsed and may be unstable. The set rate is a time average.** Pump position is used to estimate delivered volume; the application does not measure flow or reagent concentration. Hardware calibration and physical stop verification remain outstanding.
 
-## Experiment overview and flow setup in v0.2.0
+## Experiment overview and flow setup
 
 - **Home** shows the draft's dose, displacement, direct waste, estimated duration and amounts by port. Separate priming and chip effluent are excluded. Select a row to review it. Matching calibration records indicate availability, not an assessment of measurement quality.
 - **Protocol** remains the default startup page. To change this, select **Open this page on startup** on Home. Active runs and interrupted runs take priority. **Review & run** clears previous confirmations and opens preflight without starting a device.
 - The timeline scales steps by estimated duration. Drag a step or use Alt + Left / Right to reorder it without changing the parameters. Use the buttons below for short steps or manual checkpoints. Time estimates exclude communication, valve movement, position checks and manual confirmation.
 - **Device tests** records manual observations of communication, position readback and stopping. Measure physical stop separately from software response (ms). Leave untested items pending. The page issues no device commands and cannot unlock hardware. Home uses the latest assessment per check for the current experiment, chip and device settings. Export these local browser records separately as CSV or JSON.
-- Each segment A, B and C can use its own bore. Blanks inherit the default (initially 0.8 mm). Review calibration after changing effective diameters. Tube geometry does not change programmed volumes or initiate priming. Prime P1 manually.
+- Tubing lets you choose PTFE diameters, edit all eight ports and the common line, and compare saved profiles. Check calibration after changing a length or effective diameter. Prime P1 manually.
 
-**Back up the protocol JSON before upgrading.** v0.2.0 reads v0.1.9 protocols. Files retain schema 1 when all overrides are blank. Any explicit segment diameter changes the file and browser draft to schema 2, which requires v0.2.0 or a compatible later reader. For rollback, use the original backup with the v0.1.9 package.
+**Export the protocol JSON before upgrading.** v0.2.1 reads v0.1.9 and v0.2.0 files. The draft and exported file use schema 1 when all segments inherit the default. Any explicit segment diameter requires schema 2 and a reader compatible with v0.2.0 or later. Launchers using the same browser and address share the local draft. Resolve any interrupted run before rolling back to the previous package and backup.
 
 ## Stopping and recovery
 
@@ -24,8 +24,6 @@ A Traditional Chinese / English timeline interface for a 250 µL plunger pump an
 - Download the interrupted archive there, or export the same device archive again from history after recovery. For valid IDs, `<runId>.recovery.jsonl` holds separate checks. JSON exports include `recoveryEvents` when available. Check the original files if `recoveryEventsDamaged` is present. The original run stays incomplete. Files may contain device identifiers. An abrupt shutdown can lose recent events.
 
 ## Flow tools
-
-Export your previous JSON before upgrading. Both versions share the browser draft. Resolve interrupted runs in the new launcher before rolling back. Keep the old package and JSON for rollback.
 
 - **Displacement check.** Select an infusion step. Enter the cumulative volume at first arrival and at your stable reading at the chip inlet, both measured from the start of dispensing. Save the observations and note your method. Confirm the preview to update only this step's displacement, rounded up to a whole µL. The dose is unchanged. The dose plus displacement must fit one usable stroke. The geometric estimates A+B and B+C share the common tube. They are not calibration measurements. Each segment uses its effective inner diameter.
 - **Flow calibration.** Enter collection time in seconds and either volume in µL or net mass in mg with density in g/mL. Include pulse intervals and exclude aspiration and valve travel. Rate is 60 × volume / seconds. The mean, relative error and sample CV (two readings or more) use the same step and matching settings, potentially across experiments. No rate adjustment is automatic. Each page stores up to 100 entries. CSV includes all entries of that type, including original experiment and chip IDs. Save the protocol JSON for complete settings.
@@ -39,15 +37,15 @@ Export your previous JSON before upgrading. Both versions share the browser draf
 2. Choose **Templates → Switch reagents with a manual check → Replace timeline → Simulate**. With default roles the first infusion goes from P2 to P1. The operator confirms the check before wash to P8 and delivery from P3 to P1. Review every example setting before hardware use.
 3. Insert **Add step → Checkpoint** between whole steps. The time estimate excludes this hold. Both simulation and hardware wait for an explicit confirmation. The service continues polling both devices. Unexpected position changes, lost communication and STOP cancel further actions. A lost reply triggers a read-only refresh without retrying the command.
 4. Review shows source changes for each chip inlet in this timeline, planned displacement and the outlet tube estimate when available. Waste-only washes do not clear the chip line. No dose is changed. The operator must still check and manually prime P1.
-5. Search History by experiment or chip. Export full simulation JSON before closing the tab. Browser summaries have separate limits. After hardware stops, use the originating computer and service to export the device archive. Each run saves a snapshot, event log and, on completion, a SHA-256 manifest under `%LOCALAPPDATA%\MicrowellFlow\runs`. Incomplete archives require review. File integrity says nothing about actual flow. Review operator names and device IDs before sharing files. Previous software cannot execute checkpoints. Keep the earlier protocol JSON for rollback.
+5. Search History by experiment or chip. Export full simulation JSON before closing the tab. Browser summaries have separate limits. After hardware stops, use the originating computer and service to export the device archive. Each run saves a snapshot, event log and, on completion, a SHA-256 manifest under `%LOCALAPPDATA%\MicrowellFlow\runs`. Incomplete archives require review. File integrity says nothing about actual flow. Review operator names and device IDs before sharing files. Versions before v0.1.7 cannot execute checkpoints.
 
 ## Start on Windows
 
-Download the matching `Windows_arm64.zip`, `Windows_x64.zip`, or `Windows_x86.zip` from the v0.2.0 test build. Extract the entire ZIP and double-click **Start_Microwell.cmd**. Keep its console open while using the interface. Python and pyserial are included; the USB–RS485 adapter still requires the manufacturer's appropriate Windows driver.
+Download the matching `Windows_arm64.zip`, `Windows_x64.zip`, or `Windows_x86.zip` from the v0.2.1 test build. Extract the entire ZIP and double-click **Start_Microwell.cmd**. Keep its console open while using the interface. Python and pyserial are included; the USB–RS485 adapter still requires the manufacturer's appropriate Windows driver.
 
 The service opens `http://127.0.0.1:8765` in the default browser. Using the same browser and address preserves the existing local draft. Export the protocol as JSON for a portable backup. The x86 package is tested under WOW64 on x64 Windows; it has not been verified on a physical 32-bit Windows installation. The packages are portable ZIPs, not signed installers or single-file executables.
 
-`Microwell_Controller_v0.2.0.html` supports offline editing and simulation. Hardware operations require the local service started by the launcher.
+`Microwell_Controller_v0.2.1.html` supports offline editing and simulation. Hardware operations require the local service started by the launcher.
 
 The first launch uses Traditional Chinese. Use **繁中 / English** in the header to switch in place. Port and protocol names are operator data and keep their original spelling. Live language changes do not send device commands.
 
@@ -84,19 +82,26 @@ Configure each serial port, address and baud rate, then explicitly read device s
 
 For two adapters on a USB hub, choose separate adapters and select **Pair two USB adapters**. Leave both ports blank if exactly two USB serial adapters are present. Otherwise enter the two COM ports. Pairing reads the configured addresses and baud rates and matches one pump and one valve. A saved pairing is checked again on start. If the USB layout changes, pair again. Check cable labels for physically indistinguishable replacements.
 
-### Tubing
+### Tubing in v0.2.1
 
-Choose a source and its corresponding outlet. Enter the source, common and outlet tube lengths in cm. Enter the default PTFE inside diameter in mm (initially 0.8) and override individual segments as needed. Leave an unknown length blank. Enter 0 only if the segment is absent. Branch lengths stay with the physical port numbers when you rename them. The common tube has a single override shared across routes.
+1. **Route** — Choose a source and outlet. Enter the lengths of the source (A), common (B) and outlet (C) lines in cm. Leave unknown lengths blank. Use 0 cm only for a direct connection. Choose 0.3, 0.5 or 0.8 mm next to a diameter field, enter a custom inside diameter, or leave a segment blank to inherit the default (initially 0.8 mm).
+2. **All lines** — Edit P1–P8 and the common line. The display shows volume per centimetre and the calculated volume of each tube. Settings follow the physical port number when you rename a port. Changing the default affects only inherited diameters. To use the default everywhere, choose **Apply default to all** and confirm. It clears all individual diameters and keeps all lengths.
+3. **Profiles** — Save the current tubing dimensions under a unique name (1–64 characters). Select a saved profile to compare volumes on the route selected in **Route**. Each difference is the saved volume minus the current volume. Review all nine lines before confirming. Applying replaces all tubing dimensions, including blank lengths, and can be undone. Deleting a saved profile requires confirmation and cannot be undone. It leaves the current tubing intact.
 
-Each tube holds `π × (inside diameter in mm / 2)² × length in cm × 10` µL. The example below uses a 0.8 mm bore and source, common and outlet lengths of 10, 5 and 15 cm, respectively.
+Profiles are local to this browser and address. They contain tubing dimensions only, with no device settings or experiment records. Protocol JSON includes the dimensions currently in use. To move several profiles to another browser, export each configuration as a separate protocol and save it again after import.
 
-| Path | Flow direction or segments counted | Calculated tube volume |
-| --- | --- | ---: |
-| Aspiration | Source → common tube → pump | 75.40 µL |
-| Dispense | Pump → common tube → outlet | 100.53 µL |
-| Physical tubing | Source, common and outlet tubes counted once each | 150.80 µL |
+The volume of one tube in µL is `π × (inside diameter in mm / 2)² × length in cm × 10`. This example compares the same lengths with two diameter choices.
 
-Flow reverses in the common tube. Both paths include it, but the physical total counts it once. The calculation excludes valve cavities, connectors, pump residual volume and the chip. Calibrate line displacement separately. Editing lengths does not change the protocol’s displacement settings or issue device commands.
+| Segment or path | Length | All 0.8 mm | Mixed diameters | Mixed volume |
+| --- | ---: | ---: | --- | ---: |
+| A · Source | 10 cm | 50.27 µL | 0.8 mm | 50.27 µL |
+| B · Common | 5 cm | 25.13 µL | 0.5 mm | 9.82 µL |
+| C · Outlet | 15 cm | 75.40 µL | 0.3 mm | 10.60 µL |
+| Aspiration | 15 cm | 75.40 µL | A + B | 60.08 µL |
+| Dispense | 20 cm | 100.53 µL | B + C | 20.42 µL |
+| Physical tubing | 30 cm | 150.80 µL | A + B + C | 70.69 µL |
+
+Flow reverses in B. Each path includes B, but the physical total counts it once. Totals use unrounded values. At the same length, a smaller bore reduces internal volume and increases flow resistance. Measure actual flow separately. These estimates exclude valve passages, connectors, residual pump volume and chip channels. Changing tubing dimensions does not alter the protocol's displacement settings or send device commands. Calibrate displacement separately.
 
 #### Segmented priming to waste
 
@@ -146,7 +151,7 @@ Before starting an infusion protocol, confirm the tubing, primed and air-free li
 
 ## Development and evidence
 
-The v0.2.0 test branch is `microwell-workspace-v0.2.0`. The preceding version is available on `microwell-recovery-v0.1.9`.
+The v0.2.1 test branch is `microwell-tubing-v0.2.1`. The previous version is available on `microwell-workspace-v0.2.0`.
 
 ```sh
 python -m pip install -r requirements-hardware.txt
@@ -156,6 +161,6 @@ node --test tests/test_*.cjs
 python build_portable.py
 ```
 
-The JSON format remains `microwell-workflow`, schema version 1. No migration rewrites imported names or port mappings. Runtime source is in `app.py`, `executor.py`, `hardware.py`, `modbus.py` and `web/`.
+The `microwell-workflow` reader supports schemas 1 and 2 and preserves imported names and port mappings. Runtime source is in `app.py`, `executor.py`, `hardware.py`, `modbus.py` and `web/`.
 
 See [validation](docs/VALIDATION.md), [Windows packaging](docs/WINDOWS_PACKAGING.md), [hardware references](docs/HARDWARE.md), and [Traditional Chinese instructions](README_zh-TW.md). CI reports identify the exact source commit and package hashes. Automated software and browser checks do not substitute for flow, dose, valve or physical stop measurements.

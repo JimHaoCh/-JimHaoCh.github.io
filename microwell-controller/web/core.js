@@ -665,5 +665,5 @@
 
   return Object.freeze({ FORMAT, VERSION, ROLES, BAUDRATES, LIMITS,
     PULSE_BASE_FLOW_UL_MIN, LOW_FLOW_WARNING, newId, portLabel, deliveryAt,
-    defaultProject, defaultTubing, tubingDiameter, tubingVolumes, validateTubing, validate, hardwareStepIssues, compile, compilePrime, hasSegmentDiameters, serialize, parse });
+    defaultProject, defaultTubing, tubingDiameter, tubingPerCm, segmentVolume, tubingVolumes, validateTubing, validate, hardwareStepIssues, compile, compilePrime, hasSegmentDiameters, serialize, parse });
 });

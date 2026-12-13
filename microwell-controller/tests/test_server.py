@@ -73,7 +73,7 @@ class ServerTests(unittest.TestCase):
     def setUpClass(cls):
         cls.directory = tempfile.TemporaryDirectory()
         Path(cls.directory.name, "index.html").write_text("<h1>editor</h1>")
-        for name in ("archive.js", "flowmap.js", "templates.js", "prime.js", "calibration.js", "inventory.js", "liquids.js", "acceptance.js", "dashboard.js", "unlisted.js"):
+        for name in ("archive.js", "flowmap.js", "templates.js", "prime.js", "calibration.js", "inventory.js", "liquids.js", "acceptance.js", "dashboard.js", "tubeprofiles.js", "tubing.js", "unlisted.js"):
             Path(cls.directory.name, name).write_text("// " + name)
         cls.fake = FakeHardware()
         cls.runner = FakeRunner()
@@ -118,7 +118,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(info["hardware_execution_ready"])
         self.assertFalse(info["hardware_validated"])
-        self.assertEqual(info["version"], "0.2.0")
+        self.assertEqual(info["version"], "0.2.1")
         self.assertIn("segmented_priming", info["capabilities"])
         self.assertIn("start_interlock", info["capabilities"])
         self.assertEqual(self.fake.calls, [])
@@ -384,7 +384,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.fake.calls, [])
 
     def test_static_paths_are_allowlisted(self):
-        for name in ("archive.js", "flowmap.js", "templates.js", "prime.js", "calibration.js", "inventory.js", "liquids.js", "acceptance.js", "dashboard.js"):
+        for name in ("archive.js", "flowmap.js", "templates.js", "prime.js", "calibration.js", "inventory.js", "liquids.js", "acceptance.js", "dashboard.js", "tubeprofiles.js", "tubing.js"):
             self.assertEqual(self.request("GET", "/" + name), (200, "// " + name))
         for path in ("/../hardware.py", "/%2e%2e/hardware.py", "/app.py", "/requirements-hardware.txt", "/unlisted.js"):
             self.assertEqual(self.request("GET", path)[0], 404)

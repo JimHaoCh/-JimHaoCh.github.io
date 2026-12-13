@@ -28,6 +28,7 @@ const server = http.createServer((req, res) => {
     '/calibration.js': ['calibration.js', 'text/javascript'], '/inventory.js': ['inventory.js', 'text/javascript'],
     '/dashboard.js': ['dashboard.js', 'text/javascript'], '/acceptance.js': ['acceptance.js', 'text/javascript'],
     '/liquids.js': ['liquids.js', 'text/javascript'],
+    '/tubing.js': ['tubing.js', 'text/javascript'], '/tubeprofiles.js': ['tubeprofiles.js', 'text/javascript'],
     '/app.js': ['app.js', 'text/javascript'] };
   if (pathname === '/favicon.ico') { res.writeHead(204); res.end(); return; }
   if (!files[pathname]) { res.writeHead(404); res.end('Static fixture server: no backend available'); return; }
@@ -316,6 +317,80 @@ function pairedAdapters() {
         await reload();
         assert.equal(await active(), 'setup');
         assert(await page.locator('#recovery-panel').isVisible());
+        assert.deepEqual(fixture.requests.filter(r => r.method === 'POST'), []);
+      } finally { await context.close(); }
+    });
+
+    for (const width of [1366, 320]) await check('PTFE presets, all lines and reversible profile comparison at ' + width, async () => {
+      const { page, context, fixture } = await openPage(width, 'light', { language: 'default' });
+      try {
+        const project = () => page.evaluate(() => MicrowellUI.getProject());
+        const initial = await project();
+        const tubingView = name => page.locator('#tube-tab-' + name).click();
+        async function capture(name) {
+          for (const lang of ['zh', 'en']) {
+            await page.locator('#lang-' + lang).click();
+            const view = page.locator('#tube-tab-' + name);
+            assert.equal(await view.getAttribute('aria-pressed'), 'true');
+            assert.equal(/[\u3400-\u9fff]/u.test(await view.innerText()), lang === 'zh');
+            await assertFit(page);
+            await page.evaluate(() => window.scrollTo(0, 0));
+            await screenshot(page, 'ptfe-' + name + '-' + width + '-' + lang);
+          }
+          await page.locator('#lang-zh').click();
+        }
+        await tab(page, 'tubing');
+        for (const [id, cm, mm] of [['source',10,'0.8'], ['common',5,'0.5'], ['outlet',15,'0.3']]) {
+          await change(page, '#tube-' + id, cm);
+          const input = '#tube-' + id + '-id';
+          await page.locator(input + '-preset').selectOption(mm);
+          assert.equal(await page.locator(input).inputValue(), mm);
+        }
+        assert.match(await page.locator('#tube-total').innerText(), /70\.69/);
+        await capture('route');
+        await tubingView('all');
+        for (const row of ['common',1,2,3,4,5,6,7,8]) {
+          assert(await page.locator('#tube-all-' + row + '-length').isVisible());
+          assert(await page.locator('#tube-all-' + row + '-id-preset').isVisible());
+        }
+        for (const [row, mm] of [[1,'0.3'], [2,'0.8'], ['common','0.5']]) {
+          assert.equal(await page.locator('#tube-all-' + row + '-id-preset').inputValue(), mm);
+        }
+        await change(page, '#tube-all-8-length', 20);
+        assert.equal(await page.locator('#tube-all-8-volume').innerText(), '100.53');
+        assert.equal(await page.locator('#tube-all-1-volume').innerText(), '10.60');
+        await capture('all');
+        const first = (await project()).hardware.tubing;
+        assert.equal(first.portsCm[8], 20);
+        const name = 'PTFE A';
+        await tubingView('profiles');
+        await page.locator('#profile-name').fill(name);
+        await page.locator('#profile-save').click();
+        assert.equal(await page.locator('#profile-select').inputValue(), name);
+        await tubingView('all');
+        await page.locator('#tube-all-2-id-preset').selectOption('0.5');
+        await page.locator('#tube-all-common-id-preset').selectOption('0.3');
+        await tubingView('route');
+        assert.match(await page.locator('#tube-total').innerText(), /33\.77/);
+        const second = (await project()).hardware.tubing;
+        await page.reload(); await page.evaluate(() => MicrowellUI.whenReady());
+        await tab(page, 'tubing'); await tubingView('profiles');
+        await page.locator('#profile-select').selectOption(name);
+        const comparison = await page.locator('#profile-comparison').innerText();
+        assert.match(comparison, /70\.69/);
+        assert.match(comparison, /33\.77/);
+        assert.match(comparison, /\+36\.91/, 'Subtract the full values, then round the difference');
+        await capture('profiles');
+        await page.locator('#profile-apply').click();
+        assert.deepEqual((await project()).hardware.tubing, second, 'Preview must not alter the active tubing');
+        await page.locator('#profile-confirm').click();
+        assert.deepEqual((await project()).hardware.tubing, first);
+        await tubingView('route');
+        await page.locator('#tube-undo').click();
+        const restored = await project();
+        assert.deepEqual(restored.hardware.tubing, second, 'One undo must restore the entire prior configuration');
+        assert.deepEqual(restored.steps, initial.steps);
+        assert.deepEqual(restored.ports, initial.ports);
         assert.deepEqual(fixture.requests.filter(r => r.method === 'POST'), []);
       } finally { await context.close(); }
     });

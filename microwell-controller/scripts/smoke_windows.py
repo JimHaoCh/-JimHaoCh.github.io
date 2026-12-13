@@ -124,7 +124,7 @@ def smoke(package_zip, arch, report):
                     http_checks = {}
                     # /api/ports is deliberately not requested: only static
                     # files and info are necessary to prove the packaged UI.
-                    scripts = ("i18n.js", "core.js", "archive.js", "flowmap.js", "templates.js", "prime.js", "calibration.js", "inventory.js", "liquids.js", "acceptance.js", "dashboard.js", "app.js")
+                    scripts = ("i18n.js", "core.js", "archive.js", "flowmap.js", "templates.js", "prime.js", "calibration.js", "inventory.js", "liquids.js", "acceptance.js", "dashboard.js", "tubeprofiles.js", "tubing.js", "app.js")
                     for path in ("/", "/style.css", *("/" + name for name in scripts), "/api/info", "/api/run-status"):
                         with urllib.request.urlopen(origin + path, timeout=10) as response:
                             body = response.read()
