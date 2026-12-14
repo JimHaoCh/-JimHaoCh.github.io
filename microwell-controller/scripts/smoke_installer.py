@@ -36,20 +36,58 @@ def registration():
 
 
 def shortcuts():
-    script = r"""
-    $ErrorActionPreference = 'Stop'
-    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-    $shell = New-Object -ComObject WScript.Shell
-    foreach ($folder in 'Programs', 'DesktopDirectory') {
-        $path = Join-Path ([Environment]::GetFolderPath($folder)) 'Microwell Flow.lnk'
-        $link = $shell.CreateShortcut($path)
-        @{path=$path; target=$link.TargetPath; args=$link.Arguments; cwd=$link.WorkingDirectory} |
-            ConvertTo-Json -Compress
-    }
-    """
-    command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script]
-    links = [json.loads(line) for line in run_checked(command, cwd=Path.cwd()).stdout.splitlines()]
-    require(len(links) == 2, "Cannot locate both user shell folders")
+    # WScript.Shell reads some fields through the ANSI interface. Use the
+    # Windows Unicode IShellLinkW methods which Explorer uses for non-ASCII paths.
+    import ctypes as ct
+    from uuid import UUID
+
+    def guid(value):
+        return ct.create_string_buffer(UUID(value).bytes_le)
+
+    def invoke(obj, index, types=(), args=()):
+        vtable = ct.cast(obj, ct.POINTER(ct.POINTER(ct.c_void_p))).contents
+        method = ct.WINFUNCTYPE(ct.c_long, ct.c_void_p, *types)(vtable[index])
+        hr = method(obj, *args)
+        if hr < 0:
+            raise OSError(f"Shell link method {index} failed ({hr & 0xffffffff:#x})")
+
+    ole = ct.OleDLL("ole32")
+    clsid = guid("00021401-0000-0000-C000-000000000046")
+    iid_link = guid("000214F9-0000-0000-C000-000000000046")
+    iid_file = guid("0000010B-0000-0000-C000-000000000046")
+    links = []
+    ole.CoInitialize(None)
+    try:
+        for csidl in (2, 16):  # CSIDL_PROGRAMS and CSIDL_DESKTOPDIRECTORY
+            buf = ct.create_unicode_buffer(32768)
+            require(ct.windll.shell32.SHGetFolderPathW(None, csidl, None, 0, buf) == 0,
+                    "Could not find user shell folder")
+            path = Path(buf.value) / "Microwell Flow.lnk"
+            link = {"path": str(path)}
+            links.append(link)
+            if not path.exists():
+                continue
+            shell, file = ct.c_void_p(), ct.c_void_p()
+            ole.CoCreateInstance(clsid, None, 1, iid_link, ct.byref(shell))
+            try:
+                invoke(shell, 0, (ct.c_void_p, ct.c_void_p), (iid_file, ct.byref(file)))  # QueryInterface
+                try:
+                    invoke(file, 5, (ct.c_wchar_p, ct.c_uint), (str(path), 0))  # IPersistFile.Load
+                finally:
+                    invoke(file, 2)  # Release
+                for key, index in (("target", 3), ("cwd", 8), ("args", 10)):
+                    buf.value = ""
+                    types = (ct.c_wchar_p, ct.c_int)
+                    args = (buf, len(buf))
+                    if key == "target":  # IShellLinkW.GetPath also takes find data and flags.
+                        types += (ct.c_void_p, ct.c_uint)
+                        args += (None, 0)
+                    invoke(shell, index, types, args)
+                    link[key] = buf.value
+            finally:
+                invoke(shell, 2)
+    finally:
+        ct.windll.ole32.CoUninitialize()
     return links
 
 
@@ -79,9 +117,11 @@ def verify_install(folder, package, arch, commit):
 
 def launch(folder, links, checks, install):
     for link in links:
+        print("Inspecting shortcut", ascii(link), flush=True)
+        script = re.fullmatch(r'-X utf8 -B "([^"]+)"', link.get("args", ""))
         require(Path(link["path"]).is_file() and Path(link["cwd"]).samefile(folder)
                 and Path(link["target"]).samefile(folder / "payload/runtime/python.exe")
-                and link["args"] == f'-X utf8 -B "{folder / "launcher.py"}"',
+                and script and Path(script[1]).samefile(folder / "launcher.py"),
                 f"Incorrect installed shortcut: {link}")
     checks["shortcuts"] = ["Start menu", "Desktop"]
     # Use the actual shortcut command line, suppressing the browser for unattended CI.
@@ -178,6 +218,11 @@ def smoke(setup, arch, package, report):
                 try:
                     if uninstall.is_file():
                         run_checked([str(uninstall), *silent], cwd=tmp)
+                        # Inno's cleanup helper may briefly outlive the uninstaller.
+                        deadline = time.monotonic() + 20
+                        while uninstall.exists() and time.monotonic() < deadline:
+                            time.sleep(0.2)
+                        require(not uninstall.exists(), "Uninstaller was not removed")
                     require(marker.read_bytes() == b"preserve user data", "Uninstall changed user data")
                 finally:
                     marker.unlink(missing_ok=True)

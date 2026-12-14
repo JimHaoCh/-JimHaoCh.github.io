@@ -149,19 +149,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-      - name: JavaScript regression tests on Windows
-        run: |
-          $testFiles = @(Get-ChildItem tests/test_*.cjs | ForEach-Object { $_.FullName })
-          & node --test @testFiles
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build pinned native portable package
         run: python scripts/build_windows.py --arch ${{ matrix.arch }}
-      - name: Test packaged runtime, backend and actual launcher
-        run: >-
-          python scripts/smoke_windows.py
-          --arch ${{ matrix.arch }}
-          --package dist/Microwell_Controller_v0.2.1_Windows_${{ matrix.arch }}.zip
-          --report dist/Microwell_Controller_v0.2.1_Windows_${{ matrix.arch }}.smoke.json
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: Microwell-v0.2.1-Setup
@@ -173,6 +162,17 @@ jobs:
           --arch ${{ matrix.arch }}
           --package dist/Microwell_Controller_v0.2.1_Windows_${{ matrix.arch }}.zip
           --report dist/Microwell_${{ matrix.arch }}.installer.json
+      - name: Test packaged runtime, backend and actual launcher
+        run: >-
+          python scripts/smoke_windows.py
+          --arch ${{ matrix.arch }}
+          --package dist/Microwell_Controller_v0.2.1_Windows_${{ matrix.arch }}.zip
+          --report dist/Microwell_Controller_v0.2.1_Windows_${{ matrix.arch }}.smoke.json
+      - name: JavaScript regression tests on Windows
+        run: |
+          $testFiles = @(Get-ChildItem tests/test_*.cjs | ForEach-Object { $_.FullName })
+          & node --test @testFiles
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

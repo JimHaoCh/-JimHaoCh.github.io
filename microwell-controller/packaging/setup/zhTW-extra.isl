@@ -1,0 +1,24 @@
+; Additional Inno Setup 6.7.3 messages for the pinned Traditional Chinese locale.
+DownloadingLabel2=正在下載檔案…
+ExtractingLabel=正在解壓縮檔案…
+ButtonStopExtraction=停止解壓縮(&S)
+StopExtraction=確定要停止解壓縮嗎？
+ErrorExtractionAborted=已中止解壓縮
+ErrorExtractionFailed=解壓縮失敗。%1
+ArchiveIncorrectPassword=密碼錯誤
+ArchiveIsCorrupted=壓縮檔已損毀
+ArchiveUnsupportedFormat=不支援此壓縮檔格式
+RetryCancelSelectAction=請選擇操作
+RetryCancelRetry=再試一次(&T)
+RetryCancelCancel=取消
+StatusDownloadFiles=正在下載檔案…
+SourceVerificationFailed=來源檔案驗證失敗。%1
+VerificationSignatureDoesntExist=找不到簽章檔「%1」
+VerificationSignatureInvalid=簽章檔「%1」無效
+VerificationKeyNotFound=簽章檔「%1」使用未知的金鑰
+VerificationFileNameIncorrect=檔案名稱不符
+VerificationFileTagIncorrect=檔案標記不符
+VerificationFileSizeIncorrect=檔案大小不符
+VerificationFileHashIncorrect=檔案雜湊值不符
+ErrorDownloading=下載檔案時發生錯誤
+ErrorExtracting=解壓縮時發生錯誤
