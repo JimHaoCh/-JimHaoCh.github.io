@@ -22,7 +22,7 @@
     "packaging/README_Windows_zh-TW.txt": "60f60e6868ba07797e4346c8114834733766879ffa773d00c0a46ec5b1804082",
     "packaging/Start_Microwell.cmd": "259a3ca06b3f2e68ea6e2e5c00b340b7f7d042ea8f1ef0cc95c80fd66dbd9a65",
     "packaging/setup/Microwell.ico": "ea15b1aa5447467eba48c99c6639ed0cd02baf205f3618fdc82fedf16800afdd",
-    "packaging/setup/Microwell.iss": "4b3562966f4d35235bb8f50dcdb78aa3d40a46b932c89ae55429b8a2adc03d50",
+    "packaging/setup/Microwell.iss": "b9617c5829e8ba46077562a68a45a72e57e97dbe8ddfd46f632f9ac40c24a3c0",
     "packaging/setup/launcher.py": "1084ce369e7f15db4e526427300aacd429f4884c07c51e79af040875c1a16d99",
     "packaging/windows-runtime-lock.json": "0373ea512f6089e47dec88a40b4e89ed4491242ee49d2f54fcbe64eb8993df82",
     "power_guard.py": "3ec97ae056ba1dfcec3970d8cb7dd25bf6246be09843dffe8b6700a5a7a3df50",
