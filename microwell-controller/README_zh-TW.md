@@ -67,7 +67,11 @@
 
 ## Windows 啟動
 
-取得與電腦架構相符的 v0.2.1 Windows 測試套件，完整解壓後雙擊 **`Start_Microwell.cmd`**。包內已含對應架構的 Python 與 pyserial，不需另外安裝 Python。操作介面會在預設瀏覽器開啟；執行時保留命令視窗。USB–RS485 轉接器仍須使用適合該 Windows 架構的原廠驅動。
+**安裝版**　請先匯出流程 JSON，確認設備已停止並關閉舊版。雙擊 `Microwell_Flow_v0.2.1_Setup.exe`，選擇繁體中文或英文。安裝程式會根據 Windows 自動選擇 ARM64、x64 或 x86，只安裝至目前帳戶。從開始功能表或桌面開啟 **Microwell Flow**。使用時保留啟動視窗。結束前請在介面停止執行，確認設備已停止，再在啟動視窗按 Ctrl+C。從 Windows「已安裝的應用程式」可解除安裝，本機執行紀錄與瀏覽器資料會保留。
+
+Parallels 使用者請在 Windows 內執行安裝檔。使用實機時，將兩個 USB 轉接器指派給 Windows，確認各自出現 COM 埠。Windows on Arm 需要 ARM64 相容的驅動程式。安裝檔尚未簽章，未包含 USB 驅動程式。
+
+**可攜版**　取得與電腦架構相符的 v0.2.1 Windows 測試套件，完整解壓後雙擊 **`Start_Microwell.cmd`**。包內已含對應架構的 Python 與 pyserial，不需另外安裝 Python。操作介面會在預設瀏覽器開啟；執行時保留命令視窗。USB–RS485 轉接器仍須使用適合該 Windows 架構的原廠驅動。
 
 | 套件尾碼 | 目標電腦 | 啟動驗證環境 |
 | --- | --- | --- |
@@ -75,7 +79,7 @@
 | `Windows_x64.zip` | Intel／AMD 64 位元 Windows | Windows Server 2022 x64 runner |
 | `Windows_x86.zip` | 32 位元 x86 程式環境 | x64 Windows 的 WOW64；未驗證實體 32 位元作業系統 |
 
-套件為可攜 ZIP，不是單檔 EXE 安裝程式。下載包旁的 `.smoke.json` 記錄該 ZIP 的啟動測試，`.zip.sha256` 可核對完整性。軟體啟動測試不代表 USB 驅動或幫浦硬體測試已通過。完整建置方法見 `docs/WINDOWS_PACKAGING.md`。
+上表為另外提供的可攜 ZIP。下載包旁的 `.smoke.json` 記錄該 ZIP 的啟動測試，`.zip.sha256` 可核對完整性。軟體啟動測試不代表 USB 驅動或幫浦硬體測試已通過。完整建置方法見 `docs/WINDOWS_PACKAGING.md`。
 
 只需編輯與模擬時，可直接開啟 `Microwell_Controller_v0.2.1.html`；離線 HTML 不會開啟串口或送出實機指令。
 
@@ -220,7 +224,7 @@ python app.py
 
 ## 專案與驗證
 
-GitHub：`JimHaoCh/-JimHaoCh.github.io`，測試分支 `microwell-tubing-v0.2.1`，前版為 `microwell-workspace-v0.2.0`，程式位於 `microwell-controller/`。既有 NE501 程式留在原分支；本程式沿用片段選取、參數側欄、命名與模擬操作習慣，通訊則依這兩台設備的 Modbus RTU 文件實作。
+GitHub：`JimHaoCh/-JimHaoCh.github.io`，安裝測試分支 `microwell-setup-v0.2.1`，管路版分支 `microwell-tubing-v0.2.1`，前版為 `microwell-workspace-v0.2.0`，程式位於 `microwell-controller/`。既有 NE501 程式留在原分支；本程式沿用片段選取、參數側欄、命名與模擬操作習慣，通訊則依這兩台設備的 Modbus RTU 文件實作。
 
 主要檔案為 `web/core.js`（規劃與脈衝模型）、`web/app.js`（UI／模擬／實機狀態）、`app.py`（本機 API）、`executor.py`（單一實機執行器）、`hardware.py`／`modbus.py`（診斷與串口交易）。`web/tubeprofiles.js` 負責管路配置的保存與比較，`web/prime.js` 負責分段排氣介面，`web/flowmap.js` 負責動態流路圖，`web/templates.js` 與 `web/archive.js` 分別處理流程範本及實驗歷史。測試紀錄見 `docs/VALIDATION.md`，設備依據與待測項見 `docs/HARDWARE.md`。
 

@@ -41,9 +41,13 @@ A Traditional Chinese / English timeline interface for a 250 µL plunger pump an
 
 ## Start on Windows
 
-Download the matching `Windows_arm64.zip`, `Windows_x64.zip`, or `Windows_x86.zip` from the v0.2.1 test build. Extract the entire ZIP and double-click **Start_Microwell.cmd**. Keep its console open while using the interface. Python and pyserial are included; the USB–RS485 adapter still requires the manufacturer's appropriate Windows driver.
+**Installer**  Export a protocol backup, confirm the equipment has stopped and close the old launcher. Open `Microwell_Flow_v0.2.1_Setup.exe` in Windows. It selects the native ARM64, x64 or x86 runtime for the current account. Open **Microwell Flow** from Start or the desktop. Keep its console open. Stop the run in the interface and verify the equipment has stopped before pressing Ctrl+C in the console. Windows uninstall preserves the run archive and browser data.
 
-The service opens `http://127.0.0.1:8765` in the default browser. Using the same browser and address preserves the existing local draft. Export the protocol as JSON for a portable backup. The x86 package is tested under WOW64 on x64 Windows; it has not been verified on a physical 32-bit Windows installation. The packages are portable ZIPs, not signed installers or single-file executables.
+In Parallels, assign both USB adapters to Windows and verify the COM ports. Windows on Arm needs compatible ARM64 drivers. The installer is unsigned and does not install drivers.
+
+**Portable ZIPs**  Download the matching `Windows_arm64.zip`, `Windows_x64.zip`, or `Windows_x86.zip` from the v0.2.1 test build. Extract the entire ZIP and double-click **Start_Microwell.cmd**. Keep its console open while using the interface. Python and pyserial are included; the USB–RS485 adapter still requires the manufacturer's appropriate Windows driver.
+
+The service opens `http://127.0.0.1:8765` in the default browser. Using the same browser and address preserves the existing local draft. Export the protocol as JSON for a portable backup. The x86 package is tested under WOW64 on x64 Windows; it has not been verified on a physical 32-bit Windows installation.
 
 `Microwell_Controller_v0.2.1.html` supports offline editing and simulation. Hardware operations require the local service started by the launcher.
 
@@ -151,7 +155,7 @@ Before starting an infusion protocol, confirm the tubing, primed and air-free li
 
 ## Development and evidence
 
-The v0.2.1 test branch is `microwell-tubing-v0.2.1`. The previous version is available on `microwell-workspace-v0.2.0`.
+The installer test branch is `microwell-setup-v0.2.1`. The tubing test branch is `microwell-tubing-v0.2.1`. The previous version is available on `microwell-workspace-v0.2.0`.
 
 ```sh
 python -m pip install -r requirements-hardware.txt

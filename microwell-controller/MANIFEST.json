@@ -1,18 +1,18 @@
 {
   "version": "0.2.1",
-  "build_date": "2026-12-13",
+  "build_date": "2026-12-14",
   "files": {
     ".gitignore": "694a53d5f5bdb7ea6a4da95e7d0a8cd185a0342d0fddd4c6d3c405fef19617c3",
     "Microwell_Controller_v0.2.1.html": "2212912bf163997abeb24a533e4d841081fc7b59c671967a968de2a36c333b3f",
-    "README.md": "872ed920b302acd55e13e122a98e98e09e31061998e2f481b87c224958a04bfc",
-    "README_zh-TW.md": "1586ae0077d871dfed384ea4b7792954168194c8aae4821be6c66bfaab4c66b1",
+    "README.md": "a0dde22cda67a8a4eb0ed6d97bfd1462408d80e9a7b8a3078be80d91a7aae178",
+    "README_zh-TW.md": "180cc725ad7b526cf31a40d5e069e4bc9373b20623dddd419a2f4c2dc1386161",
     "app.py": "78959e3ad76c5f00d52f018d75c7fbde0b2c2b479c666dc24014082f81bc0f11",
     "build_portable.py": "00ce2907b014027957380367cfabc94a111f30b70933ebebfeaef7e863180c1e",
     "docs/HARDWARE.md": "b633009ad4b8e89d8bec1d9a43e81976d68c6e26a1b1ac088d157589a4f7622a",
     "docs/RELEASE_v0.1.1.md": "465249944f400d598a5346617bfbf7dc9923f64d8cfd9196cb1cb55d140ca7d4",
     "docs/RELEASE_v0.1.2.md": "6bcbba792faaa85b8856183eff5b918f78363ef34ac7388741d203ff3e3eef8f",
     "docs/VALIDATION.md": "55e2af5a261972450d55f2fb93e2c77c2c41e2b28173cd5c237e38477dcd9810",
-    "docs/WINDOWS_PACKAGING.md": "23b0e65a48dc1b5f6ca23a301058f9844ba3f9d7578d34955e4e0f69d2422779",
+    "docs/WINDOWS_PACKAGING.md": "2b7804318098b90dcd7ff5377a4bec9c9a8d48f06a6694457998505358d2f67a",
     "examples/three_step_example.json": "99cb9ade6fb769440875850280682f5e22817d0e4a3758f96203ad3dbf8324b8",
     "executor.py": "65606b7e66798d87feb24783dd89d5fb3e4229fc23f616277320f233e95be30d",
     "hardware.py": "cbdbeee0a7424c38c430a8356756c8406aecfcadeb73be600214ce6e1bf8d4e0",
@@ -21,12 +21,17 @@
     "packaging/README_Windows.txt": "00e3d831e73be839f3550748bb565945afaed936d7ffdae7133fe285e46f9b90",
     "packaging/README_Windows_zh-TW.txt": "60f60e6868ba07797e4346c8114834733766879ffa773d00c0a46ec5b1804082",
     "packaging/Start_Microwell.cmd": "259a3ca06b3f2e68ea6e2e5c00b340b7f7d042ea8f1ef0cc95c80fd66dbd9a65",
+    "packaging/setup/Microwell.ico": "ea15b1aa5447467eba48c99c6639ed0cd02baf205f3618fdc82fedf16800afdd",
+    "packaging/setup/Microwell.iss": "4b3562966f4d35235bb8f50dcdb78aa3d40a46b932c89ae55429b8a2adc03d50",
+    "packaging/setup/launcher.py": "1084ce369e7f15db4e526427300aacd429f4884c07c51e79af040875c1a16d99",
     "packaging/windows-runtime-lock.json": "0373ea512f6089e47dec88a40b4e89ed4491242ee49d2f54fcbe64eb8993df82",
     "power_guard.py": "3ec97ae056ba1dfcec3970d8cb7dd25bf6246be09843dffe8b6700a5a7a3df50",
     "requirements-hardware.txt": "0b81718d1cbe8a7696e45a9388c9205272b5e345cd79d0cf1ccfb7a9fd1925e9",
     "run_record.py": "856d1a0e52e3766421650858f04e16df28b79bdbd361f16645eb4e91c2e78734",
     "scripts/browser_smoke.cjs": "9ba3e750294f4ecd9c8676aa13ad0930b14e08b42e784ed783c2d2248e9036fd",
+    "scripts/build_installer.py": "376e99ade11866b0f6c6dd2fdd54fb66cefc27f5300c751d30b58c6f5d81447f",
     "scripts/build_windows.py": "56eef1407d939666555de9bcbd0c2a74cfb0a9572136cdb54b887dd0e0d0cfef",
+    "scripts/smoke_installer.py": "423b64d3e381d6d0f881859b983da4e8dea0319b12dc1fa0eba9217db805c3bf",
     "scripts/smoke_windows.py": "9060ad009ea1d0a26ed77d02a8f0bdc79ce8b2155d034c9f620e7f612fb0b1ec",
     "start_windows.bat": "ff106a8b7c5867a15b1af29dac1b07d54e9178b2227adda108add3d09c74819d",
     "tests/dom_helper.cjs": "7929070c34bea91b6fe1de7fe219539e4a6730b8d7ccbb9129db97497f430bd1",
@@ -90,6 +95,6 @@
   },
   "workflow": {
     "repository_path": ".github/workflows/microwell-build.yml",
-    "sha256": "f2aa8be6dae9330a191f1046ede0c63468ad085f6c156dd4c73ef1dd705fe7b0"
+    "sha256": "8d1d93e80c5ec7dfd3739b84a4de1fed0025fff3efcdad4e7c32d665c8f924a2"
   }
 }

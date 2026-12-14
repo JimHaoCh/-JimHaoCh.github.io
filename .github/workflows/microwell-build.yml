@@ -1,8 +1,8 @@
-name: Microwell v0.2.1 Windows packages
+name: Microwell v0.2.1 universal Windows setup
 
 on:
   push:
-    branches: [microwell-tubing-v0.2.1]
+    branches: [microwell-setup-v0.2.1]
     paths:
       - 'microwell-controller/**'
       - '.github/workflows/microwell-build.yml'
@@ -94,8 +94,31 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  installer:
+    name: Build one universal EXE for all Windows tests
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Compile the hash-pinned x86, x64 and ARM64 payloads
+        working-directory: microwell-controller
+        run: python scripts/build_installer.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Microwell-v0.2.1-Setup
+          path: microwell-controller/dist/setup/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+
   windows:
-    name: Windows ${{ matrix.arch }} package and launch test
+    needs: installer
+    name: Windows ${{ matrix.arch }} install, launch, repair and uninstall
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     strategy:
@@ -139,6 +162,17 @@ jobs:
           --arch ${{ matrix.arch }}
           --package dist/Microwell_Controller_v0.2.1_Windows_${{ matrix.arch }}.zip
           --report dist/Microwell_Controller_v0.2.1_Windows_${{ matrix.arch }}.smoke.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Microwell-v0.2.1-Setup
+          path: microwell-controller/test-results/setup
+      - name: Verify universal installer, shortcuts, repair and uninstall
+        run: >-
+          python scripts/smoke_installer.py
+          --setup test-results/setup/Microwell_Flow_v0.2.1_Setup.exe
+          --arch ${{ matrix.arch }}
+          --package dist/Microwell_Controller_v0.2.1_Windows_${{ matrix.arch }}.zip
+          --report dist/Microwell_${{ matrix.arch }}.installer.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
