@@ -5,7 +5,7 @@ import shutil
 import tempfile
 from build_windows import (ROOT, LOCK_FILE, download_pinned, extract_zip,
                            sha256, verify_runtime_architecture, configure_isolated_runtime)
-from build_installer import fetch_pinned
+
 
 
 def prepare(arch, package):
@@ -17,13 +17,7 @@ def prepare(arch, package):
     extract_zip(download_pinned(native, cache), rt)
     configure_isolated_runtime(rt)
     extract_zip(download_pinned(lock["pyserial"], cache), package / "vendor")
-    if not tk["url"].startswith("https://github.com/actions/python-versions/releases/download/"):
-        raise ValueError("Unexpected Python distribution")
-    archive = cache / tk["url"].split("/")[-1]
-    if not archive.exists():
-        fetch_pinned((tk["url"], tk["sha256"]), cache)
-    if sha256(archive) != tk["sha256"]:
-        raise ValueError("Tk source distribution checksum mismatch")
+    archive = download_pinned(tk, cache)
     with tempfile.TemporaryDirectory() as d:
         extract_zip(archive, Path(d))
         libs = list(Path(d).rglob("_tkinter.pyd"))
