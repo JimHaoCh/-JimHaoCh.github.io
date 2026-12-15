@@ -29,7 +29,7 @@ def prepare(arch, package):
                 raise ValueError(f"{arch} expected one {pattern} in distribution: {found}")
             return found[0]
 
-        files = [one("_tkinter.pyd"), one("tcl*.dll"), one("tk*.dll")]
+        files = [one("_tkinter.pyd"), one("tcl90.dll"), one("tcl9tk90.dll")]
         print(arch, files, list(Path(d).rglob("init.tcl")))
         for f in files:
             shutil.copy2(f, rt / f.name)
