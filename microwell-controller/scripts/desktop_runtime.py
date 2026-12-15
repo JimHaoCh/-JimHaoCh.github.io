@@ -23,13 +23,21 @@ def prepare(arch, package):
         libs = list(Path(d).rglob("_tkinter.pyd"))
         if len(libs) != 1:
             raise ValueError(f"{arch} requires the full CPython Tk build, got {libs}")
-        dist = libs[0].parent.parent
-        print("Tk distribution", arch, dist, [x.name for x in (dist / "tcl").iterdir()])
+        def one(pattern):
+            found = list(Path(d).rglob(pattern))
+            if len(found) != 1:
+                raise ValueError(f"{arch} expected one {pattern} in distribution: {found}")
+            return found[0]
+
         for name in ("_tkinter.pyd", "tcl86t.dll", "tk86t.dll"):
-            shutil.copy2(libs[0].parent / name, rt / name)
-        shutil.copytree(dist / "Lib/tkinter", rt / "tkinter",
+            shutil.copy2(one(name), rt / name)
+        shutil.copytree(one("tkinter/__init__.py").parent, rt / "tkinter",
                         ignore=shutil.ignore_patterns("__pycache__", "test", "*.pyc"))
-        shutil.copytree(dist / "tcl", rt / "tcl")
+        scripts = one("tcl8.6/init.tcl").parent.parent
+        print("Tk distribution", arch, scripts, [x.name for x in scripts.iterdir()])
+        for src in scripts.iterdir():
+            if src.is_dir() and src.name.lower().startswith(("tcl","tk","tix")):
+                shutil.copytree(src, rt / "tcl" / src.name)
     for name in ("tcl8.6/init.tcl", "tk8.6/tk.tcl"):
         if not (rt / "tcl" / name).is_file():
             raise ValueError("Missing Tcl/Tk core " + name)
@@ -40,13 +48,15 @@ def prepare(arch, package):
 
 
 if __name__ == "__main__":
-    import subprocess
+    import subprocess, os
     for arch in ("arm64", "x64", "x86"):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             print(prepare(arch, root))
             if arch == "arm64":
                 continue
+            os.environ["TCL_LIBRARY"] = str(root / "runtime/tcl/tcl8.6")
+            os.environ["TK_LIBRARY"] = str(root / "runtime/tcl/tk8.6")
             subprocess.run([root / "runtime/python.exe", "-X", "utf8", "-B", "-c",
                             "import tkinter as tk; w=tk.Tk(); print(w.tk.call('info','patchlevel')); w.destroy()"],
                            check=True, timeout=25)
