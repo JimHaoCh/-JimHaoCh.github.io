@@ -4,7 +4,7 @@ import math
 import unicodedata
 from tkinter import messagebox
 
-from desktop import model
+from desktop import glyphs, model
 from desktop.widgets import (tk, ttk, card, label, button, row, entry, combo, clock, fmt,
                              WHITE, INK, MUTED, TEAL, BLUE, AMBER, RED, LINE, FONT)
 
@@ -192,6 +192,7 @@ def build(app, parent):
                                    "µL/cm", T("容積 (µL)", "Volume (µL)"))):
             grid.columnconfigure(j, weight=1)
             label(grid, title, size=9, color=MUTED).grid(row=0, column=j, padx=4, sticky="w")
+        length_boxes = {}
         for index, i in enumerate(keys):
             color = (TEAL, BLUE, VIOLET)[index] if pair else INK
             title = f"P{i}  {ports[i]['name']}" if i else T("COM  共用管", "COM  Common")
@@ -201,7 +202,10 @@ def build(app, parent):
                 title = title[:21] + "…"
             label(grid, title, bold=True, color=color, wraplength=190).grid(row=index+1, column=0, sticky="w", padx=4)
             length, bore = fields[i]
-            ttk.Entry(grid, textvariable=length, width=11).grid(row=index+1, column=1, padx=4, pady=3, sticky="w")
+            field = ttk.Entry(grid, textvariable=length, width=11)
+            field.grid(row=index+1, column=1, padx=4, pady=3, sticky="w")
+            if pair:
+                length_boxes["ABC"[index]] = field
             ttk.Combobox(grid, textvariable=bore, values=("", *BORES), width=10).grid(
                 row=index+1, column=2, padx=4, pady=3, sticky="w")
             cells = []
@@ -211,7 +215,8 @@ def build(app, parent):
                 cells.append(cell)
             group[i] = cells
         if pair:
-            canvas = tk.Canvas(table, height=188, width=1, bg="#f5f8fc", highlightthickness=0)
+            canvas = tk.Canvas(table, height=209, width=1, bg="#f5f8fc", highlightthickness=0)
+            _bind_lines(canvas, length_boxes)
             canvas.pack(fill="x", pady=5)
             group["diagram"] = (canvas, pair)
             canvas.bind("<Configure>", lambda event: _draw(canvas, app, preview[0], pair))
@@ -259,46 +264,116 @@ def build(app, parent):
     _watch(box, [default] + [v for pair in fields.values() for v in pair], update)
 
 
+def _bind_lines(c, entries):
+    """One binding per canvas, not per redraw. Both drawings of B share a field."""
+    shades = {"A": "#d5f2ed", "B": "#dbeaff", "C": "#ece3fb"}
+
+    def locate(event):
+        for item in reversed(c.find_overlapping(event.x, event.y, event.x, event.y)):
+            for tag in c.gettags(item):
+                if tag.startswith("segment-"):
+                    return tag[-1]
+        return None
+
+    def highlight(code):
+        c.configure(cursor="hand2" if code else "")
+        for key, tint in shades.items():
+            c.itemconfigure("tube-hit-" + key, fill=tint if key == code else c.cget("bg"))
+
+    def edit(event):
+        code = locate(event)
+        if code:
+            field = entries[code]
+            field.focus_set()
+            field.selection_range(0, "end")
+            field.icursor("end")
+
+    c.bind("<Motion>", lambda event: highlight(locate(event)))
+    c.bind("<Leave>", lambda event: highlight(None))
+    c.bind("<Button-1>", edit)
+
+
 def _draw(c, app, tubing, pair):
     """Two traversals with the same pump and valve. B reverses direction."""
     T = app.T
     c.delete("all")
+    c.configure(cursor="")
     w = c.winfo_width()
     if w < 50:
         return
     a, outlet = pair
+    ports = {p["id"]: p for p in app.project["ports"]}
     vals = model.tubing_volumes(tubing, a, outlet)
 
-    def text(x, y, s, color=INK, anchor="center", bold=False):
-        c.create_text(x, y, text=s, fill=color, anchor=anchor, font=(FONT, 10, "bold" if bold else "normal"))
+    def text(x, y, s, color=INK, anchor="center", bold=False, tags=(), size=10):
+        c.create_text(x, y, text=s, fill=color, anchor=anchor, tags=tags,
+                      font=(FONT, size, "bold" if bold else "normal"))
 
     def link(x1, x2, y, color, code, pid, key):
         d = model.diameter(tubing, pid) or 0
         width = 5 if d >= 0.8 else 3 if d >= 0.5 else 2
-        c.create_line(x1, y, x2, y, width=width, fill=color, arrow="last", arrowshape=(10, 12, 5))
-        text((x1 + x2)/2, y-19, code + "  ·  " + _number(vals[key]) + " µL", color, bold=True)
+        tag = "segment-" + code
+        c.create_rectangle(min(x1, x2)-4, y-32, max(x1, x2)+4, y+13,
+                           fill=c.cget("bg"), outline="", tags=(tag, "tube-hit-" + code))
+        c.create_line(x1, y, x2, y, width=width, fill=color, arrow="last", arrowshape=(10, 12, 5),
+                      tags=(tag, "tube-" + code))
+        text((x1 + x2)/2, y-18, code + "  ·  " + _number(vals[key]) + " µL", color,
+             bold=True, tags=(tag,))
 
-    x, v, pump = .19*w, .44*w, .70*w
-    for y, pid, caption, key in [(46, a, T("吸液", "Intake"), "intake"),
-                                 (110, outlet, T("排液", "Delivery"), "delivery")]:
-        text(16, y, caption, bold=True, anchor="w")
-        text(x, y, f"P{pid}", bold=True)
-        text(v, y, T("閥", "Valve"), MUTED)
-        text(pump, y, T("幫浦", "Pump"), MUTED)
-        text(w-18, y, _number(vals[key])+" µL", anchor="e", bold=True)
-    link(x+24, v-30, 46, TEAL, "A", a, "source")
-    link(v+30, pump-34, 46, BLUE, "B", None, "common")
-    link(pump-34, v+30, 110, BLUE, "B", None, "common")
-    link(v-30, x+24, 110, VIOLET, "C", outlet, "outlet")
-    text(16, 152, T("實體管線合計   A + B + C  ·  共用管 B 只計一次", "Total A + B + C  ·  B counted once"), TEAL, "w", True)
-    text(w-18, 152, _number(vals["total"])+" µL", TEAL, "e", True)
+    x, v, pump = .165*w, .44*w, .72*w
+    for y, pid, caption, key, color in [(36, a, T("吸液", "Intake"), "intake", TEAL),
+                                        (114, outlet, T("排液", "Delivery"), "delivery", VIOLET)]:
+        text(14, y, caption, bold=True, anchor="w")
+        role = ports[pid]["role"]
+        glyphs.endpoint(c, x, y, role, 40, color, tags=("endpoint-" + role,))
+        glyphs.valve(c, v, y, pid, 44, color)
+        glyphs.pump(c, pump, y, 59, BLUE)
+        text(x, y+30, f"P{pid}", color, bold=True, size=9)
+        text(v, y+30, T("閥", "Valve") + f"  P{pid}", MUTED, size=9)
+        text(pump, y+30, T("幫浦", "Pump"), MUTED, size=9)
+        text(w-16, y, _number(vals[key])+" µL", anchor="e", bold=True)
+    link(x+28, v-30, 36, TEAL, "A", a, "source")
+    link(v+30, pump-37, 36, BLUE, "B", None, "common")
+    link(pump-37, v+30, 114, BLUE, "B", None, "common")
+    link(v-30, x+28, 114, VIOLET, "C", outlet, "outlet")
+    c.create_line(16, 161, w-16, 161, fill=LINE)
+    text(16, 178, T("實體管線合計   A + B + C  ·  共用管 B 只計一次", "Total A + B + C  ·  B counted once"),
+         TEAL, "w", True)
+    text(w*.64, 178, T("點選管段可編輯管長", "Click a line to edit length"), MUTED, size=9)
+    text(w-16, 178, _number(vals["total"])+" µL", TEAL, "e", True)
     if vals["total"]:
         left = 16
-        for key, color in (("source", TEAL), ("common", BLUE), ("outlet", VIOLET)):
+        for code, key, color in (("A", "source", TEAL), ("B", "common", BLUE), ("C", "outlet", VIOLET)):
             right = left + vals[key]/vals["total"]*(w-32)
             if right > left:
-                c.create_rectangle(left, 171, right, 178, fill=color, outline="")
+                c.create_rectangle(left, 195, right, 202, fill=color, outline="", tags=("segment-"+code,))
             left = right
+
+
+def _prime_diagram(c, T, port):
+    """Two strokes to waste. Keep the P1 manual reminder visually disconnected."""
+    c.delete("all")
+    w = c.winfo_width()
+    if w < 50:
+        return
+    y, pid = 29, port["id"]
+    for x in (.38*w, .76*w):
+        c.create_line(x, 10, x, 72, fill=LINE)
+    for x, tag, color, label_text in [
+            (.19*w, "prime-intake", TEAL, T(f"吸液  ·  P{pid} → 幫浦", f"Draw  ·  P{pid} → Pump")),
+            (.57*w, "prime-waste", BLUE, T("排液  ·  幫浦 → P8", "Dispense  ·  Pump → P8")),
+            (.88*w, "prime-manual", AMBER, T("P1  另行手動排氣", "P1  Prime manually"))]:
+        c.create_text(x, 63, text=label_text, font=(FONT, 10, "bold"), fill=color, tags=(tag,))
+        if tag == "prime-manual":
+            glyphs.endpoint(c, x, y, "chip", 42, color)
+            continue
+        draw = tag == "prime-intake"
+        dx = w * .121
+        glyphs.endpoint(c, x-dx, y, port["role"] if draw else "waste", 37, color)
+        glyphs.valve(c, x, y, pid if draw else 8, 39, color)
+        glyphs.pump(c, x+dx, y, 54, BLUE)
+        for start, end in ((x-dx+22, x-24), (x+24, x+dx-30)):
+            c.create_line(start, y, end, y, fill=color, width=3, arrow="last" if draw else "first")
 
 
 def _profiles(app, parent, ports, current):
@@ -440,6 +515,12 @@ def _prime(app, parent, ports, t):
     source.pack(side="left")
     label(top, T("  →  幫浦  →  P8   ", "  →  Pump  →  P8   ") + ports[8]["name"], color=TEAL,
           bold=True, wraplength=320).pack(side="left")
+    schematic = tk.Canvas(box, height=82, width=1, bg="#f5f8fc", highlightthickness=0)
+    schematic.pack(fill="x", pady=(2, 6))
+    def draw_prime(*_):
+        _prime_diagram(schematic, T, ports[sources[source.current()]])
+    schematic.bind("<Configure>", draw_prime)
+    source.bind("<<ComboboxSelected>>", draw_prime)
     estimate = row(box)
     basis = label(estimate, "", color=MUTED)
     basis.pack(side="left", padx=(0, 12))
@@ -527,7 +608,7 @@ def _prime(app, parent, ports, t):
             total.set(str(math.ceil(n)))
 
     use.configure(command=rounded)
-    source.bind("<<ComboboxSelected>>", lambda _: total.set(""))
+    source.bind("<<ComboboxSelected>>", lambda _: total.set(""), add="+")
     rate.bind("<<ComboboxSelected>>", preview)
     _watch(box, [total, limit], preview)
     preview()

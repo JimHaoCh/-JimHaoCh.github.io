@@ -1,15 +1,22 @@
-# Microwell Flow Desktop v0.3.0
+# Microwell Flow Desktop v0.3.1
 
 ## 繁體中文
 
 **本版尚未以實體幫浦與閥完成驗證。** 初次使用請先模擬。啟動程式或開啟流程只會載入資料，實機執行另需核對與確認。
+
+### 互動圖示與動畫
+
+- 從 v0.3.0 更新時請先結束原版。使用同一個 Windows 帳戶安裝，原工作區格式保持相容。
+- 「執行監看」的箭頭僅示意指令方向。實機顯示依據柱塞與閥位回讀，沒有量測流量或氣泡。缺少回讀、回讀間隔超過 1.5 秒或指令孔位與回讀不同時，隱藏移動箭頭。這是顯示規則，不能據此判斷實際停機。
+- 指向閥孔看名稱，點選後可釘選說明。再點一次取消。按「關閉動畫」會保留方向指示。以上操作均不會切閥、暫停或停止設備。
+- 在「管路設定」點 A、B、C 管段可選取對應的管長欄位。時間軸可預覽起訖時間，拖曳時顯示插入位置，按 Esc 可取消拖曳。
 
 ### 從 v0.2.1 移轉
 
 1. 用原本的瀏覽器與網址開啟舊版，確認草稿後按「匯出 JSON」。保留原檔。桌面版不會自動讀取瀏覽器資料。
 2. 每份流程只包含當下套用的管路與設備設定。若要保留多組管路配置或自訂範本，請逐組套用、另存不同檔名，再到桌面版分別開啟並存為配置或範本。
 3. 確認設備停止後，關閉舊版。若有舊版啟動視窗，請在該視窗按 Ctrl+C 結束。兩版可並存安裝，同一時間只開一版。
-4. 執行 `Microwell_Flow_Desktop_v0.3.0_Setup.exe`。安裝程式會依 Windows 選擇 x64、ARM64 或 x86，安裝至目前帳戶。從開始功能表選 **Microwell Flow Desktop**。程式會開啟獨立視窗，右上角可切換語言。
+4. 執行 `Microwell_Flow_Desktop_v0.3.1_Setup.exe`。安裝程式會依 Windows 選擇 x64、ARM64 或 x86，安裝至目前帳戶。從開始功能表選 **Microwell Flow Desktop**。程式會開啟獨立視窗，右上角可切換語言。
 5. 若桌面版已有草稿，先按「匯出」備份。按「開啟」選取流程 JSON（格式 v1 或 v2，單檔上限 16 MiB）。確認後會取代目前草稿與連線設定。到「設備設定」重新核對接線模式、兩個 COM 埠與 USB 配對。接線模式另存於本機。
 
 另用「開啟」可匯入舊版瀏覽器紀錄、已結束的模擬紀錄及人工驗收 JSON。這些紀錄不會取代流程或解除中斷鎖定。匯入的實機摘要仍需核對本機封存檔。CSV 與實機封存 JSON 不能當作流程載入。
@@ -23,6 +30,8 @@
 
 ## English
 
+Close v0.3.0 before installing under the same Windows account to keep your workspace. Hover over a valve port for details or click to pin the label. Hide motion retains static direction arrows. Neither action affects the instrument. Arrows illustrate command direction only. They disappear on a mismatch or if either readback is missing or older than 1.5 seconds. This display rule cannot establish flow, air or a physical stop. Click a tubing segment to focus the corresponding length field. Drag timeline steps to reorder or press Esc to cancel.
+
 **This build has not been verified with a physical pump and valve.** Start with a simulation. Launching the program or opening a workflow loads data only. Hardware runs require a separate review and confirmation.
 
 ### Moving from v0.2.1
@@ -30,7 +39,7 @@
 1. In the original browser at the original address, check the draft and select **Export JSON**. Keep a backup. Desktop does not read browser storage automatically.
 2. A workflow contains the active tubing and device settings. To transfer several profiles or custom templates, apply each one, export it under a distinct filename, then open and save each profile or template in Desktop.
 3. Verify that the equipment has stopped and close the old version. If its launcher console is open, press Ctrl+C there. Both versions can stay installed. Run only one at a time.
-4. Run `Microwell_Flow_Desktop_v0.3.0_Setup.exe`. Setup selects x64, ARM64 or x86 for Windows and installs for the current account. Launch **Microwell Flow Desktop** from Start. The standalone window has a language switch at the top right.
+4. Run `Microwell_Flow_Desktop_v0.3.1_Setup.exe`. Setup selects x64, ARM64 or x86 for Windows and installs for the current account. Launch **Microwell Flow Desktop** from Start. The standalone window has a language switch at the top right.
 5. Select **Export** to back up any existing desktop draft. Select **Open** and choose the workflow JSON (v1 or v2, up to 16 MiB). Confirming replaces the draft and connection settings. In **Devices**, recheck the wiring mode, both COM ports and USB pairing. Wiring mode is a separate local preference.
 
 **Open** also accepts legacy browser history, finished simulation logs and manual device test records in JSON. These imports leave the workflow and recovery lock unchanged. Check imported hardware summaries against the local archives. CSV and hardware archive JSON files cannot be loaded as workflows.

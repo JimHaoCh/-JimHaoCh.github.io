@@ -9,8 +9,9 @@ import statistics
 from tkinter import filedialog, messagebox
 import uuid
 
-from desktop import model
-from desktop.widgets import tk, ttk, card, row, button, entry, label, combo, fmt, MUTED, AMBER, TEAL, RED
+from desktop import glyphs, model
+from desktop.widgets import (tk, ttk, card, row, button, entry, label, combo, fmt,
+                             MUTED, AMBER, TEAL, RED, BLUE, BG, PALE)
 
 
 def _now():
@@ -286,6 +287,7 @@ def _liquid(app, parent):
     notice = label(panel, "", color=AMBER, wraplength=760)
     notice.pack(anchor="w", pady=8)
     names = {x["id"]: x["name"] for x in p["ports"]}
+    roles = {x["id"]: x["role"] for x in p["ports"]}
 
     def draw(*_):
         for widget in grid.winfo_children():
@@ -295,13 +297,22 @@ def _liquid(app, parent):
         prev = line_history(steps, max(n - 1, 0))
         for i, pid in enumerate(["COM", *sorted(names)]):
             source, when = last.get(pid, (None, None))
-            f = tk.Frame(grid, bg=grid.cget("bg"))
-            f.grid(row=i // 3, column=i % 3, sticky="nsew", padx=6, pady=8)
+            active = when == n
+            bg = PALE if active else BG
+            f = tk.Frame(grid, bg=bg, padx=6, pady=8)
+            f.grid(row=i // 3, column=i % 3, sticky="nsew", padx=4, pady=4)
             grid.columnconfigure(i % 3, weight=1, uniform="line")
+            icon = tk.Canvas(f, width=42, height=42, bg=bg, highlightthickness=0, bd=0)
+            icon.pack(side="left", padx=(0, 6))
+            tags = ("line-symbol", f"line-{pid}", "active-line" if active else "inactive-line")
+            if pid == "COM":
+                glyphs.pump(icon, 21, 21, 40, TEAL if active else BLUE, tags=tags)
+            else:
+                glyphs.endpoint(icon, 21, 21, roles[pid], 40, TEAL if active else MUTED, tags=tags)
             title = T("COM  共用管", "COM  Common") if pid == "COM" else f"P{pid}  {names[pid]}"
-            label(f, title, bold=True, wraplength=220).pack(anchor="w")
+            label(f, title, bold=True, wraplength=160).pack(anchor="w")
             msg = f"P{source}  {names[source]}   ·   #{when}" if source else T("尚無紀錄", "No record")
-            label(f, msg, color=TEAL if when == n else MUTED, wraplength=220).pack(anchor="w")
+            label(f, msg, color=TEAL if active else MUTED, wraplength=160).pack(anchor="w")
         msg = T("起始管內液體請自行核對。", "Check initial contents manually.")
         if n:
             step = steps[n - 1]

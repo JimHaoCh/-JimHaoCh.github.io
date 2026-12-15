@@ -2,6 +2,7 @@
 from copy import deepcopy
 from datetime import date
 from tkinter import messagebox, simpledialog
+from tkinter.font import Font
 from uuid import uuid4
 
 from desktop import model
@@ -18,6 +19,14 @@ FIELDS = {
 }
 PORT_ROLES = {"sourcePort": "reagent", "chipPort": "chip", "washPort": "wash", "wastePort": "waste"}
 COLORS = {"infuse": TEAL, "wash": BLUE, "wait": "#62728c", "checkpoint": "#a56419"}
+
+
+def time_label(seconds):
+    """Keep a short wait visible even when it occupies less than one pixel."""
+    if 0 < seconds < 1:
+        return f"{seconds:.4g} s"
+    whole, ms = divmod(round(seconds * 1000), 1000)
+    return clock(whole) + (f".{ms:03}".rstrip("0") if ms else "")
 
 
 def step_names(T):
@@ -118,7 +127,7 @@ class Editor:
         self.names = step_names(T)
         self.index = next((i for i, step in enumerate(self.steps)
                            if step["id"] == getattr(app, "selected_step_id", None)), 0 if self.steps else -1)
-        self.drag = None
+        self.drag, self.moving = None, False
         self.spans = []
         self.durations = {s["id"]: 0 for s in self.steps}
         plan = None
@@ -145,7 +154,7 @@ class Editor:
               f"{exp['id']}   /   {chip}", 9, MUTED, wraplength=730).pack(anchor="w")
         if plan:
             totals = row(head, pady=(10, 2))
-            for name, amount in ((T("預估時間", "Duration"), clock(plan["totalSeconds"])),
+            for name, amount in ((T("預估時間", "Duration"), time_label(plan["totalSeconds"])),
                                  (T("新液", "Target"), fmt(plan["totalDoseUl"]) + " µL"),
                                  (T("置換", "Displacement"), fmt(plan["totalTransitionUl"]) + " µL"),
                                  (T("直接排廢", "Direct waste"), fmt(plan["totalWasteUl"]) + " µL")):
@@ -153,14 +162,27 @@ class Editor:
                 cell.pack(side="left", expand=True, fill="x")
                 label(cell, name, 9, MUTED).pack(side="left")
                 label(cell, amount, 11, TEAL, True).pack(side="left", padx=5)
-            self.canvas = tk.Canvas(head, bg=WHITE, height=53, highlightthickness=0, cursor="hand2")
+            self.small = Font(root=head, family=FONT, size=9)
+            self.bold = Font(root=head, family=FONT, size=9, weight="bold")
+            self.track_y = self.small.metrics("linespace") + 11
+            self.track_end = self.track_y + max(32, self.bold.metrics("linespace") + 10)
+            self.line_height = self.small.metrics("linespace") + 8
+            self.width, self.hover, self.offset = 0, None, 0
+            self.short, self.chips = [], []
+            self.canvas = tk.Canvas(head, bg=WHITE, height=85, width=1, highlightthickness=0)
             self.canvas.pack(fill="x")
             self.canvas.bind("<Configure>", self.draw)
             self.canvas.bind("<ButtonPress-1>", self.press)
             self.canvas.bind("<ButtonRelease-1>", self.release)
-            label(head, T("可拖曳片段調整順序。估時不含切閥、通訊、到位與人工確認時間。",
-                          "Drag to reorder. Timing excludes valve switching, communication, position checks and manual holds."),
-                  9, MUTED).pack(anchor="w")
+            self.canvas.bind("<Motion>", self.point)
+            self.canvas.bind("<Leave>", lambda e: self.preview(None))
+            self.canvas.bind("<Escape>", self.cancel)
+            self.canvas.bind("<FocusOut>", self.cancel)
+            self.canvas.bind("<Alt-Left>", lambda e: self.move(self.index - 1))
+            self.canvas.bind("<Alt-Right>", lambda e: self.move(self.index + 1))
+            label(head, T("移到片段上可預覽，拖曳可排序。估時不含切閥、通訊、到位與人工確認時間。",
+                          "Hover to preview or drag to reorder. Timing excludes switching, communication, position checks and manual holds."),
+                  9, MUTED, wraplength=700).pack(anchor="w")
         else:
             self.canvas = None
 
@@ -188,7 +210,7 @@ class Editor:
         for i, step in enumerate(self.steps):
             kind = step["type"]
             duration = self.durations[step["id"]]
-            time = T("待確認", "Manual") if kind == "checkpoint" else clock(duration) if plan else "—"
+            time = T("待確認", "Manual") if kind == "checkpoint" else time_label(duration) if plan else "—"
             tree.insert("", "end", iid=f"s{i}", values=(f"{i+1:02}", self.names[kind], *describe(step, T), time))
         tree.bind("<<TreeviewSelect>>", self.select)
         tree.bind("<Double-Button-1>", lambda e: self.edit() if tree.identify_row(e.y) else None)
@@ -215,51 +237,189 @@ class Editor:
         self.select()
 
     def draw(self, event=None):
-        if self.canvas is None:
-            return
         c = self.canvas
+        if c is None:
+            return
+        w = c.winfo_width()
+        if w < 100 or self.width == w:
+            return
+        self.width, self.drag, self.hover = w, None, None
         c.delete("all")
-        w = max(1, c.winfo_width())
-        total = sum(self.durations.values())
         self.spans.clear()
-        x = 0
+        self.times, self.short = [], []
+        top, bottom = self.track_y, self.track_end
+        total = sum(self.durations.values())
+        if total:
+            for i in range(5):
+                x = min(max(1, w*i/4), w-1)
+                caption = time_label(total*i/4) if total < 4 else clock(total*i/4)
+                c.create_text(x, 2, text=caption, font=self.small, fill=MUTED,
+                              anchor="nw" if i == 0 else "ne" if i == 4 else "n",
+                              tags="timeline-ruler")
+                c.create_line(x, top-7, x, top-1, fill=MUTED)
+        else:
+            c.create_text(0, 2, text=self.T("等待人工確認，不計時", "Manual checkpoints · no timed steps"),
+                          font=self.small, fill=MUTED, anchor="nw")
+        elapsed = 0
         for i, step in enumerate(self.steps):
             d = self.durations[step["id"]]
-            end = x + w * (d / total if total else 1 / len(self.steps))
+            self.times.append(elapsed)
+            x = w*elapsed/total if total else w*i/len(self.steps)
+            elapsed += d
+            end = w*elapsed/total if total else w*(i+1)/len(self.steps)
             self.spans.append((x, end))
-            color = COLORS[step["type"]]
-            c.create_rectangle(x, 9, max(x + 1, end - 1), 42, fill=color, outline="")
-            text = f"{i+1:02}   {self.names[step['type']]}"
-            if end - x > 30:
-                c.create_text((x + end) / 2, 25, text=text if end - x >= 115 else str(i+1),
-                              fill=WHITE, font=(FONT, 9, "bold"))
-            if i == self.index:
-                c.create_line(x, 46, max(x + 3, end - 1), 46, fill=INK, width=3)
-            x = end
-        for i, (start, end) in enumerate(self.spans):
-            if end == start:
-                x = min(max(start, 6), w - 6)
-                c.create_polygon(x, 1, x + 6, 9, x, 17, x - 6, 9, fill=COLORS[self.steps[i]["type"]], outline=WHITE)
+            kind = step["type"]
+            if d == 0 or end-x < 40:
+                self.short.append(i)
+            if total and d == 0:
+                continue
+            c.create_rectangle(x, top, max(x+1, end-1), bottom, fill=COLORS[kind],
+                               outline="", tags="timeline-segment")
+            if end-x >= 25:
+                title = f"{i+1:02}   {self.names[kind]}"
+                route = describe(step, self.T)[0] if kind in ("infuse", "wash") else ""
+                detail = f"{title}    {route}    {time_label(d)}" if d else title
+                for text in (detail, title, str(i+1)):
+                    if self.bold.measure(text) + 10 < end-x:
+                        c.create_text((x+end)/2, (top+bottom)/2, text=text, font=self.bold, fill=WHITE)
+                        break
+        for i in self.short:
+            if self.steps[i]["type"] == "checkpoint":
+                x = min(max(self.spans[i][0], 7), w-7)
+                c.create_polygon(x, top-7, x+7, top, x, top+7, x-7, top,
+                                 fill=COLORS["checkpoint"], outline=WHITE, tags="timeline-gate")
+        self.preview_y = bottom+7
+        self.chip_y = self.preview_y+self.line_height
+        height = self.chip_y + (self.line_height + 4 if self.short else 0)
+        c.configure(height=height)
+        self.mark_selection()
+
+    def mark_selection(self):
+        """Keep the proportional track unchanged on selection or mouse motion."""
+        if not self.spans:
+            return
+        c = self.canvas
+        c.delete("selection")
+        x, end = self.spans[self.index]
+        x = min(x, self.width-4)
+        c.create_line(x, self.track_end+4, max(x+4, end-1), self.track_end+4,
+                      fill=INK, width=3, tags="selection")
+        if self.short:
+            self.shortcuts()
+        self.preview(self.hover, force=True)
+
+    def shortcuts(self, shift=0):
+        """Bound compact buttons to a single row, including consecutive checkpoints."""
+        c = self.canvas
+        c.delete("shortcuts")
+        self.chips.clear()
+        gap = self.bold.measure("000   " + self.names["checkpoint"]) + 26
+        page = max(1, (self.width-78)//gap)
+        if shift:
+            self.offset += shift*page
+        elif self.index in self.short:
+            self.offset = self.short.index(self.index)//page*page
+        self.offset = max(0, min(self.offset, (len(self.short)-1)//page*page))
+        visible = self.short[self.offset:self.offset+page]
+        y, h = self.chip_y, self.line_height
+        for j, i in enumerate(visible):
+            x = j*gap
+            kind = self.steps[i]["type"]
+            color = COLORS[kind]
+            self.chips.append((x, x+gap-6, i))
+            c.create_rectangle(x+1, y+1, x+gap-6, y+h-1, outline=color,
+                               fill=color if i == self.index else WHITE, tags=("shortcuts", "timeline-short"))
+            c.create_text(x+gap/2-3, y+h/2, text=f"{i+1:02}   {self.names[kind]}", font=self.bold,
+                          fill=WHITE if i == self.index else color, tags="shortcuts")
+        for direction, x, enabled, icon in ((-1, self.width-72, self.offset>0, "‹"),
+                                             (1, self.width-36, self.offset+page<len(self.short), "›")):
+            if enabled:
+                self.chips.append((x, x+34, direction-2))
+                c.create_rectangle(x, y, x+34, y+h, fill="#edf3fa", outline="", tags="shortcuts")
+                c.create_text(x+17, y+h/2, text=icon, fill=BLUE, font=self.bold, tags="shortcuts")
+
+    def preview(self, i, force=False):
+        c = self.canvas
+        if not self.spans or (i == self.hover and not force):
+            return
+        self.hover = i
+        c.configure(cursor="hand2" if i is not None else "")
+        c.delete("timeline-preview")
+        c.delete("timeline-drop")
+        dragging = self.drag is not None and self.moving
+        if dragging:
+            if i is None or i < 0 or i == self.drag:
+                caption = self.T("放開以保留原順序", "Release to keep the current order")
+            else:
+                boundary = self.spans[i][int(i > self.drag)]
+                x = min(max(boundary, 2), self.width-2)
+                c.create_line(x, self.track_y-6, x, self.track_end+6, fill="#f9ae35",
+                              width=4, tags="timeline-drop")
+                caption = self.T(f"將步驟 {self.drag+1} 移到第 {i+1} 位",
+                                 f"Move step {self.drag+1} to position {i+1}")
+        else:
+            i = self.index if i is None or i < 0 else i
+            step = self.steps[i]
+            start, d = self.times[i], self.durations[step["id"]]
+            route = " ".join(describe(step, self.T)[0].split())
+            route = route if len(route) <= 16 else route[:15] + "…"
+            span = self.T("等待人工確認", "Until confirmed") if not d else (
+                f"– {time_label(start+d)}    ({time_label(d)})")
+            caption = f"{i+1:02}   {self.names[step['type']]}    {route}    ·    {time_label(start)}  {span}"
+        c.create_text(1, self.preview_y+2, text=caption, font=self.small, fill=INK,
+                      anchor="nw", tags="timeline-preview")
 
     def hit(self, event):
         if event.widget is self.tree:
             item = self.tree.identify_row(event.y)
             return int(item[1:]) if item else None
-        if event.y < 18:
-            for i, (left, right) in enumerate(self.spans):
-                if left == right and abs(event.x - left) <= 8:
+        if not self.spans or not 0 <= event.x < self.width:
+            return None
+        if self.chip_y <= event.y < self.chip_y+self.line_height:
+            return next((i for x, end, i in self.chips if x <= event.x <= end), None)
+        if abs(event.y-self.track_y) <= 8:
+            for i in self.short:
+                if self.steps[i]["type"] == "checkpoint" and abs(event.x-self.spans[i][0]) <= 8:
                     return i
-        return next((i for i, (left, right) in enumerate(self.spans) if left <= event.x < right), None)
+        if self.track_y <= event.y <= self.track_end:
+            return next((i for i, (x, end) in enumerate(self.spans) if x <= event.x < end), None)
+
+    def cancel(self, event=None):
+        if self.drag is not None and self.drag_widget is self.canvas:
+            self.drag = None
+            self.preview(None, force=True)
+
+    def point(self, event):
+        if self.drag is not None and not self.moving and abs(event.x-self.origin) >= 6:
+            self.moving = True
+            self.preview(self.hit(event), force=True)
+        else:
+            self.preview(self.hit(event))
 
     def press(self, event):
-        self.drag = self.hit(event)
+        if self.app.busy():
+            return
+        self.drag_widget = event.widget
+        self.drag, self.moving, self.origin = self.hit(event), False, event.x
         if self.drag is not None and event.widget is self.canvas:
+            if self.drag < 0:
+                shift, self.drag = self.drag+2, None
+                self.shortcuts(shift)
+                self.preview(None, force=True)
+                return
+            self.canvas.focus_set()
             self.focus(self.drag)
 
     def release(self, event):
         source, self.drag = self.drag, None
+        if source is None:
+            return
         dest = self.hit(event)
-        if source is not None and dest is not None and source != dest:
+        if event.widget is self.canvas:
+            self.preview(dest, force=True)
+            if not self.moving and abs(event.x-self.origin) < 6:
+                return
+        if dest is not None and dest >= 0 and source != dest and not self.app.busy():
             self.index = source
             self.move(dest)
             return "break"
@@ -300,7 +460,7 @@ class Editor:
             text = f"{port(step['washPort'])}  →  {port(step['wastePort'])}"
             text += T("    不經晶片入口管。", "    Bypasses the chip inlet.")
         self.details.configure(text=text, foreground=color)
-        self.draw()
+        self.mark_selection()
 
     def apply(self, draft, index, dialog=None):
         if self.app.busy() or self.app.project is not self.project:

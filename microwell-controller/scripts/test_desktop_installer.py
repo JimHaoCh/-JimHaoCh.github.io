@@ -18,7 +18,7 @@ from build_windows import pe_machine, sha256
 from smoke_windows import run_checked, verify_checksums
 
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 
 def require(condition, message):

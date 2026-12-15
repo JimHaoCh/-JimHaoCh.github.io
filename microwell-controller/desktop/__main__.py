@@ -50,6 +50,7 @@ def smoke(app, output, hold, errors):
     def screenshot(name):
         if capture(root, output.parent / (name + ".png")):
             report["screenshots"].append(name)
+    app.record_demo = report["arch"] == "x64"
     app.capture = screenshot
     app.layout_metrics = report["widths"] = {}
     report["checks"] = uitest.run(app, output.parent)

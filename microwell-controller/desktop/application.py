@@ -385,6 +385,8 @@ class Application:
         if self.hardware_live:
             # The runner alone owns motion cancellation and the STOP acknowledgement.
             self.status = self.runner.stop()
+            if self.callback:
+                self.callback()
             self.notify(self.T("已要求停止，請確認設備實際狀態。",
                                "Stop requested. Check the physical device status."), True)
             return
@@ -462,6 +464,8 @@ class Application:
         if self.hardware_live or self.runner.snapshot()["state"] in executor.ACTIVE:
             # Do not block the stop path on a confirmation dialog or close mid-motion.
             self.status = self.runner.stop()
+            if self.callback:
+                self.callback()
             self.notify(self.T("已要求停止。請核對停止結果與設備狀態，再關閉程式。",
                                "Stop requested. Check the result and devices before closing again."), True)
             return

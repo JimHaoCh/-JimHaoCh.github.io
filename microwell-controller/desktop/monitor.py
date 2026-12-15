@@ -1,5 +1,5 @@
 """Native, read-only motion view and a disposable run confirmation dialog."""
-from math import sin, cos, pi
+from desktop.flowview import FlowView
 
 from desktop.widgets import (tk, ttk, card, row, button, label, combo, fmt, clock,
                              FONT, INK, BLUE, TEAL, LINE, WHITE, MUTED, PALE, AMBER, RED)
@@ -139,56 +139,6 @@ def review(app, project, plan):
     return result
 
 
-def _draw(canvas, T, status, project):
-    """Separate the commanded line from the last confirmed valve readback."""
-    canvas.delete("all")
-    width = max(480, canvas.winfo_width())
-    center = width * .47
-    cy = 80
-    running = status.get("state") == "running" and not status.get("paused")
-    motion = status.get("motion") if running else None
-    target = status.get("motionPort") if motion else None
-    valve = status.get("valvePort")
-    active = motion in ("aspirate", "dispense") and target is not None and valve == target
-    color = TEAL if active else MUTED
-
-    def text(x, y, value, tone=INK, strong=False):
-        canvas.create_text(x, y, text=value, fill=tone, font=(FONT, 10, "bold" if strong else "normal"))
-
-    x1, x2 = width * .2, width * .79
-    caption = {"aspirate": T("吸入", "Draw"), "dispense": T("排出", "Deliver"),
-               "select": T("切閥中", "Switching")}.get(motion, T("無動作指令", "No motion command"))
-    direction = ("last" if motion == "aspirate" else "first") if active else "none"
-    for a, b in ((x1, center-60), (center+60, x2)):
-        canvas.create_line(a, cy, b, cy, fill=color if active else LINE, width=4, arrow=direction, arrowshape=(11, 13, 6))
-    text((center+60+x2)/2, cy-18, caption, color, True)
-    names = {p["id"]: p["name"] for p in project["ports"]}
-    port = target or valve
-    text(width * .11, cy-24, T("指令孔位", "Target") if target else T("閥位", "Valve port"), MUTED)
-    text(width * .11, cy, f"P{port}" if port else "—", TEAL if active else INK, True)
-    name = names.get(port, "")
-    text(width * .11, cy+24, name if len(name) < 11 else name[:9] + "…")
-    canvas.create_oval(center-54, cy-54, center+54, cy+54, fill=WHITE, outline=LINE, width=2)
-    for i in range(1, 9):
-        a = (i-1)*pi/4
-        x, y = center+42*sin(a), cy-42*cos(a)
-        if valve == i:
-            canvas.create_line(center, cy, x, y, fill=TEAL, width=4)
-        canvas.create_oval(x-11, y-11, x+11, y+11, fill=TEAL if valve == i else WHITE,
-                           outline=AMBER if motion == "select" and target == i else LINE, width=2)
-        text(x, y, i, WHITE if valve == i else INK)
-    canvas.create_oval(center-6, cy-6, center+6, cy+6, fill=TEAL if valve else LINE, outline="")
-    text(width * .88, cy-32, T("柱塞位置", "Piston position"), MUTED)
-    end = width * .96
-    canvas.create_rectangle(x2, cy-14, end, cy+14, outline=INK, width=2, fill=WHITE)
-    level = status.get("pumpPositionUl")
-    if level is not None:
-        piston = x2+2 + max(0, min(1, level/250))*(end-x2-4)
-        canvas.create_rectangle(x2+1, cy-13, piston, cy+13, fill="#7ed7cb", outline="")
-        canvas.create_line(piston, cy-13, piston, cy+13, width=4, fill=INK)
-    text(width*.88, cy+34, fmt(level)+" µL", INK, True)
-
-
 def build(app, parent):
     T = app.T
     states = dict(idle=T("待機", "Idle"), preflight=T("啟動檢查", "Preflight"),
@@ -242,8 +192,7 @@ def build(app, parent):
         value = label(cell, "", 14, INK, True)
         value.pack(anchor="w")
         meters.append((key, value))
-    canvas = tk.Canvas(panel, bg="#f2f7fb", height=160, highlightthickness=0)
-    canvas.pack(fill="x")
+    diagram = FlowView(panel, app)
     info = label(panel, "", 9, MUTED, wraplength=760)
     info.pack(fill="x", pady=(5, 0))
     alert = label(panel, "", 10, RED, wraplength=760)
@@ -316,17 +265,13 @@ def build(app, parent):
         for (k, v), (name, val) in zip(meters, vals):
             k.configure(text=name)
             v.configure(text=val)
-        drawing = (canvas.winfo_width(), s.get("runId"), state, s.get("paused"), s.get("motion"),
-                   s.get("motionPort"), s.get("valvePort"), s.get("pumpPositionUl"))
-        if previous[1] != drawing:
-            _draw(canvas, T, s, p)
-            previous[1] = drawing
+        diagram.update(s, p)
         if sim:
-            hint = T("模擬估算，未連接設備。", "Simulation estimates. No device access.")
+            hint = T("模擬估算，未連接設備。箭頭只示意方向，移動速度不代表流率。", "Simulation only. Arrow speed does not represent flow rate. No device access.")
         elif state == "idle":
             hint = T("尚未啟動。模擬不會操作設備。", "Idle. Simulation does not operate hardware.")
         else:
-            hint = T("箭頭為動作指令，閥位取自回讀。柱塞位置無法確認流量或實際停機。",
+            hint = T("箭頭顯示指令方向，閥位取自回讀。無法確認實際流量或停機。",
                      "Arrows indicate commands. Valve position is read back. Position does not establish flow or a physical stop.")
             if operating:
                 hint += f"   {T('回讀時間差','Readback age')}   {T('幫浦','Pump')} {fmt(s.get('pumpAgeSeconds'))} s  ·  {T('閥','Valve')} {fmt(s.get('valveAgeSeconds'))} s"
@@ -356,3 +301,4 @@ def build(app, parent):
 
     tick()
     app.on_tick(tick)
+    return diagram

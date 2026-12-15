@@ -82,6 +82,120 @@ def _edit(app, update):
         _check(app.project == expected, "Undo/redo failed to restore the expected draft")
 
 
+def _canvas(app, tag):
+    for w in _widgets(app.root):
+        if isinstance(w, tk.Canvas) and w.find_withtag(tag):
+            return w
+    raise AssertionError(f"Missing diagram: {tag}")
+
+
+def _timeline(app, update, passed):
+    t = app.page
+    c = t.canvas
+    _check(len(c.find_withtag("timeline-ruler")) == 5, "Timeline scale")
+    start, end = (round(sum(t.spans[i])/2) for i in (0, 2))
+    y = t.track_y+12
+    c.event_generate("<Motion>", x=end, y=y)
+    _check(c.itemcget("timeline-preview", "text").startswith("03"), "Incorrect timeline hover")
+    before = deepcopy(app.project)
+    c.event_generate("<ButtonPress-1>", x=start, y=y)
+    c.event_generate("<B1-Motion>", x=end, y=y)
+    _check(c.find_withtag("timeline-drop"), "Missing drop marker")
+    c.event_generate("<ButtonRelease-1>", x=end, y=y)
+    update()
+    _check(app.project["steps"][-1] == before["steps"][0], "Timeline drag")
+    app.undo()
+    update()
+    _check(app.project == before, "Timeline undo")
+    passed.extend(["time-ruler", "hover-preview", "drop-marker", "timeline-move-undo"])
+
+
+def _lines(app, update, passed):
+    c = _canvas(app, "tube-A")
+    original = deepcopy(app.project)
+    for key, expected in zip("ABC", ("10", "5", "15")):
+        item = c.find_withtag("tube-"+key)[0]
+        a,b,d,e = c.coords(item)
+        for event in ("<Motion>", "<Button-1>", "<ButtonRelease-1>"):
+            c.event_generate(event, x=round((a+d)/2), y=round((b+e)/2))
+        _check(c.itemcget("tube-hit-"+key, "fill") != c.cget("bg"), "Line hover "+key)
+        box = app.root.focus_lastfor()
+        _check(isinstance(box, ttk.Entry) and box.get() == expected, "Line focus "+key)
+    c.event_generate("<Leave>")
+    update()
+    _check(original == app.project, "Preview must not apply changes")
+    passed.extend(["tube-hover", "tube-focus-abc", "tube-draft-preserved"])
+
+
+def _animated(app, update, capture, passed):
+    """Drive the real widget using the existing simulation clock. No serial code."""
+    demo = deepcopy(app.project)
+    demo["steps"] = demo["steps"][:2]
+    demo["steps"][0]["flowUlMin"] = 120
+    original = deepcopy(app.project)
+    speed = app.sim_speed
+    app.sim_speed = 30
+    app.simulate(demo)
+    # Replace wall-clock advancement with deterministic samples for screenshots.
+    app.sim_speed = 0
+    update()
+    diagram = app.page
+    c = diagram.c
+    _check(diagram.direction == 1 and len(c.find_withtag("flow-motion")) == 6, "Draw animation")
+    diagram.place(.20)
+    old = c.coords("flow-motion")
+    diagram.place(.28)
+    _check(c.coords("flow-motion")[0] > old[0], "Wrong animation direction")
+    diagram.toggle.invoke()
+    _check(diagram.timer is None and c.itemcget("flow-motion","state") == "hidden" and
+           c.find_withtag("flow-arrow"), "Reduced motion lost direction")
+    diagram.toggle.invoke()
+    _check(diagram.timer is not None, "Animation did not resume")
+    x,y = map(round, diagram.centers[7])
+    c.event_generate("<Button-1>", x=x, y=y)
+    c.event_generate("<Leave>")
+    _check(diagram.pinned == 7 and "P7" in diagram.detail.cget("text") and
+           app.live()["valvePort"] == 2, "Port inspection must not change simulated valve")
+    c.event_generate("<Button-1>", x=x, y=y)
+    c.event_generate("<Leave>")
+    passed.extend(["draw-chevron", "motion-toggle", "pin-read-only"])
+    recording = getattr(app, "record_demo", False)
+    samples = range(0, 221, 3) if recording else (0,30,60,90,120,150,171,219)
+    last = 0
+    for second in samples:
+        app.sim.tick(second-last)
+        last = second
+        app.callback()
+        update()
+        if second in (30,90,150,219):
+            role = {30:"reagent", 90:"chip", 150:"wash", 219:"waste"}[second]
+            _check(c.find_withtag("flow-"+role), "Wrong symbol for " + role)
+            _check(diagram.direction == (1 if role in ("reagent","wash") else -1), "Wrong port direction")
+            passed.append("endpoint-"+role)
+        if second == 90:
+            diagram.place(.20)
+            old = c.coords("flow-motion")
+            diagram.place(.28)
+            _check(c.coords("flow-motion")[0] < old[0], "Discharge arrow failed")
+            passed.append("dispense-chevron")
+        if recording:
+            diagram.place((second/30/1.45) % 1)
+            capture(f"playback-{second//3:03d}")
+        if second == 30:
+            capture("draw-zh")
+        elif second == 90:
+            capture("delivery-zh")
+    app.stop()
+    update()
+    _check(diagram.timer is None and not c.find_withtag("flow-motion"), "Animation survived stop")
+    _check(app.project == original, "Diagram edited the draft")
+    app.sim_speed = speed
+    app.refresh()
+    update()
+    _check(not c.winfo_exists(), "Old canvas leaked")
+    passed.extend(["motion-stop-cleanup", "preview-draft-isolation"])
+
+
 def _simulation(app, update, capture):
     _check(not app.busy(), "App is busy before offline test")
     app.simulate(deepcopy(app.project))
@@ -155,16 +269,29 @@ def run(app, output_dir: Path) -> list[str]:
                     update()
                     _check(getattr(app, field) == key, f"Wrong tab after clicking {key}")
                     passed.append(f"{page}-{key}-{lang}")
+                    if key == "prime" and lang=="zh":
+                        for tag in ("prime-intake","prime-waste","prime-manual"):
+                            _canvas(app, tag)
+                        capture("prime-zh")
+                        passed.append("prime-icons")
+                    if key == "liquid" and lang=="zh":
+                        _canvas(app, "line-symbol")
+                        capture("lines-zh")
+                        passed.append("line-symbols")
             if page == "tubing":
+                if lang == "zh":
+                    _lines(app, update, passed)
                 _check(any(c.itemcget(item, "text") == "70.69 µL" for c in _widgets(app.root)
                            if isinstance(c, tk.Canvas) for item in c.find_all() if c.type(item) == "text"),
                        "Mixed ID volume missing from route diagram")
             if page == "protocol" or lang == "zh" and page in ("home", "tubing", "setup"):
                 capture(f"{page}-{lang}")
             if lang == "zh" and page == "protocol":
+                _timeline(app, update, passed)
                 _edit(app, update)
                 passed.extend(["duplicate", "move", "undo-redo"])
             if lang == "zh" and page == "run":
+                _animated(app, update, capture, passed)
                 _simulation(app, update, capture)
                 passed.extend(["simulation-pause-resume", "simulation-stop-history"])
     return passed
