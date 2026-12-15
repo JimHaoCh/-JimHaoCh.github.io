@@ -29,17 +29,19 @@ def prepare(arch, package):
                 raise ValueError(f"{arch} expected one {pattern} in distribution: {found}")
             return found[0]
 
-        for name in ("_tkinter.pyd", "tcl86t.dll", "tk86t.dll"):
-            shutil.copy2(one(name), rt / name)
+        files = [one("_tkinter.pyd"), one("tcl*.dll"), one("tk*.dll")]
+        print(arch, files, list(Path(d).rglob("init.tcl")))
+        for f in files:
+            shutil.copy2(f, rt / f.name)
         shutil.copytree(one("tkinter/__init__.py").parent, rt / "tkinter",
                         ignore=shutil.ignore_patterns("__pycache__", "test", "*.pyc"))
-        scripts = one("tcl8.6/init.tcl").parent.parent
+        scripts = one("tcl*/init.tcl").parent.parent
         print("Tk distribution", arch, scripts, [x.name for x in scripts.iterdir()])
         for src in scripts.iterdir():
             if src.is_dir() and src.name.lower().startswith(("tcl","tk","tix")):
                 shutil.copytree(src, rt / "tcl" / src.name)
-    for name in ("tcl8.6/init.tcl", "tk8.6/tk.tcl"):
-        if not (rt / "tcl" / name).is_file():
+    for name in ("tcl*/init.tcl", "tk*/tk.tcl"):
+        if not list((rt / "tcl").glob(name)):
             raise ValueError("Missing Tcl/Tk core " + name)
     (rt / "pythonw.exe").rename(rt / "MicrowellFlow.exe")
     verify_runtime_architecture(rt, native["pe_machine"], native.get("upstream_auxiliary_files"))
@@ -55,8 +57,8 @@ if __name__ == "__main__":
             print(prepare(arch, root))
             if arch == "arm64":
                 continue
-            os.environ["TCL_LIBRARY"] = str(root / "runtime/tcl/tcl8.6")
-            os.environ["TK_LIBRARY"] = str(root / "runtime/tcl/tk8.6")
+            os.environ["TCL_LIBRARY"] = str(next((root / "runtime/tcl").glob("tcl*/init.tcl")).parent)
+            os.environ["TK_LIBRARY"] = str(next((root / "runtime/tcl").glob("tk*/tk.tcl")).parent)
             subprocess.run([root / "runtime/python.exe", "-X", "utf8", "-B", "-c",
                             "import tkinter as tk; w=tk.Tk(); print(w.tk.call('info','patchlevel')); w.destroy()"],
                            check=True, timeout=25)
