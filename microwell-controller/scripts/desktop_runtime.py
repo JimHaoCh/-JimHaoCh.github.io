@@ -30,7 +30,12 @@ def prepare(arch, package):
             return found[0]
 
         files = [one("_tkinter.pyd"), one("tcl90.dll"), one("tcl9tk90.dll")]
-        print(arch, files, list(Path(d).rglob("init.tcl")))
+        others = list(Path(d).rglob("*.dll"))
+        print(arch, [f.name for f in others])
+        import re
+        for f in files:
+            print(f.name, re.findall(rb"[a-zA-Z_0-9.-]{2,64}\.dll", f.read_bytes(), re.I)[:30])
+        files.extend(f for f in others if f.name.lower() in {"zlib1.dll","libffi-8.dll","zlib.dll","tcl9.dll","tk90.dll"})
         for f in files:
             shutil.copy2(f, rt / f.name)
         shutil.copytree(one("tkinter/__init__.py").parent, rt / "tkinter",
