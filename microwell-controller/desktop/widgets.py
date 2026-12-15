@@ -59,7 +59,7 @@ def card(parent, title="", subtitle=""):
     if subtitle:
         hint = label(inner, subtitle, 9, MUTED, wraplength=790)
         hint.pack(fill="x", pady=(0, 6))
-        hint.bind("<Configure>", lambda e: hint.configure(wraplength=max(140, e.width - 4)))
+        hint.bind("<Configure>", lambda e: hint.configure(wraplength=min(740, max(140, e.width - 4))))
     return inner
 
 
@@ -70,6 +70,7 @@ def row(parent, **kw):
 
 
 def button(parent, text, command, kind="normal", **kw):
+    kw.setdefault("width", -8)
     kw.setdefault("style", {"normal":"TButton", "flat":"Flat.TButton", "primary":"Primary.TButton",
                             "danger":"Danger.TButton"}[kind])
     return ttk.Button(parent, text=text, command=command, **kw)

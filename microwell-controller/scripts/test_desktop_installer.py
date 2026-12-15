@@ -177,6 +177,59 @@ def launch(folder, links, checks, install, arch, report):
         checks["clean_close"] = True
 
 
+def verify_normal_launch(folder, link, checks):
+    """Run the unchanged shortcut command twice. Close only its own GUI window."""
+    import ctypes as ct
+    from ctypes import wintypes as wt
+    user = ct.WinDLL("user32", use_last_error=True)
+    callback = ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    user.EnumWindows.argtypes = [callback, wt.LPARAM]
+    user.GetWindowThreadProcessId.argtypes = [wt.HWND, ct.POINTER(wt.DWORD)]
+    user.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ct.c_int]
+    user.IsWindowVisible.argtypes = [wt.HWND]
+    user.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+    with tempfile.TemporaryDirectory(dir=folder.parent, prefix="local-") as temp:
+        workspace = Path(temp) / "MicrowellFlow/Desktop/workspace.json"
+        for language in ("zh", "en"):
+            env = dict(os.environ, LOCALAPPDATA=temp)
+            process = subprocess.Popen([link["target"], *link["args"].split()],
+                                       cwd=link["cwd"], env=env, stdin=subprocess.DEVNULL)
+            windows = []
+            @callback
+            def find(hwnd, _):
+                pid = wt.DWORD()
+                user.GetWindowThreadProcessId(hwnd, ct.byref(pid))
+                if pid.value == process.pid and user.IsWindowVisible(hwnd):
+                    title = ct.create_unicode_buffer(256)
+                    user.GetWindowTextW(hwnd, title, len(title))
+                    if title.value.startswith("Microwell Flow Desktop") and VERSION in title.value:
+                        windows.append(hwnd)
+                return True
+
+            try:
+                deadline = time.monotonic() + 20
+                while not windows and time.monotonic() < deadline and process.poll() is None:
+                    user.EnumWindows(find, 0)
+                    time.sleep(0.1)
+                require(len(windows) == 1, "Expected a single dedicated application window")
+                require(user.PostMessageW(windows[0], 0x0010, 0, 0), "WM_CLOSE failed")
+                require(process.wait(timeout=15) == 0, "Normal desktop exit failed")
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=10)
+            data = json.loads(workspace.read_bytes())
+            require(data["format"] == "microwell-desktop" and
+                    data["settings"].get("lang", "zh") == language, "Lost user preferences")
+            if language == "zh":
+                data["settings"]["lang"] = "en"
+                data["draft"]["name"] = "桌面測試 01"
+                workspace.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            else:
+                require(data["draft"]["name"] == "桌面測試 01", "Previous draft not restored")
+        checks["ordinary_launch_close_reopen"] = True
+
+
 def smoke(setup, arch, report):
     host = platform.machine()
     expected = ("arm64", "aarch64") if arch == "arm64" else ("amd64", "x86_64")
@@ -217,6 +270,7 @@ def smoke(setup, arch, report):
                 checks["install_zhTW"] = verify_install(folder, arch, result["source_commit"])
                 links = shortcuts()
                 launch(folder, links, checks, install, arch, report)
+                verify_normal_launch(folder, links[0], checks)
                 # Prove the second installation really restores a missing shipped file.
                 (folder / "payload/app/desktop/widgets.py").unlink()
                 run_checked([*install, "/LANG=en"], cwd=tmp)

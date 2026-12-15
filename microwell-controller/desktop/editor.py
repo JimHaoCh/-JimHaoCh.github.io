@@ -139,10 +139,10 @@ class Editor:
                state="normal" if plan else "disabled").pack(side="right", padx=7)
         exp = project.get("experiment", {})
         button(bar, T("實驗資料", "Experiment"), self.metadata).pack(side="right")
-        label(bar, project["name"], 13, INK, True).pack(side="left", fill="x", expand=True)
+        label(bar, project["name"], 13, INK, True, wraplength=330).pack(side="left", fill="x", expand=True)
         chip = exp.get("chipId")
         label(head, exp.get("id") or T("尚無實驗編號", "No experiment ID") if not chip else
-              f"{exp['id']}   /   {chip}", 9, MUTED).pack(anchor="w")
+              f"{exp['id']}   /   {chip}", 9, MUTED, wraplength=730).pack(anchor="w")
         if plan:
             totals = row(head, pady=(10, 2))
             for name, amount in ((T("預估時間", "Duration"), clock(plan["totalSeconds"])),

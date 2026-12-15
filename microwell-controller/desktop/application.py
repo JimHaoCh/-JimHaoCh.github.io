@@ -12,6 +12,7 @@ import hardware
 from desktop import (VERSION, editor, history, devices, model, tools, tubing, dashboard,
                      monitor, storage, migration)
 from desktop.simulator import Simulation
+from desktop.errors import message as error_message
 from desktop.widgets import (tk, ttk, BG, WHITE, INK, MUTED, LINE, TEAL, BLUE, PALE,
                              RED, FONT, theme, label, button, clock)
 
@@ -46,7 +47,7 @@ class Application:
         self.root.title("Microwell Flow Desktop   ·   " + VERSION)
         self.root.configure(bg=BG)
         self.root.minsize(850, 570)
-        self.root.geometry(f"{min(1360,root.winfo_screenwidth()-45)}x{min(850,root.winfo_screenheight()-95)}")
+        self.root.geometry(f"{min(1360,root.winfo_screenwidth()-24)}x{min(850,root.winfo_screenheight()-95)}")
         theme(root)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.bind_all("<MouseWheel>", self.wheel, add="+")
@@ -70,6 +71,7 @@ class Application:
         self.message.configure(text=str(text).replace("\n", "  "), fg=RED if error else MUTED)
 
     def error(self, text):
+        text = error_message(self.lang, text)
         self.notify(text, True)
         messagebox.showerror("Microwell Flow", str(text), parent=self.root)
 
@@ -86,15 +88,19 @@ class Application:
         header = tk.Frame(self.root, bg=WHITE, padx=14, pady=8)
         header.pack(fill="x")
         label(header, "Microwell Flow", 15, INK, True).pack(side="left", padx=(0, 20))
-        for text, command in [(T("開啟", "Open"), self.open), (T("匯出", "Export"), self.export),
-                              (T("復原", "Undo"), self.undo), (T("重做", "Redo"), self.redo)]:
-            button(header, text, command, "flat", width=7).pack(side="left", padx=1)
         self.stop_btn = button(header, T("幫浦停止", "Pump STOP"), self.stop, "danger")
         self.stop_btn.pack(side="right", padx=(12,0))
         button(header, T("English", "繁體中文"),
                lambda: self.set_lang(T("en","zh"))).pack(side="right")
         self.indicator = label(header, "", 10, TEAL, True)
         self.indicator.pack(side="right", padx=14)
+        # Reserve space for STOP first, even with a narrow or scaled display.
+        self.edits = {}
+        for text, command in [(T("開啟", "Open"), self.open), (T("匯出", "Export"), self.export),
+                              (T("復原", "Undo"), self.undo), (T("重做", "Redo"), self.redo)]:
+            btn = button(header, text, command, "flat", width=6)
+            btn.pack(side="left", padx=1)
+            self.edits[command] = btn
         footer = tk.Frame(self.root, bg=WHITE, padx=15, pady=5)
         footer.pack(side="bottom", fill="x")
         label(footer, f"DESKTOP   /   {VERSION}", 9, MUTED).pack(side="right")
@@ -108,7 +114,7 @@ class Application:
             if i in (0, 4, 6):
                 heading = {0:T("規劃","PLAN"), 4:T("執行","RUN"), 6:T("系統","SYSTEM")}[i]
                 label(rail, heading, 9, "#9bb6ce", True).pack(anchor="w", padx=11, pady=(12,6))
-            item = tk.Button(rail, text=T(zh, en), width=12, anchor="w", padx=12, pady=8,
+            item = tk.Button(rail, text=T(zh, en), width=11, anchor="w", padx=10, pady=7,
                              relief="flat", font=(FONT, 10, "bold"), borderwidth=0, cursor="hand2",
                              activebackground="#294a63", activeforeground=WHITE,
                              command=lambda page=key: self.go(page))
@@ -122,11 +128,11 @@ class Application:
         vertical.pack(side="right", fill="y")
         self.canvas.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set, yscrollincrement=16)
         self.canvas.pack(fill="both", expand=True)
-        self.inner = tk.Frame(self.canvas, bg=BG, padx=18, pady=12)
+        self.inner = tk.Frame(self.canvas, bg=BG, padx=12, pady=12)
         self.window = self.canvas.create_window(0,0, anchor="nw", window=self.inner)
         def layout(_=None):
             w = self.canvas.winfo_width()
-            width = max(w, 920, self.inner.winfo_reqwidth())
+            width = max(w, 740, self.inner.winfo_reqwidth())
             if width > w and not horizontal.winfo_ismapped():
                 horizontal.pack(side="bottom",fill="x",before=self.canvas)
             elif width <= w and horizontal.winfo_manager():
@@ -177,6 +183,11 @@ class Application:
         else:
             txt, tone = T("待機","Idle"), TEAL
         self.indicator.configure(text=txt, fg=tone)
+        for command, btn in self.edits.items():
+            available = not self.busy() and not (
+                (command == self.undo and not self.undo_stack) or
+                (command == self.redo and not self.redo_stack))
+            btn.configure(state="normal" if available else "disabled")
         self.stop_btn.configure(text=T("停止模擬","Stop simulation") if self.sim else
                                 T("停止執行  F12","Stop run  F12") if self.hardware_live else
                                 T("幫浦停止","Pump STOP"))

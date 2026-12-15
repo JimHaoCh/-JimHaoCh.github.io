@@ -146,6 +146,8 @@ def run(app, output_dir: Path) -> list[str]:
             update()
             _button(app, *title)
             passed.append(f"{page}-{lang}")
+            if page in ("protocol", "tubing", "run", "setup", "home"):
+                app.layout_metrics[f"{page}-{lang}"] = [app.canvas.winfo_width(), app.inner.winfo_width()]
             if page in _TABS:
                 field, tabs = _TABS[page]
                 for key, zh, en in tabs:

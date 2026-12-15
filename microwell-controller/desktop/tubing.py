@@ -172,8 +172,8 @@ def build(app, parent):
         button(top, T("全部沿用預設", "Use default on all"), reset).pack(side="right")
     label(box, T("內徑可選或手動輸入，留白沿用預設值。未知管長請留白，直接連接才填 0 cm。",
                  "Choose or type the ID. Blank IDs inherit the default. Leave unknown lengths blank. Use 0 cm only for a direct connection."),
-          size=9, color=MUTED, wraplength=850).pack(anchor="w")
-    feedback = label(box, "", color=AMBER, wraplength=850)
+          size=9, color=MUTED, wraplength=740).pack(anchor="w")
+    feedback = label(box, "", color=AMBER, wraplength=740)
     feedback.pack(anchor="w", pady=(2, 0))
     table = tk.Frame(box, bg=WHITE)
     table.pack(fill="x")
@@ -217,7 +217,7 @@ def build(app, parent):
             canvas.bind("<Configure>", lambda event: _draw(canvas, app, preview[0], pair))
         label(table, T("僅估算管內容積，未含接頭、閥腔、幫浦與晶片。變更管線後請重新核對校正，流程置換量不會自動更改。",
                        "Tubing only. Fittings, valve, pump and chip are excluded. Recheck calibration after tubing changes. Programmed displacement is unchanged."),
-              size=9, color=MUTED, wraplength=850).pack(anchor="w")
+              size=9, color=MUTED, wraplength=740).pack(anchor="w")
         update()
 
     def update(*_):
