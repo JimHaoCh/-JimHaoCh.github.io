@@ -241,24 +241,36 @@ def _review_shortage(app, passed):
     """Open only the modal, never start a runner or click a device action."""
     from desktop import monitor
     p = deepcopy(app.project)
-    p["inventory"] = {"8": dict(name=p["ports"][7]["name"], role="waste", availableUl=10, reserveUl=None)}
-    inspected = []
+    for space, blocked in ((10, True), (100, False)):
+        p["inventory"] = {"8": dict(name=p["ports"][7]["name"], role="waste", availableUl=space, reserveUl=None)}
+        inspected = {}
 
-    def inspect():
-        modal = next(w for w in app.root.winfo_children() if isinstance(w, tk.Toplevel))
-        try:
-            buttons = [w for w in _widgets(modal) if isinstance(w, ttk.Checkbutton)]
-            for widget in buttons:
-                widget.invoke()
-            start = next(w for w in _widgets(modal) if isinstance(w, ttk.Button) and w.cget("text") == "啟動實機")
-            inspected.append(len(buttons) == 3 and start.instate(("disabled",)))
-        finally:
-            modal.destroy()
+        def inspect(retries=300):
+            modal = next(w for w in app.root.winfo_children() if isinstance(w, tk.Toplevel))
+            widgets = list(_widgets(modal))
+            buttons = [w for w in widgets if isinstance(w, ttk.Checkbutton)]
+            start = next((w for w in widgets if isinstance(w, ttk.Button) and w.cget("text") == "啟動實機"), None)
+            ready = (modal.grab_current() == modal and modal.winfo_viewable()
+                     and len(buttons) == 3 and start is not None)
+            if not ready and retries:
+                modal.after(20, inspect, retries-1)
+                return
+            try:
+                inspected.update(ready=bool(ready), flags=len(buttons))
+                if ready:
+                    inspected["initially_disabled"] = bool(start.instate(("disabled",)))
+                    for widget in buttons:
+                        widget.invoke()
+                    inspected["checked"] = sum(bool(w.instate(("selected",))) for w in buttons)
+                    inspected["disabled"] = bool(start.instate(("disabled",)))
+            finally:
+                modal.destroy()
 
-    app.root.after(150, inspect)
-    result = monitor.review(app, p, model.plan(p))
-    _check(inspected == [True] and result is None, "Waste shortage did not keep start disabled")
-    passed.append("insufficient-waste-blocks-start")
+        app.root.after(20, inspect)
+        result = monitor.review(app, p, model.plan(p))
+        expected = dict(ready=True, flags=3, initially_disabled=True, checked=3, disabled=blocked)
+        _check(inspected == expected and result is None, f"Review with {space} µL free: {inspected!r}")
+    passed.extend(["insufficient-waste-blocks-start", "sufficient-waste-allows-review"])
 
 
 def _prime_and_pulses(app, update, capture, passed):

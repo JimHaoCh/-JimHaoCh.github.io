@@ -82,6 +82,10 @@ def run(app, capture):
         for percent in (125, 150, 200):
             root.tk.call("tk", "scaling", 96 * percent / 7200)
             for lang in ("zh", "en"):
+                # Keep a single draft identity per case. _example creates fresh step IDs.
+                # Otherwise a previous, different stopped result correctly hides Simulate.
+                if not app.commit(_example(lang)):
+                    raise AssertionError("Cannot prepare the disposable scaling draft")
                 _rebuild(app, lang, "protocol")
                 key = f"{percent}-{lang}"
                 pages = {}
@@ -106,7 +110,7 @@ def run(app, capture):
                 # Invoke STOP solely on a live, offline simulation. Never invoke
                 # the standalone controller button in its idle operating mode.
                 app.sim_speed = 1
-                app.simulate(_example(lang))
+                app.simulate(app.project)
                 root.update()
                 if not _stop(app) or not app.sim or app.live().get("mode") != "simulation":
                     raise AssertionError(f"{key} simulation STOP is missing or inaccessible")

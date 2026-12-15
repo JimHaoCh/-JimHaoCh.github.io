@@ -293,6 +293,8 @@ def build(app, parent):
         if is_prime:
             mode = T("排氣模擬", "Priming simulation") if sim else T("實機排氣", "Hardware priming")
         stage = states.get(state, state)
+        if is_prime and state == "completed":
+            stage = T("已完成", "Completed")
         if active_sim and s.get("paused") and not s.get("checkpoint"):
             stage = T("暫停", "Paused")
         title.configure(text=f"{mode}   ·   {stage}", fg=RED if state in ("fault", "stopping") else BLUE if sim else TEAL)
