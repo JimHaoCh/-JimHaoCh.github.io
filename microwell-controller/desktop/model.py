@@ -419,7 +419,7 @@ def _warnings(p, prime):
     warn("TIME_ESTIMATE", "Estimated time excludes switching, motion confirmation and communication.")
     warn("INITIAL_STATE", "Simulation assumes an empty pump.")
     if prime:
-        warn("PRIME_TRAVEL", "Piston travel only. P1 requires a separate manual check.")
+        warn("PRIME_TRAVEL", "Piston travel only. Check the chip inlet separately.")
     if any(s["type"] == "checkpoint" for s in p["steps"]):
         warn("CHECKPOINT_TIME", "Manual confirmation time is excluded.")
     if last is not None:

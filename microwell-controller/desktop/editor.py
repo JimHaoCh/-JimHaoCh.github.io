@@ -150,8 +150,13 @@ class Editor:
         button(bar, T("實驗資料", "Experiment"), self.metadata).pack(side="right")
         label(bar, project["name"], 13, INK, True, wraplength=330).pack(side="left", fill="x", expand=True)
         chip = exp.get("chipId")
-        label(head, exp.get("id") or T("尚無實驗編號", "No experiment ID") if not chip else
-              f"{exp['id']}   /   {chip}", 9, MUTED, wraplength=730).pack(anchor="w")
+        revision = row(head, pady=(0, 2))
+        current = app.simulated(project)
+        label(revision, T("此版本已完成模擬", "Simulation completed for this draft") if current else
+              T("此版本尚未完成模擬", "Current draft not yet simulated"),
+              9, TEAL if current else AMBER, True).pack(side="right")
+        label(revision, exp.get("id") or T("尚無實驗編號", "No experiment ID") if not chip else
+              f"{exp['id']}   /   {chip}", 9, MUTED, wraplength=450).pack(side="left")
         if plan:
             totals = row(head, pady=(10, 2))
             for name, amount in ((T("預估時間", "Duration"), time_label(plan["totalSeconds"])),

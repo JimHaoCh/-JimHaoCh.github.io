@@ -1,8 +1,51 @@
 """Native, read-only motion view and a disposable run confirmation dialog."""
+from copy import deepcopy
+
+from desktop import tools, tubing
+from desktop.flowstate import pulse_summary
 from desktop.flowview import FlowView
 
 from desktop.widgets import (tk, ttk, card, row, button, label, combo, fmt, clock,
                              FONT, INK, BLUE, TEAL, LINE, WHITE, MUTED, PALE, AMBER, RED)
+
+
+def _requirements(p, plan):
+    totals = tools.budget(plan)
+    for port in sorted(p["ports"], key=lambda v: v["id"]):
+        i = port["id"]
+        item = (p.get("inventory") or {}).get(str(i), {})
+        balance = None
+        if (item.get("name") == port["name"] and item.get("role") == port["role"]
+                and item.get("availableUl") is not None):
+            balance = item["availableUl"] - (item.get("reserveUl") or 0)
+        yield port, totals.get(i, 0), balance
+
+
+def _shortages(p, plan):
+    return [f"P{port['id']}" for port, needed, usable in _requirements(p, plan)
+            if needed and usable is not None and needed > usable]
+
+
+def _checks(T, project, prime):
+    if prime:
+        inlets = tubing.chip_ports(project)
+        note = (T(f"{inlets} 另行手動排氣。", f"Prime {inlets} manually.") if inlets else
+                T("尚未設定晶片入口。", "No chip inlet configured."))
+        return [
+            ("primeRouting", T("已確認來源與 P8 廢液管路。", "I verified the source and waste route to P8.")),
+            ("primeZero", T("已確認柱塞在零位，設備可開始。", "I verified the pump is at zero and ready.")),
+            ("primeWaste", T("已確認廢液空間足夠。", "I checked waste space. ") + note),
+        ]
+    used = sorted({s["chipPort"] for s in project["steps"] if s["type"] == "infuse"})
+    inlets = " / ".join(f"P{i}" for i in used)
+    primed = (T(f"已確認幫浦歸零、管路預充及 {inlets} 手動排氣。",
+                f"I verified zero, line preparation and manual priming of {inlets}.") if used else
+              T("已確認幫浦歸零及管路預充。", "I verified zero position and line preparation."))
+    return [
+        ("routing", T("已確認孔位、管路、試劑餘量與廢液空間。", "I verified ports, tubing, supply and waste capacity.")),
+        ("primed", primed),
+        ("pulsed", T("已核對置換量，了解低於 60 µL/min 採脈衝輸送。", "I reviewed displacement and pulses below 60 µL/min.")),
+    ]
 
 
 def _review_text(T, wiring, p, plan):
@@ -35,17 +78,15 @@ def _review_text(T, wiring, p, plan):
               "", T("孔位與預估用量  ·  未填餘量須人工確認", "Port requirements  ·  Check unknown balances manually")]
     roles = dict(chip=T("晶片", "Chip"), wash=T("清洗", "Wash"), waste=T("廢液", "Waste"),
                  reagent=T("試劑", "Reagent"), unused=T("未使用", "Unused"))
-    for port in sorted(p["ports"], key=lambda v: v["id"]):
+    for port, amount, balance in _requirements(p, plan):
         i = port["id"]
-        amount = plan["perPortConsumption"].get(i, 0)
-        item = (p.get("inventory") or {}).get(str(i), {})
-        balance = None
-        if item.get("name") == port["name"] and item.get("role") == port["role"] and item.get("availableUl") is not None:
-            balance = item["availableUl"] - (item.get("reserveUl") or 0)
         suffix = ""
         if amount:
-            suffix = (f"     {T('預計','Required')} {fmt(amount)} µL   /   "
-                      f"{T('可用', 'Available')} {fmt(balance)} µL")
+            available = T("可用空間", "Free space") if port["role"] == "waste" else T("可用", "Available")
+            shown = f"{fmt(balance)} µL" if balance is not None else T("待確認", "Unconfirmed")
+            suffix = f"     {T('預計','Required')} {fmt(amount)} µL   /   {available} {shown}"
+            if balance is not None and amount > balance:
+                suffix += T("  【不足】", "  [Insufficient]")
         parts.append(f"P{i}    {roles[port['role']]}    {port['name']}{suffix}")
     parts.extend(["", T("逐步核對", "Step review")])
     for i, s in enumerate(p["steps"], 1):
@@ -77,15 +118,12 @@ def review(app, project, plan):
     T = app.T
     prime = bool(plan.get("strokes"))
     text = _review_text(T, app.wiring, project, plan)
-    checks = ([
-        ("primeRouting", T("已確認來源與 P8 廢液管路，不會通往 P1。", "I verified the source and waste route to P8, excluding P1.")),
-        ("primeZero", T("已確認柱塞在零位，設備可開始。", "I verified the pump is at zero and ready.")),
-        ("primeWaste", T("已確認廢液空間足夠，P1 另行手動排氣。", "I checked waste space. P1 requires separate manual priming.")),
-    ] if prime else [
-        ("routing", T("已確認孔位、管路、試劑餘量與廢液空間。", "I verified port assignments, tubing, supply and waste capacity.")),
-        ("primed", T("已確認幫浦歸零、管路預充及 P1 手動排氣。", "I verified zero position, line preparation and manual P1 priming.")),
-        ("pulsed", T("已核對置換量，了解低於 60 µL/min 採脈衝輸送。", "I reviewed displacement and pulsed delivery below 60 µL/min.")),
-    ])
+    checks = _checks(T, project, prime)
+    shortage = _shortages(project, plan)
+    if not prime:
+        notice = (T("此版本的流程已完整模擬。", "This revision completed simulation.") if app.simulated(project)
+                  else T("此版本的流程尚無相符的完整模擬紀錄。", "No matching completed simulation for this revision."))
+        text = notice + "\n" + text
     title = T("實機分段排氣前核對", "Hardware priming review") if prime else T("實機執行前核對", "Hardware run review")
     dialog = tk.Toplevel(app.root, bg=WHITE)
     dialog.title(title)
@@ -96,12 +134,15 @@ def review(app, project, plan):
     label(body, title, size=14, color=RED, bold=True).pack(anchor="w")
     label(body, T("按下啟動會操作實體設備。關閉此視窗可取消。",
                   "Start controls real devices. Close this dialog to cancel."), color=AMBER).pack(anchor="w")
+    if shortage:
+        label(body, T("餘量或廢液空間不足，請核對存量。", "Insufficient supply or waste space. Check inventory. ")
+              + " / ".join(shortage), color=RED, bold=True).pack(anchor="w")
     result = None
     flags = {key: tk.BooleanVar(dialog, False) for key, _ in checks}
 
     def accept():
         nonlocal result
-        if all(v.get() for v in flags.values()):
+        if not shortage and all(v.get() for v in flags.values()):
             result = {k: v.get() for k, v in flags.items()}
             dialog.destroy()
 
@@ -114,7 +155,7 @@ def review(app, project, plan):
     cancel.pack(side="right", padx=8)
 
     def enable():
-        start.configure(state="normal" if all(v.get() for v in flags.values()) else "disabled")
+        start.configure(state="normal" if not shortage and all(v.get() for v in flags.values()) else "disabled")
 
     for key, caption in reversed(checks):
         ttk.Checkbutton(body, text=caption, variable=flags[key], command=enable).pack(side="bottom", anchor="w", pady=3)
@@ -162,6 +203,17 @@ def build(app, parent):
     start = button(top, T("實機核對", "Review hardware"), lambda: app.start(app.project))
     simulate = button(top, T("開始模擬", "Simulate"), lambda: app.simulate(app.project), "primary")
     recover = button(top, T("中斷核對", "Review interruption"), lambda: app.go("setup"), "danger")
+    def back_to_priming():
+        last = app.live().get("projectSnapshot") or {}
+        steps = last.get("steps") or []
+        if (len(steps) == 1 and steps[0].get("type") == "prime" and
+                all(last.get(k) == app.project.get(k) for k in ("ports", "hardware"))):
+            app.return_prime = deepcopy(steps[0])
+        app.tube_view = "prime"
+        app.go("tubing")
+
+    back = button(top, T("返回排氣設定", "Back to priming"), back_to_priming, "primary")
+    edit = button(top, T("編輯主流程", "Edit protocol"), lambda: app.go("protocol"))
     subtitle = label(panel, "", 10, MUTED, wraplength=750)
     subtitle.pack(fill="x")
 
@@ -213,22 +265,33 @@ def build(app, parent):
         operating = state in ("running", "preflight", "stopping")
         locked = bool(s.get("recoveryRequired") or app.status.get("recoveryRequired"))
         active_sim = bool(app.sim) and sim and operating
-        buttons = (operating, active_sim, locked)
+        steps = p.get("steps") or []
+        is_prime = bool(s.get("primeCount")) or (len(steps) == 1 and steps[0].get("type") == "prime")
+        mismatch = not is_prime and p != app.project and not operating
+        buttons = (operating, active_sim, locked, is_prime, mismatch)
         if previous[0] != buttons:
             previous[0] = buttons
-            for widget in (start, simulate, pause, stop, speed, recover):
+            for widget in (start, simulate, pause, stop, speed, recover, back, edit):
                 widget.pack_forget()
             if operating:
                 stop.pack(side="right")
                 if active_sim:
                     pause.pack(side="right", padx=8)
                     speed.pack(side="right")
+            elif is_prime or mismatch:
+                if locked:
+                    recover.pack(side="right")
+                elif is_prime:
+                    back.pack(side="right")
+                edit.pack(side="right", padx=8)
             else:
                 (recover if locked else start).pack(side="right")
                 simulate.pack(side="right", padx=8)
                 speed.pack(side="right")
         stop.configure(state="disabled" if state == "stopping" else "normal")
         mode = T("模擬", "Simulation") if sim else T("實機", "Hardware") if state != "idle" else T("執行監看", "Monitor")
+        if is_prime:
+            mode = T("排氣模擬", "Priming simulation") if sim else T("實機排氣", "Hardware priming")
         stage = states.get(state, state)
         if active_sim and s.get("paused") and not s.get("checkpoint"):
             stage = T("暫停", "Paused")
@@ -246,11 +309,12 @@ def build(app, parent):
         else:
             pending[0] = None
             gate.pack_forget()
-        steps = p.get("steps") or []
         idx = next((i for i, step in enumerate(steps, 1) if step["id"] == s.get("stepId")), None)
         prime = s.get("primeCount")
         phase = phases.get(s.get("phase"), "") if operating else ""
-        if phase and s.get("pulseIndex") and s.get("phase") in ("pulse_on", "pulse_off"):
+        if pulse_summary(s, app.sim_speed):
+            phase = T("高速模擬", "Fast simulation")
+        elif phase and s.get("pulseIndex") and s.get("phase") in ("pulse_on", "pulse_off"):
             phase += f"  #{s['pulseIndex']}"
         if phase and s.get("deliveryStage") in ("transition", "formal"):
             phase += T(" · 置換", " · Displacement") if s["deliveryStage"] == "transition" else T(" · 新液", " · Dose")
@@ -285,8 +349,14 @@ def build(app, parent):
                 warnings.append(T("已收到 STOP 回覆。", "STOP acknowledged."))
             elif s.get("stopAttempted") and state != "stopping":
                 warnings.append(T("未確認 STOP 回覆。", "STOP unconfirmed."))
-        if prime:
-            warnings.append(T("行程量無法判斷是否有空氣，P1 需另行手動排氣。", "Stroke volume cannot detect air. Prime P1 manually."))
+        if mismatch:
+            warnings.append(T("此結果屬於其他版本，請返回編輯器核對目前草稿。",
+                              "Result for a different revision. Review the current draft in the editor."))
+        if is_prime:
+            inlets = tubing.chip_ports(p)
+            note = (T(f"{inlets} 需另行手動排氣。", f"Prime {inlets} manually.") if inlets else
+                    T("尚未設定晶片入口。", "No chip inlet configured."))
+            warnings.append(T("行程量無法判斷是否有空氣。", "Stroke volume cannot detect air. ") + note)
         if not sim and state == "running" and not s.get("sleepProtected"):
             warnings.append(T("電腦休眠防護未啟用。", "Sleep protection is unavailable."))
         for key in ("error", "stopError", "storageError", "powerWarning"):

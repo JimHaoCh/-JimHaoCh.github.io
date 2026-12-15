@@ -75,6 +75,23 @@ def _ask(app, text):
                                   parent=app.root, default="cancel")
 
 
+def follow_selection(app):
+    """Show the selected editor step on entry, never on a manual route change."""
+    selected = getattr(app, "selected_step_id", None)
+    step = next((s for s in app.project["steps"] if s["id"] == selected), None)
+    if step and step["type"] in ("infuse", "wash"):
+        pair = ((step["sourcePort"], step["chipPort"]) if step["type"] == "infuse" else
+                (step["washPort"], step["wastePort"]))
+        app.tube_route = tuple(map(int, pair))
+        app.tube_view = "route"
+
+
+def chip_ports(project):
+    """All configured inlets, including ones unused by the current protocol."""
+    numbers = sorted(int(p["id"]) for p in project["ports"] if p["role"] == "chip")
+    return " / ".join(f"P{i}" for i in numbers)
+
+
 def _route(app, ports, parent, rerender):
     T = app.T
     targets = {"reagent": "chip", "wash": "waste"}
@@ -96,8 +113,11 @@ def _route(app, ports, parent, rerender):
         field.pack(side="left", padx=(0, 16))
 
         def select(event, index=idx, options=options):
+            choice = event.widget.current()
+            if not 0 <= choice < len(options):
+                return
             current = list(app.tube_route)
-            current[index] = options[event.widget.current()]
+            current[index] = options[choice]
             app.tube_route = tuple(current)
             rerender()
 
@@ -350,22 +370,32 @@ def _draw(c, app, tubing, pair):
             left = right
 
 
-def _prime_diagram(c, T, port):
-    """Two strokes to waste. Keep the P1 manual reminder visually disconnected."""
+def _prime_diagram(c, T, port, inlets):
+    """Two strokes to waste. The manual inlet reminder is visually separate."""
     c.delete("all")
     w = c.winfo_width()
     if w < 50:
         return
     y, pid = 29, port["id"]
+    if not inlets:
+        reminder = T("未設定晶片入口", "No chip inlet")
+    elif "/" in inlets:
+        reminder = T("各入口另行手動排氣", "Prime each inlet")
+    else:
+        reminder = T(f"{inlets}  另行手動排氣", f"{inlets}  Prime manually")
     for x in (.38*w, .76*w):
         c.create_line(x, 10, x, 72, fill=LINE)
     for x, tag, color, label_text in [
             (.19*w, "prime-intake", TEAL, T(f"吸液  ·  P{pid} → 幫浦", f"Draw  ·  P{pid} → Pump")),
             (.57*w, "prime-waste", BLUE, T("排液  ·  幫浦 → P8", "Dispense  ·  Pump → P8")),
-            (.88*w, "prime-manual", AMBER, T("P1  另行手動排氣", "P1  Prime manually"))]:
-        c.create_text(x, 63, text=label_text, font=(FONT, 10, "bold"), fill=color, tags=(tag,))
+            (.88*w, "prime-manual", AMBER, reminder)]:
+        caption = c.create_text(x, 63, text=label_text, font=(FONT, 10, "bold"), fill=color, tags=(tag,))
+        bounds = c.bbox(caption)
+        limit = w * (.22 if tag == "prime-manual" else .36)
+        if bounds and bounds[2] - bounds[0] > limit:
+            c.itemconfigure(caption, font=(FONT, max(7, int(10 * limit / (bounds[2]-bounds[0]))), "bold"))
         if tag == "prime-manual":
-            glyphs.endpoint(c, x, y, "chip", 42, color)
+            glyphs.endpoint(c, x, y, "chip" if inlets else "unused", 42, color)
             continue
         draw = tag == "prime-intake"
         dx = w * .121
@@ -495,11 +525,29 @@ def _profiles(app, parent, ports, current):
     compare()
 
 
+def _previous_prime(project, step):
+    """A snapshot may prefill the review form once. The current draft remains authoritative."""
+    if not isinstance(step, dict) or step.get("type") != "prime":
+        return None
+    candidate = dict(project, steps=[step])
+    try:
+        model.validate(candidate, prime=True)
+    except (TypeError, ValueError, KeyError, OverflowError):
+        return None
+    return {k: int(step[k]) for k in ("sourcePort", "volumeUl", "strokeUl", "flowUlMin")}
+
+
 def _prime(app, parent, ports, t):
     T = app.T
+    previous = getattr(app, "return_prime", None)
+    app.return_prime = None
+    restored = _previous_prime(app.project, previous)
+    inlets = chip_ports(app.project)
+    note = (T(f"晶片入口 {inlets} 需另行手動排氣。", f"Prime {inlets} manually.")
+            if inlets else T("尚未設定晶片入口。", "No chip inlet configured."))
     box = card(parent, T("分段抽液排氣", "Segmented priming"),
-               T("獨立執行，所有排液都走 P8。請另行手動排氣 P1，結束後不會接續正式流程。",
-                 "Separate job to P8 only. Prime P1 manually. The protocol will not start afterward."))
+               T("獨立執行，所有排液都走 P8，結束後不會接續正式流程。",
+                 "Separate job to P8 only. The protocol will not start afterward. ") + note)
     box.pack(fill="x")
     sources = [i for i, p in ports.items() if 2 <= i <= 7 and p["role"] in ("wash", "reagent")]
     if not sources or ports[8]["role"] != "waste":
@@ -507,9 +555,14 @@ def _prime(app, parent, ports, t):
                      "Assign a reagent or wash to P2–P7 and waste to P8."), color=RED).pack(anchor="w")
         button(box, T("設備設定", "Setup"), lambda: app.go("setup")).pack(anchor="w", pady=8)
         return
+    if previous is not None:
+        message = (T("已帶入上次排氣參數，請重新核對。", "Previous priming settings loaded for review.")
+                   if restored else T("上次排氣參數與目前設定不相容，請重新輸入。",
+                                      "Previous priming settings are incompatible. Enter new values."))
+        label(box, message, color=AMBER).pack(anchor="w")
     top = row(box)
     label(top, T("來源孔", "Source"), bold=True).pack(side="left", padx=(0, 8))
-    preferred = getattr(app, "tube_route", (None, None))[0]
+    preferred = restored["sourcePort"] if restored else getattr(app, "tube_route", (None, None))[0]
     names = [f"P{i}   {ports[i]['name']}" for i in sources]
     source = combo(top, names, names[sources.index(preferred)] if preferred in sources else names[0], width=22)
     source.pack(side="left")
@@ -518,21 +571,21 @@ def _prime(app, parent, ports, t):
     schematic = tk.Canvas(box, height=82, width=1, bg="#f5f8fc", highlightthickness=0)
     schematic.pack(fill="x", pady=(2, 6))
     def draw_prime(*_):
-        _prime_diagram(schematic, T, ports[sources[source.current()]])
+        _prime_diagram(schematic, T, ports[sources[source.current()]], inlets)
     schematic.bind("<Configure>", draw_prime)
     source.bind("<<ComboboxSelected>>", draw_prime)
     estimate = row(box)
     basis = label(estimate, "", color=MUTED)
     basis.pack(side="left", padx=(0, 12))
-    total = tk.StringVar(box)
+    total = tk.StringVar(box, value=str(restored["volumeUl"]) if restored else "")
     cap = math.floor(app.project["hardware"]["usableCapacityUl"])
-    limit = tk.StringVar(box, value=str(cap))
+    limit = tk.StringVar(box, value=str(restored["strokeUl"] if restored else cap))
     fields = row(box)
     for caption, var in ((T("總量 (µL)", "Total (µL)"), total), (T("每段上限 (µL)", "Per stroke (µL)"), limit)):
         label(fields, caption).pack(side="left")
         ttk.Entry(fields, textvariable=var, width=9).pack(side="left", padx=(5, 15))
     label(fields, T("吸排流率 (µL/min)", "Both directions (µL/min)")).pack(side="left")
-    rate = combo(fields, ["60", "120"], "60", width=7)
+    rate = combo(fields, ["60", "120"], str(restored["flowUlMin"]) if restored else "60", width=7)
     rate.pack(side="left", padx=6)
     label(box, T(f"每段可用容量上限 {cap} µL，最多 100 段。請輸入整數。", f"Up to {cap} µL per stroke and 100 strokes. Enter whole µL."),
           size=9, color=MUTED).pack(anchor="w")

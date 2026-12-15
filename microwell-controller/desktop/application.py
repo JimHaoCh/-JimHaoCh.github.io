@@ -1,4 +1,5 @@
 """Native desktop shell. Tk owns all UI transitions, including confirmed starts."""
+import hashlib
 import json
 from queue import Queue, Empty
 from time import monotonic
@@ -32,7 +33,8 @@ class Application:
     def __init__(self, root, state, runner):
         self.root, self.runner = root, runner
         self.path = state / "Desktop" / "workspace.json"
-        self.project, self.data = storage.load(self.path)
+        self.project, self.data, recovered = storage.load_workspace(self.path)
+        self._dismissed_run = None
         self.lang = self.data.get("lang", "zh")
         self.wiring = self.data.get("wiring", "isolated")
         self.selected_step_id = None
@@ -56,6 +58,11 @@ class Application:
         root.bind("<F12>", lambda e: self.stop() if self.hardware_live or self.sim else None)
         self.shell()
         self.refresh()
+        if recovered:
+            messagebox.showwarning("Microwell Flow Desktop", self.T(
+                "已從上一份有效備份還原工作區。請重新核對流程、管路與設備設定。",
+                "Restored the last valid workspace backup. Recheck the protocol, tubing and devices."),
+                parent=root)
         self.last = monotonic()
         root.after(100, self.poll)
 
@@ -87,20 +94,33 @@ class Application:
         T = self.T
         header = tk.Frame(self.root, bg=WHITE, padx=14, pady=8)
         header.pack(fill="x")
-        label(header, "Microwell Flow", 15, INK, True).pack(side="left", padx=(0, 20))
-        self.stop_btn = button(header, T("幫浦停止", "Pump STOP"), self.stop, "danger")
+        label(header, "Microwell Flow", 15, INK, True).grid(row=0, column=0, sticky="w", padx=(0, 12))
+        header.columnconfigure(1, weight=1)
+        controls = tk.Frame(header, bg=WHITE)
+        controls.grid(row=0, column=2, sticky="e")
+        editbar = tk.Frame(header, bg=WHITE)
+        editbar.grid(row=0, column=1, sticky="w")
+        self.stop_btn = button(controls, T("幫浦停止", "Pump STOP"), self.stop, "danger")
         self.stop_btn.pack(side="right", padx=(12,0))
-        button(header, T("English", "繁體中文"),
+        button(controls, T("English", "繁體中文"),
                lambda: self.set_lang(T("en","zh"))).pack(side="right")
-        self.indicator = label(header, "", 10, TEAL, True)
+        self.indicator = label(controls, "", 10, TEAL, True)
         self.indicator.pack(side="right", padx=14)
         # Reserve space for STOP first, even with a narrow or scaled display.
         self.edits = {}
         for text, command in [(T("開啟", "Open"), self.open), (T("匯出", "Export"), self.export),
                               (T("復原", "Undo"), self.undo), (T("重做", "Redo"), self.redo)]:
-            btn = button(header, text, command, "flat", width=6)
+            btn = button(editbar, text, command, "flat", width=6)
             btn.pack(side="left", padx=1)
             self.edits[command] = btn
+        def arrange_header(_):
+            required = sum(w.winfo_reqwidth() for w in header.winfo_children()) + 60
+            second = header.winfo_width() < required
+            if int(editbar.grid_info()["row"]) != int(second):
+                editbar.grid_configure(row=int(second), column=0 if second else 1,
+                                       columnspan=3 if second else 1, pady=(4, 0) if second else 0)
+        header.bind("<Configure>", arrange_header)
+        controls.bind("<Configure>", arrange_header)
         footer = tk.Frame(self.root, bg=WHITE, padx=15, pady=5)
         footer.pack(side="bottom", fill="x")
         label(footer, f"DESKTOP   /   {VERSION}", 9, MUTED).pack(side="right")
@@ -110,16 +130,33 @@ class Application:
         self.nav = {}
         rail = tk.Frame(self.root, bg="#142f48", padx=9, pady=15)
         rail.pack(side="left", fill="y")
+        headings = {}
         for i, (key, (zh, en, _)) in enumerate(PAGES.items()):
             if i in (0, 4, 6):
                 heading = {0:T("規劃","PLAN"), 4:T("執行","RUN"), 6:T("系統","SYSTEM")}[i]
-                label(rail, heading, 9, "#9bb6ce", True).pack(anchor="w", padx=11, pady=(12,6))
+                headings[key] = label(rail, heading, 9, "#9bb6ce", True)
+                headings[key].pack(anchor="w", padx=11, pady=(12,6))
             item = tk.Button(rail, text=T(zh, en), width=11, anchor="w", padx=10, pady=7,
                              relief="flat", font=(FONT, 10, "bold"), borderwidth=0, cursor="hand2",
                              activebackground="#294a63", activeforeground=WHITE,
                              command=lambda page=key: self.go(page))
             item.pack(fill="x", pady=2)
             self.nav[key] = item
+        def arrange_rail(event):
+            # Keep all eight destinations reachable on compact, scaled screens.
+            h = sum(w.winfo_reqheight()-2*w.winfo_pixels(w.cget("pady"))+4 for w in self.nav.values())
+            gap = sum(w.winfo_reqheight()+18 for w in headings.values())
+            show = event.height >= h+gap+70
+            pad = max(1, min(7, (event.height-h-32-(gap if show else 0))//16))
+            for key, head in headings.items():
+                if show and not head.winfo_manager():
+                    head.pack(before=self.nav[key], anchor="w", padx=11, pady=(12,6))
+                elif not show and head.winfo_manager():
+                    head.pack_forget()
+            for item in self.nav.values():
+                if item.winfo_pixels(item.cget("pady")) != pad:
+                    item.configure(pady=pad)
+        rail.bind("<Configure>", arrange_rail)
         area = tk.Frame(self.root, bg=BG)
         area.pack(fill="both", expand=True)
         self.canvas = tk.Canvas(area, bg=BG, highlightthickness=0, bd=0)
@@ -171,7 +208,7 @@ class Application:
             self.layout()
 
     def indicate(self):
-        T, s = self.T, self.live()
+        T = self.T
         if self.sim:
             txt, tone = T("模擬中","Simulation"), BLUE
         elif self.hardware_live:
@@ -193,7 +230,29 @@ class Application:
                                 T("幫浦停止","Pump STOP"))
 
     def live(self):
-        return self.sim.snapshot() if self.sim else self.last_sim or self.status
+        if self.sim:
+            return self.sim.snapshot()
+        if self.last_sim is not None:
+            return self.last_sim
+        if (self._dismissed_run and self._dismissed_run == self.status.get("runId")
+                and self.status.get("state") not in executor.ACTIVE and not self.status.get("recoveryRequired")):
+            return executor.Runner.idle_status()
+        return self.status
+
+    def _fingerprint(self, project):
+        payload = json.dumps((VERSION, self.wiring, project), ensure_ascii=False, sort_keys=True,
+                             allow_nan=False, separators=(",", ":"))
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def simulated(self, project):
+        return self.data.get("completedSimulation") == self._fingerprint(project)
+
+    def _draft_changed(self):
+        # Keep archived records and the controller recovery latch intact.
+        self.last_sim = None
+        self._dismissed_run = self.status.get("runId")
+        self.return_prime = None
+        self.refresh()
 
     def busy(self):
         return bool(self.sim or self.hardware_live or self.pending or self.reviewing)
@@ -214,6 +273,8 @@ class Application:
 
     def go(self, key):
         if self.allowed():
+            if key == "tubing" and self.active == "protocol":
+                tubing.follow_selection(self)
             self.active = key
             self.refresh()
 
@@ -225,38 +286,44 @@ class Application:
             self.error(self.T("無法儲存本機草稿，請另行匯出。", "Cannot save the local draft. Export a copy.") + "\n" + str(err))
             return False
 
-    def commit(self, project, *, reset=False):
+    def _save_revision(self, project, wiring):
+        before = self.project, self.wiring
+        self.project = project
+        self.wiring = self.data["wiring"] = wiring
+        if self.persist():
+            return True
+        self.project, self.wiring = before
+        self.data["wiring"] = self.wiring
+        return False
+
+    def commit(self, project, *, reset=False, wiring=None):
         if self.busy():
             return False
-        before = self.project
-        self.project = project
-        if not self.persist():
-            self.project = before
+        before = self.project, self.wiring
+        if not self._save_revision(project, self.wiring if wiring is None else wiring):
             return False
         self.undo_stack = [] if reset else (self.undo_stack + [before])[-40:]
         self.redo_stack.clear()
-        self.refresh()
+        self._draft_changed()
         self.notify(self.T("已儲存本機草稿。","Draft saved locally."))
         return True
 
     def _restore(self, source, target):
         if source and self.allowed():
-            # A connected device or pairing change must never be silently undone.
-            prior = source[-1]
-            changed = any(prior["hardware"].get(k) != self.project["hardware"].get(k)
-                          for k in ("pump","valve","usbPairing"))
+            prior, wiring = source[-1]
+            changed = wiring != self.wiring or any(
+                prior["hardware"].get(k) != self.project["hardware"].get(k)
+                for k in ("pump","valve","usbPairing"))
             if changed and not messagebox.askyesno("Microwell Flow",
-                    self.T("此操作將改變連線設定。執行前請重新核對設備。是否繼續？",
-                           "This changes device settings. Verify them before starting. Continue?"),
+                    self.T("此操作將同時恢復接線模式與連線設定。執行前請重新核對設備。是否繼續？",
+                           "Restore wiring and connections together? Verify the devices before starting."),
                     default="no", parent=self.root):
                 return
-            before, self.project = self.project, prior
-            if self.persist():
+            before = self.project, self.wiring
+            if self._save_revision(prior, wiring):
                 target.append(before)
                 source.pop()
-                self.refresh()
-            else:
-                self.project = before
+                self._draft_changed()
 
     def undo(self):
         self._restore(self.undo_stack, self.redo_stack)
@@ -284,8 +351,9 @@ class Application:
             if messagebox.askyesno(self.T("開啟流程","Load workflow"),
                     f"{p['name']}\n\n" + self.T("取代目前草稿及連線設定？開始前請重新核對兩個 COM 埠。",
                     "Replace draft and connections? Recheck both COM ports before starting."), parent=self.root, default="no"):
-                self.active = "protocol"
-                self.commit(p)
+                old_page, self.active = self.active, "protocol"
+                if not self.commit(p):
+                    self.active = old_page
         except Exception as err:
             self.error(err)
 
@@ -297,7 +365,7 @@ class Application:
             path = filedialog.asksaveasfilename(parent=self.root, defaultextension=".json",
                                                 filetypes=[("JSON","*.json")], initialfile="Microwell.json")
             if path:
-                storage.save_file(path, text)
+                storage.save_file(storage.require_export_path(path, self.path.parent.parent), text)
                 self.notify(self.T("已匯出流程。","Workflow exported."))
         except Exception as err:
             self.error(err)
@@ -417,6 +485,10 @@ class Application:
             return
         self.last_sim = self.sim.snapshot()
         self.sim = None
+        snapshot = self.last_sim.get("projectSnapshot")
+        if (self.last_sim["state"] == "completed" and snapshot == self.project
+                and not self.last_sim.get("primeCount")):
+            self.data["completedSimulation"] = self._fingerprint(snapshot)
         if history.add(self, self.last_sim):
             self.persist()
         self.indicate()

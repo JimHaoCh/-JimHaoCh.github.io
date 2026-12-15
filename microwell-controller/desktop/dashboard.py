@@ -38,10 +38,8 @@ def gaps(project, plan):
 
 
 def observations(project, records):
-    context = tools.acceptance_context(project)
-    return [next((r["outcome"] for r in records if r["kind"] == kind and
-                  all(r.get(k) == v for k, v in context.items())), "pending")
-            for kind in ("connection", "position", "stop")]
+    _, latest, _ = tools.acceptance_view(project, records)
+    return [latest.get(kind, "pending") for kind in ("connection", "position", "stop")]
 
 
 def _short(text, limit):
@@ -150,12 +148,15 @@ def build(app, parent):
         count = len(doses) - len(uncovered[kind])
         value = f"{count} / {len(doses)}" + T(" 步有相符紀錄", " matched") if doses else T("無注入步驟", "No infusions")
         check(title, value, kind, AMBER if uncovered[kind] else MUTED)
-    observed = observations(p, app.data.get("acceptance", []))
+    _, latest, skipped = tools.acceptance_view(p, app.data.get("acceptance", []))
+    observed = list(latest.values())
     results = f"{observed.count('pass')} / 3" + T(" 人工驗收通過", " manual passes")
     if "fail" in observed:
         results += "  ·  " + str(observed.count("fail")) + T(" 項未通過", " failed")
+    if skipped:
+        results += T(f"  ·  略過 {skipped} 筆異常紀錄", f"  ·  {skipped} invalid records excluded")
     check(T("實機驗收", "Device tests"), results, "acceptance",
-          RED if "fail" in observed else AMBER if "pending" in observed else TEAL)
+          RED if "fail" in observed else AMBER if skipped or observed.count("pass") < 3 else TEAL)
     if doses:
         inlets = ", ".join("P" + str(i) for i in sorted({s["chipPort"] for s in doses}))
         label(checks, inlets + T(" 入口需另行排氣，請手動確認。", " · Confirm inlet priming manually."),

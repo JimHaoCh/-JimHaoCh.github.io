@@ -29,6 +29,11 @@ PRIME_ACKS = {"primeRouting", "primeZero", "primeWaste"}
 PRIME_FIELDS = {"id", "type", "sourcePort", "wastePort", "volumeUl", "strokeUl", "flowUlMin"}
 
 
+def _prime_notice(project, text):
+    inlets = sorted(p["id"] for p in project["ports"] if p["role"] == "chip")
+    return text.replace("P1", " / ".join(f"P{i}" for i in inlets) or "the chip inlet")
+
+
 class ExecutionError(Exception):
     pass
 
@@ -581,7 +586,7 @@ class Runner:
                            "action": "Checking devices and initial positions", "phase": "preflight", "elapsedSeconds": 0,
                            "valvePort": None, "pumpPositionUl": None, "formalVolumeUl": 0,
                            "motion": None, "motionPort": None, "lastDispense": None,
-                           "displacedVolumeUl": 0, "pulseIndex": 0, "warning": PRIME_WARNING if strokes else WARNING,
+                           "displacedVolumeUl": 0, "pulseIndex": 0, "warning": _prime_notice(candidate, PRIME_WARNING) if strokes else WARNING,
                            "error": None, "stopAcknowledged": None, "physicalStopConfirmed": False,
                            "recoveryRequired": False, "sleepProtected": False,
                            "projectSnapshot": candidate, "events": [], "mode": "hardware-position-derived"}
@@ -933,8 +938,8 @@ class Runner:
                 self.event("Step completed (position readback)", kind="step_completed", stepId=step["id"])
             with self.lock:
                 self.check_cancel()
-                action = PRIME_COMPLETE if prime_strokes else "Protocol completed (position readback). Actual delivery still requires verification."
-                message = PRIME_COMPLETE if prime_strokes else "Hardware run completed. Actual flow-rate accuracy has not been verified."
+                action = _prime_notice(project, PRIME_COMPLETE) if prime_strokes else "Protocol completed (position readback). Actual delivery still requires verification."
+                message = _prime_notice(project, PRIME_COMPLETE) if prime_strokes else "Hardware run completed. Actual flow-rate accuracy has not been verified."
                 elapsed = self.clock() - self.started
                 if self.record:
                     self.event(message, summary=self._summary("completed", elapsed))

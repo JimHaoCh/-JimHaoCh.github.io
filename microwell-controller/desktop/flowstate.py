@@ -6,6 +6,8 @@ from executor import MONITOR_INTERVAL
 
 # Display policy only. Never change the driver's timeouts or the motion plan.
 MAX_VISUAL_AGE = 3 * MONITOR_INTERVAL
+# Application.poll samples playback every 200 ms, independent of the Tk animation timer.
+PLAYBACK_SAMPLE_SECONDS = 0.2
 
 
 class Frame(NamedTuple):
@@ -24,7 +26,29 @@ def _port(value):
     return value if type(value) is int and 1 <= value <= 8 else None
 
 
-def frame(status, capacity=250):
+def pulse_summary(status, speed):
+    """Return the current pulse ordinal and count when playback may skip a phase."""
+    if (status.get("mode") != "simulation" or status.get("state") != "running"
+            or status.get("paused") or status.get("checkpoint")
+            or status.get("phase") not in ("pulse_on", "pulse_off")
+            or type(speed) not in (int, float) or not 1 < speed < float("inf")):
+        return None
+    index, count = status.get("pulseIndex"), status.get("pulseCount")
+    shortest = status.get("shortestPhaseSeconds")
+    if (type(index) is not int or type(count) is not int or not 1 <= index <= count
+            or type(shortest) not in (int, float) or not 0 <= shortest < float("inf")):
+        return None
+    # Use both the nominal interval and the actual time increment in case
+    # drawing or window management delayed the previous playback update.
+    elapsed = status.get("sampleIntervalSeconds", 0)
+    if type(elapsed) not in (int, float) or not 0 <= elapsed < float("inf"):
+        elapsed = 0
+    if elapsed >= shortest or speed >= shortest / PLAYBACK_SAMPLE_SECONDS:
+        return index, count
+    return None
+
+
+def frame(status, capacity=250, *, speed=1):
     """A command alone cannot establish flow, valve position or physical stop."""
     state = status.get("state", "idle")
     sim = status.get("mode") == "simulation"
@@ -52,6 +76,8 @@ def frame(status, capacity=250):
         return Frame("checkpoint", 0, valve, None, piston)
     if status.get("paused") or phase == "paused":
         return Frame("paused", 0, valve, None, piston)
+    if pulse_summary(status, speed) is not None:
+        return Frame("pulse_summary", 0, valve, None, piston)
     if phase in ("pulse_off", "wait"):
         return Frame(phase, 0, valve, None, piston)
     if motion == "select" or phase == "select":

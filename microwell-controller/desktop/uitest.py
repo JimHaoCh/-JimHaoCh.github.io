@@ -223,6 +223,89 @@ def _simulation(app, update, capture):
                for r in app.data.get("history", [])), "Stopped simulation missing from history")
 
 
+def _selected_route(app, update, passed):
+    app.page.focus(1)
+    update()
+    app.go("tubing")
+    update()
+    _check(app.tube_view == "route" and app.tube_route == (7, 8), "Wash route did not follow selection")
+    app.go("protocol")
+    update()
+    app.page.focus(0)
+    update()
+    _check(app.selected_step_id == app.project["steps"][0]["id"], "Could not restore first step")
+    passed.append("tube-follows-selected-step")
+
+
+def _review_shortage(app, passed):
+    """Open only the modal, never start a runner or click a device action."""
+    from desktop import monitor
+    p = deepcopy(app.project)
+    p["inventory"] = {"8": dict(name=p["ports"][7]["name"], role="waste", availableUl=10, reserveUl=None)}
+    inspected = []
+
+    def inspect():
+        modal = next(w for w in app.root.winfo_children() if isinstance(w, tk.Toplevel))
+        try:
+            buttons = [w for w in _widgets(modal) if isinstance(w, ttk.Checkbutton)]
+            for widget in buttons:
+                widget.invoke()
+            start = next(w for w in _widgets(modal) if isinstance(w, ttk.Button) and w.cget("text") == "啟動實機")
+            inspected.append(len(buttons) == 3 and start.instate(("disabled",)))
+        finally:
+            modal.destroy()
+
+    app.root.after(150, inspect)
+    result = monitor.review(app, p, model.plan(p))
+    _check(inspected == [True] and result is None, "Waste shortage did not keep start disabled")
+    passed.append("insufficient-waste-blocks-start")
+
+
+def _prime_and_pulses(app, update, capture, passed):
+    from desktop.tubing import _prime_job
+
+    draft = deepcopy(app.project)
+    app.simulate(_prime_job(draft, 2, 40, 20, 60))
+    _check(app.sim.tick(200)["state"] == "completed", "Priming simulation incomplete")
+    app._finish_sim()
+    app.callback()
+    update()
+    captions = {w.cget("text") for w in _widgets(app.root) if isinstance(w, ttk.Button)}
+    _check(not captions.intersection(("實機核對", "開始模擬")), "Main workflow buttons on priming result")
+    back = _button(app, "返回排氣設定", "Back to priming")
+    capture("prime-complete-zh")
+    back.invoke()
+    update()
+    _check(app.active == "tubing" and app.tube_view == "prime", "Wrong priming destination")
+    _check(app.project == draft, "Returning from priming changed the workflow")
+    passed.extend(["prime-complete-isolated", "prime-return-settings"])
+
+    previous_speed = app.sim_speed
+    try:
+        app.sim_speed = 30
+        app.simulate(draft)
+        # Check both sides of a pulse without admitting a wall-clock poll between samples.
+        for delta, phase in ((60.25, "pulse_on"), (1.5, "pulse_off")):
+            snapshot = app.sim.tick(delta)
+            _check(snapshot["phase"] == phase, "Wrong sampled phase")
+            app.callback()
+            app.root.update_idletasks()
+            diagram = app.page
+            _check("脈衝摘要" in diagram.head.cget("text") and
+                   str(snapshot["pulseCount"]) in diagram.head.cget("text"), "Pulse summary is missing")
+            _check(not diagram.direction and diagram.timer is None and
+                   not diagram.c.find_withtag("flow-motion") and not diagram.c.find_withtag("flow-arrow"),
+                   "High-speed summary incorrectly indicates continuous flow")
+        capture("pulse-zh")
+        _check(app.sim and app.live()["mode"] == "simulation", "Refusing to send hardware STOP")
+        app.stop()
+        update()
+        _check(not app.busy() and app.project == draft, "Pulse simulation did not exit cleanly")
+        passed.extend(["pulse-summary-30x", "pulse-summary-no-arrows"])
+    finally:
+        app.sim_speed = previous_speed
+
+
 _PAGES = {
     "home": ("編輯流程", "Edit protocol"),
     "protocol": ("流程範本", "Templates"),
@@ -289,9 +372,12 @@ def run(app, output_dir: Path) -> list[str]:
             if lang == "zh" and page == "protocol":
                 _timeline(app, update, passed)
                 _edit(app, update)
+                _selected_route(app, update, passed)
                 passed.extend(["duplicate", "move", "undo-redo"])
             if lang == "zh" and page == "run":
                 _animated(app, update, capture, passed)
                 _simulation(app, update, capture)
                 passed.extend(["simulation-pause-resume", "simulation-stop-history"])
+                _prime_and_pulses(app, update, capture, passed)
+                _review_shortage(app, passed)
     return passed

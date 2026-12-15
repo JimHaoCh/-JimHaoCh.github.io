@@ -3,7 +3,7 @@ from copy import deepcopy
 import json
 import re
 from tkinter import messagebox, filedialog
-from pathlib import Path
+from desktop import storage
 
 import executor
 import hardware
@@ -152,7 +152,8 @@ def _recovery(app, parent, ready):
         if path:
             def save():
                 record = app.runner.archive(run_id)
-                Path(path).write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
+                dest = storage.require_export_path(path, app.path.parent.parent)
+                storage.save_file(dest, json.dumps(record, indent=2, ensure_ascii=False))
             app.io(save, lambda _: app.notify(T("已匯出中斷紀錄。", "Interruption archive exported.")))
 
     actions = row(block)
@@ -232,13 +233,7 @@ def build(app, parent):
             app.error(str(exc))
             return
         app.dirty(None)
-        previous = app.wiring
-        app.wiring = app.data["wiring"] = wiring
-        if project == app.project:
-            app.persist()
-            app.refresh()
-        elif app.commit(project) is False:
-            app.wiring = app.data["wiring"] = previous
+        if not app.commit(project, wiring=wiring):
             app.dirty(guard)
             return
         app.notify(T("已套用設定。設備上的站號與鮑率沒有變更。", "Settings applied. Device addresses and baud rates were not changed."))

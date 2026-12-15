@@ -97,6 +97,10 @@ def _summary(data):
                archiveState="unverified" if r["mode"] == "hardware" else None,
                experiment={k: _text(meta.get(k, ""), 500 if k == "notes" else 64)
                            for k in ("id", "chipId", "operator", "notes")})
+    started = r.get("startedAt")
+    ended = r.get("endedAt") or r.get("completedAt") or r.get("interruptedAt")
+    out["startedAt"] = _date(started) if started else None
+    out["endedAt"] = _date(ended) if ended else None
     for key in ("seconds", "formal", "displacement", "primeTotal", "primeStroke", "primeRate", "discharged"):
         out[key] = _amount(r.get(key))
     return out

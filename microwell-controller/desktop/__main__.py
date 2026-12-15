@@ -36,7 +36,7 @@ def unique():
 
 
 def smoke(app, output, hold, errors):
-    from desktop import uitest
+    from desktop import scalecheck, uitest
     from desktop.capture import capture
     root = app.root
     report = {"arch": os.environ.get("MW_ARCH", "linux"), "version": VERSION,
@@ -50,10 +50,11 @@ def smoke(app, output, hold, errors):
     def screenshot(name):
         if capture(root, output.parent / (name + ".png")):
             report["screenshots"].append(name)
-    app.record_demo = report["arch"] == "x64"
+    app.record_demo = os.environ.get("MW_RECORD_DEMO") == "1" and report["arch"] == "x64"
     app.capture = screenshot
     app.layout_metrics = report["widths"] = {}
     report["checks"] = uitest.run(app, output.parent)
+    report["scale_simulation"] = scalecheck.run(app, screenshot)
     if errors:
         raise RuntimeError(errors[0])
     if "webbrowser" in sys.modules or "http.server" in sys.modules:

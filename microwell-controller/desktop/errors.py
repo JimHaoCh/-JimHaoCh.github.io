@@ -3,6 +3,7 @@ import re
 
 
 _ZH = {
+    "Choose a location outside the application data folder.": "請選擇 MicrowellFlow 資料夾以外的匯出位置。",
     "Specify a serial port for both devices.": "請分別指定幫浦與切換閥的 COM 埠。",
     "Select the current RS485 wiring arrangement first.": "請先選擇目前的 RS485 接線方式。",
     "Select two different serial ports for the USB adapters.": "請為兩個 USB 轉接器選擇不同的 COM 埠。",

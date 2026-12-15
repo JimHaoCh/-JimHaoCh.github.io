@@ -9,7 +9,7 @@ import statistics
 from tkinter import filedialog, messagebox
 import uuid
 
-from desktop import glyphs, model
+from desktop import glyphs, model, storage
 from desktop.widgets import (tk, ttk, card, row, button, entry, label, combo, fmt,
                              MUTED, AMBER, TEAL, RED, BLUE, BG, PALE)
 
@@ -50,6 +50,7 @@ def _export(app, name, data):
     if not dest:
         return
     try:
+        dest = storage.require_export_path(dest, app.path.parent.parent)
         if ext == "json":
             with open(dest, "w", encoding="utf-8") as out:
                 json.dump(data, out, ensure_ascii=False, indent=2, allow_nan=False)
@@ -597,6 +598,44 @@ def validate_acceptance(record, T=lambda zh, en: en):
                 raise ValueError(T("請填非負時間。停止測試通過需實測停機時間。", "A pass requires physical stop time. Use nonnegative times."))
 
 
+def _acceptance_time(record):
+    value = record["at"]
+    if not _text(value, 48):
+        raise ValueError("Invalid observation time")
+    stamp = datetime.fromisoformat(value)
+    if stamp.tzinfo is None or not 1900 <= stamp.year <= 9998:
+        raise ValueError("Expected a timestamp with a time zone")
+    return stamp.astimezone(timezone.utc)
+
+
+def acceptance_view(project, records):
+    """Order valid observations by absolute time. Do not change stored or imported data."""
+    context = acceptance_context(project)
+    outcomes = {}
+    ranked = []
+    priority = {"fail": 2, "pending": 1, "pass": 0}
+    if not isinstance(records, list):
+        return [], outcomes, 1
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        try:
+            stamp = _acceptance_time(record)
+            validate_acceptance(record)
+            if not (_text(record.get("id"), 128) and record["id"].strip() and
+                    type(record["hardware"].get("paired")) is bool):
+                continue
+        except (LookupError, TypeError, ValueError, OverflowError):
+            continue
+        ranked.append((stamp, priority[record["outcome"]], record["id"], record))
+    ranked.sort(key=lambda item: item[:3], reverse=True)
+    ordered = [item[3] for item in ranked]
+    for record in ordered:
+        if all(record.get(k) == v for k, v in context.items()):
+            outcomes.setdefault(record["kind"], record["outcome"])
+    return ordered, outcomes, len(records) - len(ordered)
+
+
 def _acceptance_csv(records):
     head = "date_utc record_id experiment_id chip_id operator kind outcome physical_observation pump_link valve_link pump_reading_uL valve_port software_ms physical_ms notes paired".split()
     keys = "at id experimentId chipId operator kind outcome observed pumpLink valveLink positionUl valvePort softwareMs physicalMs notes".split()
@@ -605,14 +644,16 @@ def _acceptance_csv(records):
     table = [head + [d + "_" + k.replace("hardwareId", "hardware_id") for d in devices for k in attributes]]
     for r in records:
         hw = r["hardware"]
-        table.append([r.get(k) for k in keys] + [hw.get("paired")] + [hw[d].get(k) for d in devices for k in attributes])
+        stamp = _acceptance_time(r).isoformat().replace("+00:00", "Z")
+        table.append([stamp] + [r.get(k) for k in keys[1:]] + [hw.get("paired")] + [hw[d].get(k) for d in devices for k in attributes])
     return table
 
 
 def acceptance(app, parent):
     T = app.T
     context = acceptance_context(app.project)
-    records = app.data.get("acceptance", [])
+    stored = app.data.get("acceptance", [])
+    records, latest, skipped = acceptance_view(app.project, stored)
     kinds = dict(connection=T("通訊", "Communication"), position=T("位置回讀", "Position readback"), stop=T("停止反應", "Stop response"))
     results = dict(pending=T("待測", "Not tested"), fail=T("未通過", "Failed"), **{"pass": T("通過", "Passed")})
     links = dict(unknown=T("未核對", "Unchecked"), ok=T("收到回覆", "Replied"), fail=T("通訊失敗", "Failed"))
@@ -631,10 +672,14 @@ def acceptance(app, parent):
                  T("僅記錄人工觀察，不會控制設備或解除鎖定。", "Manual observations only. No commands or recovery actions."))
     label(panel, "   ·   ".join(filter(None, (context["experimentId"], context["chipId"], endpoints(context["hardware"])))),
           wraplength=785).pack(anchor="w")
+    if skipped:
+        label(panel, T(f"已保留 {skipped} 筆格式或時間異常的紀錄，不列入驗收結果和匯出檔。",
+                       f"Kept {skipped} invalid or undated records. Excluded from results and exports."),
+              color=AMBER, wraplength=740).pack(anchor="w")
     bar = row(panel)
     colors = dict(pending=MUTED, fail=RED, **{"pass": TEAL})
     for k, title in kinds.items():
-        state = next((r["outcome"] for r in records if fits(r) and r["kind"] == k), "pending")
+        state = latest.get(k, "pending")
         label(bar, title + "   " + results[state], color=colors[state], bold=True).pack(side="left", padx=(0, 28))
     button(bar, T("設備設定", "Devices"), lambda: app.go("setup")).pack(side="right")
     form = _box(parent, T("登錄觀察", "Record observation"))
@@ -683,7 +728,7 @@ def acceptance(app, parent):
         if app.persist():
             app.refresh()
         else:
-            app.data["acceptance"] = records
+            app.data["acceptance"] = stored
 
     def save():
         if context != acceptance_context(app.project):
@@ -696,14 +741,17 @@ def acceptance(app, parent):
             validate_acceptance(r, T)
         except ValueError as exc:
             return app.error(str(exc) or T("讀值須為非負數。", "Use nonnegative readings."))
-        replace([r] + records)
+        if not isinstance(stored, list):
+            return app.error(T("驗收資料異常，未寫入。", "Invalid test records. No changes saved."))
+        replace([r] + stored)
 
     button(bar, T("儲存紀錄", "Save record"), save, "primary").pack(side="left")
     panel = _box(parent, T("歷次驗收", "Test records"))
     if not records:
         label(panel, T("尚無紀錄", "No records"), color=MUTED).pack(anchor="w")
         return
-    options = [f"{r['at'][:19]} UTC   ·   {kinds[r['kind']]}   ·   {results[r['outcome']]}   ·   {r['experimentId']}" for r in records]
+    options = [f"{i}   {_acceptance_time(r):%Y-%m-%d %H:%M:%S} UTC   ·   {kinds[r['kind']]}   ·   "
+               f"{results[r['outcome']]}   ·   {r['experimentId']}" for i, r in enumerate(records, 1)]
     select = _pick(row(panel), T("紀錄", "Record"), options, 62)
     detail = label(panel, "", wraplength=760)
     detail.pack(anchor="w", pady=5)
@@ -715,9 +763,9 @@ def acceptance(app, parent):
             if r["kind"] == "connection":
                 reading = T("幫浦 ", "Pump ") + links[r["pumpLink"]] + T("  ·  閥 ", "  ·  Valve ") + links[r["valveLink"]]
             elif r["kind"] == "position":
-                reading = T("柱塞 ", "Piston ") + _fmt(r["positionUl"]) + " µL  ·  P" + _fmt(r["valvePort"])
+                reading = T("柱塞 ", "Piston ") + _fmt(r.get("positionUl")) + " µL  ·  P" + _fmt(r.get("valvePort"))
             else:
-                reading = T("軟體 ", "Software ") + _fmt(r["softwareMs"]) + T(" ms   ·   實際停機 ", " ms   ·   Physical stop ") + _fmt(r["physicalMs"]) + " ms"
+                reading = T("軟體 ", "Software ") + _fmt(r.get("softwareMs")) + T(" ms   ·   實際停機 ", " ms   ·   Physical stop ") + _fmt(r.get("physicalMs")) + " ms"
         desc = T("設定相符", "Matching setup") if fits(r) else T("實驗、晶片或設備不同", "Different experiment, chip or devices")
         detail.config(text="\n".join([desc + "   ·   " + "   ·   ".join(filter(None, [r["experimentId"], r["chipId"], r["operator"]])),
                                       endpoints(r["hardware"]), reading, r["notes"]]), fg=TEAL if fits(r) else AMBER)
@@ -726,7 +774,8 @@ def acceptance(app, parent):
 
     def remove():
         if leave() and messagebox.askyesno("Microwell Flow", T("確定刪除此筆驗收紀錄？無法復原。", "Permanently delete this test record?"), parent=app.root):
-            replace([r for i, r in enumerate(records) if i != select.current()])
+            chosen = records[select.current()]
+            replace([r for r in stored if r is not chosen])
 
     bar = row(panel)
     button(bar, T("匯出 CSV", "Export CSV"), lambda: _export(app, "microwell-acceptance.csv", _acceptance_csv(records))).pack(side="left")

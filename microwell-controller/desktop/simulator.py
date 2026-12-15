@@ -18,6 +18,7 @@ class Simulation:
         self._actions = compiled["actions"]
         self._lang = lang
         self._index = 0
+        self._sample_interval = 0
         self._source = None
         self._dose = self._displacement = 0
         self._status = dict(
@@ -41,7 +42,16 @@ class Simulation:
         return zh if self._lang == "zh" else en
 
     def snapshot(self):
-        return deepcopy(self._status)
+        result = deepcopy(self._status)
+        # Only expose the current display cadence while playing a pulse train.
+        # Command fields, playback time, totals and the saved log remain unchanged.
+        if result["phase"] in ("pulse_on", "pulse_off"):
+            pulse = self._actions[self._index]["pulse"]
+            result["pulseCount"] = pulse["count"]
+            result["shortestPhaseSeconds"] = min(pulse[k] for k in
+                ("onSeconds", "offSeconds", "lastOnSeconds", "lastOffSeconds"))
+            result["sampleIntervalSeconds"] = self._sample_interval
+        return result
 
     def _event(self, kind, message, action=None):
         s = self._status
@@ -145,7 +155,9 @@ class Simulation:
             self._finish(a)
 
     def tick(self, delta_seconds):
-        self._advance(number(delta_seconds, self._t("模擬時間間隔", "Simulation interval")))
+        delta = number(delta_seconds, self._t("模擬時間間隔", "Simulation interval"))
+        self._advance(delta)
+        self._sample_interval = min(delta, self._status["actionElapsedSeconds"])
         return self.snapshot()
 
     def pause(self):

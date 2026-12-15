@@ -2,10 +2,10 @@
 import csv
 from datetime import datetime, timezone
 import json
-from pathlib import Path
 import re
 from tkinter import filedialog
 
+from desktop import storage
 from desktop.widgets import tk, ttk, card, label, button, row, entry, combo, fmt, MUTED, TEAL, AMBER, FONT
 from run_record import validate_run_id
 
@@ -17,7 +17,7 @@ _HEADER = ("run_id", "mode", "task", "status", "protocol", "recorded_utc", "elap
            "steps_planned", "new_reagent_estimate_uL", "displacement_estimate_uL", "prime_route",
            "prime_planned_uL", "prime_stroke_limit_uL", "prime_rate_uL_min", "prime_completed_strokes_uL",
            "events_kept", "events_truncated", "error", "experiment_id", "chip_id", "operator",
-           "experiment_notes", "archive_state")
+           "experiment_notes", "archive_state", "started_utc", "ended_utc")
 _EVENT = ("at", "seconds", "kind", "stepId", "actionId", "actionType", "portId", "sourcePort",
           "volumeUl", "flowUlMin", "primeIndex", "primeCount", "primeDischargedUl", "pulseIndex",
           "commandedVolumeUl", "elapsedCycleSeconds", "latenessSeconds", "message", "label")
@@ -50,13 +50,19 @@ def _summary(record):
         item.setdefault("at", event.get("wallTime") or event.get("time") or "")
         item.setdefault("seconds", event.get("simulationSeconds", event.get("elapsedSeconds")))
         events.append(item)
-    stamp = (record.get("timestamp") or record.get("completedAt") or record.get("interruptedAt")
-             or record.get("endedAt") or record.get("startedAt") or record.get("at")
-             or datetime.now(timezone.utc).isoformat())
+    # Live hardware snapshots carry the end timestamp inside the terminal event.
+    # The sealed archive also exposes the same summary at the top level.
+    last = log[-1] if log and isinstance(log[-1], dict) else {}
+    terminal = record.get("summary") or last.get("summary") or {}
+    started = record.get("startedAt")
+    ended = (record.get("endedAt") or record.get("completedAt") or record.get("interruptedAt")
+             or terminal.get("endedAt"))
+    # Keep the original display/sort time even after the archive becomes available.
+    stamp = record.get("timestamp") or record.get("at") or (ended if sim else started) or started or ended
     return dict(id=record.get("runId") or record.get("id"), mode="simulation" if sim else "hardware",
                 task="prime" if prime else record.get("task", "protocol"),
                 status=record.get("state") or record.get("status", "unknown"),
-                name=record.get("name") or snap.get("name", ""), at=stamp,
+                name=record.get("name") or snap.get("name", ""), at=stamp, startedAt=started, endedAt=ended,
                 seconds=record.get("elapsedSeconds", record.get("seconds")), steps=len(steps),
                 formal=None if prime else record.get("formalVolumeUl"),
                 displacement=None if prime else record.get("displacedVolumeUl"),
@@ -100,7 +106,11 @@ def _records(app):
     for group in ("history", "legacyHistory"):
         for r in app.data.get(group, []):
             if isinstance(r, dict) and r.get("mode") in ("hardware", "simulation") and isinstance(r.get("id"), str):
-                index.setdefault((r["mode"], r["id"]), dict(r, origin=group))
+                item = dict(r, origin=group)
+                # A cached copy is not evidence that the archive still exists.
+                if item["mode"] == "hardware":
+                    item["archiveState"] = "unavailable"
+                index.setdefault((r["mode"], r["id"]), item)
     store = getattr(app.runner, "record", None)
     if store:
         for path in store.runs.glob("*.snapshot.json"):
@@ -116,6 +126,9 @@ def _records(app):
             except (OSError, TypeError, KeyError, ValueError, RecursionError, AttributeError):
                 index.setdefault(key, dict(id=key[1], mode="hardware", name="", status="unknown",
                                            origin="disk", archiveState="unavailable"))
+    for item in index.values():
+        if item.get("archiveState") == "unavailable" and item.get("status") == "completed":
+            item["status"] = "unknown"
     return sorted(index.values(), key=lambda r: _time(r.get("at")), reverse=True)
 
 
@@ -126,6 +139,40 @@ def _verified(raw):
     if raw["archiveState"] != "complete" and result["status"] == "completed":
         result["status"] = "unknown"
     return result
+
+
+def _inspect(runner, run_id):
+    """Return a UI-thread result even on failure, so old green labels are revoked."""
+    try:
+        raw = runner.archive(run_id)
+        if raw.get("runId") != run_id or not isinstance(raw.get("projectSnapshot"), dict):
+            raise ValueError("Invalid archive snapshot.")
+        return _verified(raw), raw, None
+    except Exception as error:
+        return None, None, error
+
+
+def _apply_check(record, checked):
+    current, _, error = checked
+    if error is not None:
+        record["archiveState"] = "unavailable"
+        if record.get("status") == "completed":
+            record["status"] = "unknown"
+        return
+    recorded = record.get("at")
+    record.update(current)
+    if recorded:
+        record["at"] = recorded
+
+
+def _utc(value):
+    if not value:
+        return ""
+    try:
+        when = datetime.fromisoformat(value)
+        return when.astimezone(timezone.utc).isoformat() if when.tzinfo is not None else ""
+    except (ValueError, TypeError, OverflowError, OSError):
+        return ""
 
 
 def _cell(value):
@@ -142,7 +189,8 @@ def _csv(stream, records, events=False):
         log = r.get("events") or []
         summary = [r.get(k) for k in _FIELDS] + [
             len(log), bool(r.get("truncated")), r.get("error"), exp.get("id"),
-            exp.get("chipId"), exp.get("operator"), exp.get("notes"), r.get("archiveState")]
+            exp.get("chipId"), exp.get("operator"), exp.get("notes"), r.get("archiveState"),
+            _utc(r.get("startedAt")), _utc(r.get("endedAt"))]
         for event in (log or [{}]) if events else [{}]:
             detail = [event.get(k) for k in _EVENT] if events else []
             writer.writerow([_cell(v) for v in summary + detail])
@@ -205,6 +253,8 @@ def build(app, parent):
     log.pack(fill="x", expand=True)
 
     def save(kind, records, raw=None):
+        if app.busy():
+            return
         json_file = kind == "json"
         ext = ".json" if json_file else ".csv"
         suffix = "" if kind == "summary" else "-" + re.sub(r"[^a-zA-Z0-9_-]", "_", records[0]["id"])[:80]
@@ -212,19 +262,43 @@ def build(app, parent):
                     initialfile="Microwell-" + kind + suffix + ext, filetypes=[(ext[1:].upper(), "*" + ext)])
         if not chosen:
             return
-        try:
-            target = Path(chosen).resolve()
-            store = getattr(app.runner, "record", None)
-            if store and target.is_relative_to(store.directory.resolve()):
-                raise ValueError(T("請另選程式資料夾以外的位置。", "Choose a location outside the application data folder."))
-            if json_file:
-                target.write_text(json.dumps(raw, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-            else:
-                with target.open("w", encoding="utf-8-sig", newline="") as f:
-                    _csv(f, records, events=kind == "events")
-            app.notify(T("已匯出 ", "Exported ") + target.name)
-        except (OSError, ValueError, TypeError) as exc:
-            app.error(str(exc))
+
+        def write():
+            try:
+                target = storage.require_export_path(chosen, app.path.parent.parent)
+            except (OSError, ValueError):
+                app.error(T("請另選程式資料夾以外的位置。", "Choose a location outside the application data folder."))
+                return
+            try:
+                if json_file:
+                    storage.save_file(target, json.dumps(raw, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
+                else:
+                    with target.open("w", encoding="utf-8-sig", newline="") as f:
+                        _csv(f, records, events=kind == "events")
+                app.notify(T("已匯出 ", "Exported ") + target.name)
+            except (OSError, ValueError, TypeError) as exc:
+                app.error(str(exc))
+
+        # Recheck records previously verified on this page. Do not trust a snapshot
+        # that may have been deleted or modified while the file dialog was open.
+        verified = [r for r in records if r.get("archiveState") == "complete"]
+        if verified and (not json_file or raw.get("format") == "microwell-desktop-history"):
+            def finish(checks):
+                for r, check in zip(verified, checks):
+                    _apply_check(r, check)
+                render(preserve=True)
+                write()
+
+            def inspect_all():
+                checks = []
+                for r in verified:
+                    current, _, error = _inspect(app.runner, r["id"])
+                    checks.append((current, None, error))
+                return checks
+
+            app.io(inspect_all, finish)
+        else:
+            write()
 
     def show(_=None):
         for child in actions.winfo_children():
@@ -267,18 +341,22 @@ def build(app, parent):
             return
 
         def verify(export):
-            def done(raw):
-                r.update(_verified(raw))
-                if table.winfo_exists() and table.exists(sel[0]):
-                    table.set(sel[0], "status", states.get(r["status"], states["unknown"]))
-                    show()
-                if export:
+            def done(check):
+                _apply_check(r, check)
+                render(preserve=True)
+                _, raw, error = check
+                if error is not None:
+                    app.error(error)
+                elif export:
                     save("json", [r], raw)
-            app.io(lambda: app.runner.archive(r["id"]), done)
+            app.io(lambda: _inspect(app.runner, r["id"]), done)
         button(actions, T("核對封存", "Check archive"), lambda: verify(False)).pack(side="left", padx=4)
         button(actions, T("實機封存 JSON", "Device archive JSON"), lambda: verify(True), "primary").pack(side="left")
 
-    def render(_=None):
+    def render(_=None, *, preserve=False):
+        # A different row may be selected while the background check is running.
+        # Refresh every column, including details and the current filter.
+        selected = table.selection() if preserve else ()
         table.delete(*table.get_children())
         term = query.get().strip().casefold()
         for idx, r in enumerate(rows):
@@ -295,9 +373,11 @@ def build(app, parent):
         matches = table.get_children()
         count.configure(text=T("符合條件 ", "Matches ") + f"{len(matches)} / {len(rows)}")
         if matches:
-            table.selection_set(matches[0])
-        else:
-            show()
+            key = selected[0] if selected and selected[0] in matches else matches[0]
+            table.selection_set(key)
+            if preserve:
+                table.see(key)
+        show()
 
     export = button(bar, T("全部摘要 CSV", "All summaries CSV"), lambda: save("summary", rows))
     export.pack(side="left", padx=4)

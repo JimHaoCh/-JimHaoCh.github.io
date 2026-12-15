@@ -11,6 +11,7 @@ LABELS = {
     "idle": ("待機", "Idle"), "preflight": ("啟動檢查", "Preflight checks"),
     "aspirate": ("吸液", "Draw"), "dispense": ("排液", "Dispense"),
     "select": ("切換閥位", "Switching valve"), "pulse_off": ("脈衝間隔", "Pulse interval"),
+    "pulse_summary": ("脈衝摘要", "Pulse summary"),
     "paused": ("已暫停", "Paused"), "checkpoint": ("等待確認", "Checkpoint"),
     "wait": ("等待中", "Waiting"), "completed": ("已完成", "Completed"),
     "unconfirmed": ("待確認回讀", "Awaiting readback"), "mismatch": ("閥位不符", "Valve mismatch"),
@@ -26,6 +27,7 @@ FILL = "#f3f8fc"
 class FlowView:
     def __init__(self, parent, app):
         self.T = app.T
+        self.app = app
         self.options = app.data
         self.scene = None
         self.timer = None
@@ -100,7 +102,7 @@ class FlowView:
     def update(self, s, project):
         self.snapshot = s, project
         cap = project["hardware"]["capacityUl"]
-        view = frame(s, cap)
+        view = frame(s, cap, speed=self.app.sim_speed)
         w = self.c.winfo_width()
         if w < 100:
             return
@@ -126,6 +128,9 @@ class FlowView:
             self._play()
         elif self.direction and self.enabled and self.timer is None:
             self._play()
+        if view.activity == "pulse_summary":
+            self.head.configure(text=self.T(*LABELS[view.activity]) +
+                                f"   #{s['pulseIndex']} / {s['pulseCount']}", fg=BLUE)
         self._piston(view.piston, cap)
 
     def cancel(self, *_):
