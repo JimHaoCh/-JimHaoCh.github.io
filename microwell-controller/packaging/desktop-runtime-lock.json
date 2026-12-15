@@ -1,0 +1,14 @@
+{
+  "arm64": {
+    "url": "https://github.com/actions/python-versions/releases/download/3.14.11-48195171397/python-3.14.11-win32-arm64.zip",
+    "sha256": "b46ac3b137f49ae7b89ba4ac9ca6f97ee78b14b53947aebc9a7bf10f040d4ca7"
+  },
+  "x64": {
+    "url": "https://github.com/actions/python-versions/releases/download/3.14.11-48195171397/python-3.14.11-win32-x64.zip",
+    "sha256": "7a0c1fdb6450f8924c5dbfda7991f8e551b9fbd68923765e00896a2692d1814a"
+  },
+  "x86": {
+    "url": "https://github.com/actions/python-versions/releases/download/3.14.11-48195171397/python-3.14.11-win32-x86.zip",
+    "sha256": "8b61bd7c6245230242581aa2d539724fbf1a608901d4c2200bb8f4ef2b759991"
+  }
+}

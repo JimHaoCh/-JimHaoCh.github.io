@@ -1,0 +1,26 @@
+name: Microwell Flow Desktop 0.3.0
+on:
+  push:
+    branches: [microwell-desktop-v0.3.0]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: microwell-desktop-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  setup:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: microwell-controller
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - name: Check three native Tcl and Tk distributions
+        run: python scripts/desktop_runtime.py
