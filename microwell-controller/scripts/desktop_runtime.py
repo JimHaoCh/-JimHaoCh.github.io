@@ -4,7 +4,7 @@ from pathlib import Path
 import shutil
 import tempfile
 from build_windows import (ROOT, LOCK_FILE, download_pinned, extract_zip,
-                           sha256, verify_runtime_architecture, configure_isolated_runtime)
+                           verify_runtime_architecture, configure_isolated_runtime)
 
 
 
@@ -20,22 +20,14 @@ def prepare(arch, package):
     archive = download_pinned(tk, cache)
     with tempfile.TemporaryDirectory() as d:
         extract_zip(archive, Path(d))
-        libs = list(Path(d).rglob("_tkinter.pyd"))
-        if len(libs) != 1:
-            raise ValueError(f"{arch} requires the full CPython Tk build, got {libs}")
         def one(pattern):
             found = list(Path(d).rglob(pattern))
             if len(found) != 1:
                 raise ValueError(f"{arch} expected one {pattern} in distribution: {found}")
             return found[0]
 
-        files = [one("_tkinter.pyd"), one("tcl90.dll"), one("tcl9tk90.dll")]
-        others = list(Path(d).rglob("*.dll"))
-        print(arch, [f.name for f in others])
-        import re
-        for f in files:
-            print(f.name, re.findall(rb"[a-zA-Z_0-9.-]{2,64}\.dll", f.read_bytes(), re.I)[:30])
-        files.extend(f for f in others if f.name.lower() in {"zlib1.dll","libffi-8.dll","zlib.dll","tcl9.dll","tk90.dll"})
+        files = [one(f) for f in ("_tkinter.pyd", "tcl90.dll", "tcl9tk90.dll",
+                                  "libtommath.dll", "zlib1.dll")]
         for f in files:
             shutil.copy2(f, rt / f.name)
         shutil.copytree(one("tkinter/__init__.py").parent, rt / "tkinter",
