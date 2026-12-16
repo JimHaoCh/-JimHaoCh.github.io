@@ -89,9 +89,11 @@ def run(args, path):
     options = {}
     if args.smoke:
         import tkinter.messagebox as dialogs
+        import modbus
         def denied(*a, **kw):
             raise AssertionError("Unexpected dialog or I/O in GUI checks " + str(a)[:700])
         dialogs._show = denied
+        modbus._serial_factory = denied
         hardware.enumerate_ports = hardware.read_snapshot = hardware.pair_adapters = hardware.stop_pump = denied
         options["driver_factory"] = denied
     runner = executor.Runner(storage=path, app_version=VERSION, **options)

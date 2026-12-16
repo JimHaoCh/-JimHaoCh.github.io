@@ -1,15 +1,16 @@
 """Native device settings. No enumeration, serial I/O or recovery on page load."""
 from copy import deepcopy
+from datetime import datetime
 import json
 import re
 from tkinter import messagebox, filedialog
-from desktop import storage
+from desktop import diagnostics, storage
 
 import executor
 import hardware
 from desktop.model import BAUDRATES, validate
 from desktop.widgets import (tk, ttk, card, row, label, button, entry, combo, fmt,
-                             MUTED, TEAL, RED, AMBER)
+                             MUTED, TEAL, RED, AMBER, INK, BG)
 
 
 DEVICES = ("pump", "valve")
@@ -163,6 +164,49 @@ def _recovery(app, parent, ready):
         button(actions, T("匯出中斷紀錄", "Export interruption"), export).pack(side="left", padx=8)
 
 
+def _show_diagnostic(app, panel, result):
+    """Display and export exactly the captured snapshot, even after a failed read."""
+    T = app.T
+    device = T("幫浦", "Pump") if result["device"] == "pump" else T("切換閥", "Valve")
+    when = datetime.fromisoformat(result["observed_at"]).astimezone()
+    title = f"{device}  ·  {result['port']}    {result['baudrate']} Bd    {when:%H:%M:%S}"
+    rows = diagnostics.describe(result, T)
+    tones = dict(ok=TEAL, error=RED, warn=AMBER, value=INK)
+    note = T("唯讀紀錄，不會配對或解除鎖定。讀值無法確認實際停止或流路。",
+             "Read only. No pairing or unlock. Readings cannot verify a physical stop or routing.")
+
+    def copy():
+        lines = [title, *(f"{key}    {value}" for key, value, _ in rows), note]
+        app.root.clipboard_clear()
+        app.root.clipboard_append("\n".join(lines))
+        app.notify(T("已複製本次診斷摘要。", "Diagnostic summary copied."))
+
+    def export():
+        if app.busy():
+            return
+        filename = f"Microwell-{result['device']}-{when:%Y%m%d-%H%M%S}.json"
+        path = filedialog.asksaveasfilename(parent=app.root, defaultextension=".json",
+                                           initialfile=filename, filetypes=[("JSON", "*.json")])
+        if not path:
+            return
+        def save():
+            dest = storage.require_export_path(path, app.path.parent.parent)
+            storage.save_file(dest, json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+        app.io(save, lambda _: app.notify(T("已匯出本次診斷與原始通訊資料。", "Diagnostic and raw frames exported.")))
+
+    actions = row(panel, pady=(0, 6))
+    label(actions, title, 11, INK, True).pack(side="left")
+    button(actions, T("匯出診斷", "Export diagnostic"), export, "primary").pack(side="right")
+    button(actions, T("複製摘要", "Copy summary"), copy).pack(side="right", padx=6)
+    fields = row(panel, pady=0)
+    fields.columnconfigure(1, weight=1)
+    for i, (name, value, level) in enumerate(rows):
+        label(fields, name, 9, MUTED).grid(row=i, column=0, sticky="w", padx=(0, 18), pady=2)
+        label(fields, value, 10, tones[level], name.endswith("0x001D"),
+              wraplength=530).grid(row=i, column=1, sticky="w")
+    label(panel, note, 9, MUTED, wraplength=650).pack(anchor="w", pady=(6, 0))
+
+
 def build(app, parent):
     T = app.T
     config = app.project["hardware"]
@@ -272,7 +316,7 @@ def build(app, parent):
             app.notify(T("已唯讀核對並配對兩台設備。", "Identities checked and adapters paired."))
         app.io(lambda: _pair(snapshot["hardware"], T), done)
 
-    def probe(key):
+    def probe(key, compare=False):
         if not ready():
             return
         try:
@@ -280,22 +324,42 @@ def build(app, parent):
         except ValueError as exc:
             app.error(str(exc))
             return
-        report.config(text="")
+        for item in panel.winfo_children():
+            item.destroy()
+        panel.pack_forget()
+        report.config(text="", fg=MUTED)
+        previous = signature()
 
         def done(result):
-            if not parent.winfo_exists():
+            if not report.winfo_exists():
+                return
+            if previous != signature():
+                report.config(text=T("設定已變更，請套用後重新查詢。", "Settings changed. Apply and read again."), fg=AMBER)
+                return
+            if compare:
+                report.config(text="")
+                panel.pack(fill="x", pady=(0, 4))
+                _show_diagnostic(app, panel, result)
                 return
             values = result["values"]
             ok = result["type_matches_expected"] and result["address_matches"] and not values["error_raw"]
-            message = T("唯讀查詢完成", "Read completed") if ok else T("設備識別不符或設備回報異常", "Identity mismatch or device error")
-            pos = (f"{values['current_position_raw']} → {values['target_position_raw']}" if key == "pump"
-                   else f"P{values['current_port_raw']} → P{values['target_port_raw']}")
+            issues = []
+            if not result["address_matches"]:
+                issues.append(T("站號不符", "Address mismatch"))
+            if not result["type_matches_expected"]:
+                issues.append(T("設備類型不符，請按「唯讀比對」", "Type mismatch. Choose Compare reads"))
+            if values["error_raw"]:
+                issues.append(T("設備回報錯誤", "Device error"))
+            message = "   ·   ".join([T("唯讀查詢完成", "Read completed"), *issues])
+            suffix = "position_raw" if key == "pump" else "port_raw"
+            pos = diagnostics.position_text(key, [values["current_"+suffix], values["target_"+suffix]], T)
             raw = "   ".join(f"{reg}={v}" for reg, v in result["registers"].items())
             report.config(text=f"{result['port']}   {message}    ·    {T('目前 → 目標（原始值）','Current → target (raw)')}   {pos}"
                           f"    ·    {T('錯誤碼','Error')} {values['error_raw']}\n{raw}\n"
                           + T("讀值不代表實際停止、流量或流路已確認。", "A readback does not confirm physical stop, flow or routing."),
                           fg=TEAL if ok else RED)
-        app.io(lambda: hardware.read_snapshot(device=key, **params), done)
+        read = diagnostics.diagnose if compare else hardware.read_snapshot
+        app.io(lambda: read(device=key, **params), done)
 
     if app.status.get("recoveryRequired"):
         _recovery(app, parent, ready)
@@ -322,23 +386,25 @@ def build(app, parent):
     for i, (key, name) in enumerate(zip(DEVICES, (T("幫浦", "Pump"), T("切換閥", "Valve"))), 1):
         d = config[key]
         label(grid, name, bold=True).grid(row=i, column=0, sticky="w")
-        fields = (combo(grid, [], d["port"], width=14, editable=True),
-                  entry(grid, d["address"], width=8),
-                  combo(grid, [str(r) for r in BAUDRATES], str(d["baudrate"]), width=10))
+        fields = (combo(grid, [], d["port"], width=10, editable=True),
+                  entry(grid, d["address"], width=6),
+                  combo(grid, [str(r) for r in BAUDRATES], str(d["baudrate"]), width=8))
         devices[key] = fields
         for j, field in enumerate(fields, 1):
             field.grid(row=i, column=j, sticky="ew", padx=(0, 10), pady=3)
-        button(grid, T("讀取", "Read"), lambda k=key: probe(k)).grid(row=i, column=4, sticky="ew", pady=3)
-    for i in (0, 1, 3):
-        grid.columnconfigure(i, weight=1)
+        button(grid, T("讀取", "Read"), lambda k=key: probe(k), width=-5).grid(row=i, column=4, sticky="ew", pady=3)
+        button(grid, T("唯讀比對", "Compare reads"), lambda k=key: probe(k, True),
+               "flat").grid(row=i, column=5, sticky="ew", padx=(5, 0), pady=3)
+    grid.columnconfigure(6, weight=1)
     if config.get("usbPairing"):
         note = T("上次 USB 配對", "Last USB pairing") + "\n" + _describe(config, T)
     else:
         note = T("尚未配對。只有兩個 USB 串列埠時，兩個 COM 欄均可留白自動辨識。其餘情況請指定兩個不同的埠。",
                  "No USB pairing. Leave both COM fields blank only if there are two USB adapters. Otherwise select two different ports.")
     label(bus, note, 9, MUTED, wraplength=760).pack(fill="x")
-    report = label(bus, "", 10, MUTED, wraplength=760)
+    report = label(bus, "", 10, MUTED, wraplength=660)
     report.pack(fill="x")
+    panel = tk.Frame(bus, bg=BG, padx=12, pady=9)
 
     names = card(parent, T("孔位與可用容量", "Ports and usable capacity"),
                  T("更改孔位名稱不會改變該孔的管路尺寸。", "Renaming a port preserves its tubing dimensions."))

@@ -318,6 +318,93 @@ def _prime_and_pulses(app, update, capture, passed):
         app.sim_speed = previous_speed
 
 
+def _diagnostic(app, update, capture, passed):
+    """Exercise the installed diagnostic and JSON export on a synthetic COM5."""
+    from tempfile import TemporaryDirectory
+    from time import monotonic, sleep
+    from tkinter import filedialog
+    import modbus
+
+    queries = [modbus.read_request(128, start, n) for start, n in ((0x001B, 5), (0x001D, 1), (1, 2))]
+    replies = ((128, 4, 1, 256, 0), (1,), (0, 0))
+    traffic = []
+
+    class OfflinePort:
+        def __init__(self, **opts):
+            _check((opts["port"], opts["baudrate"]) == ("COM5", 9600), "Unexpected diagnostic port")
+            self.buffer = bytearray()
+
+        def reset_input_buffer(self):
+            _check(not self.buffer, "Unread diagnostic data")
+
+        def write(self, request):
+            i = len(traffic)
+            traffic.append(request)
+            _check(i < len(queries) and request == queries[i], "Unexpected diagnostic request")
+            data = b"".join(v.to_bytes(2, "big") for v in replies[i])
+            self.buffer.extend(modbus.frame(bytes((128, 3, len(data))) + data))
+            return len(request)
+
+        def read(self, n):
+            chunk = self.buffer[:n]
+            del self.buffer[:n]
+            return bytes(chunk)
+
+        def close(self):
+            pass
+
+    def settle():
+        deadline = monotonic() + 5
+        while app.pending and monotonic() < deadline:
+            update()
+            sleep(.01)
+        _check(not app.busy(), "Diagnostic UI did not become idle")
+        update()
+
+    project, wiring = app.project, app.wiring
+    undo, redo = list(app.undo_stack), list(app.redo_stack)
+    prior = app.last_sim, app._dismissed_run, app.return_prime
+    draft = deepcopy(project)
+    draft["hardware"]["pump"]["port"] = "COM4"
+    draft["hardware"]["valve"]["port"] = "COM5"
+    factory, dialog = modbus._serial_factory, filedialog.asksaveasfilename
+    modbus._serial_factory = OfflinePort
+    try:
+        _check(app.commit(deepcopy(draft), wiring="isolated"), "Could not prepare diagnostic example")
+        app.go("setup")
+        update()
+        caption = app.T("唯讀比對", "Compare reads")
+        buttons = [w for w in _widgets(app.root) if isinstance(w, ttk.Button) and w.cget("text") == caption]
+        _check(len(buttons) == 2 and not traffic, "Expected two idle diagnostic actions")
+        buttons[1].invoke()
+        settle()
+        text = " ".join(str(w.cget("text")) for w in _widgets(app.root) if isinstance(w, tk.Label))
+        for term in ("0x001D", app.T("復位位置", "Reset position"), app.T("單筆", "Single"), app.T("連續", "Block")):
+            _check(term in text, "Missing diagnostic label " + term)
+        capture("diagnosis-" + app.lang)
+        with TemporaryDirectory(prefix="microwell-fake-") as folder:
+            target = Path(folder) / "diagnostic.json"
+            filedialog.asksaveasfilename = lambda **kw: str(target)
+            _button(app, "匯出診斷", "Export diagnostic").invoke()
+            settle()
+            report = json.loads(target.read_bytes())
+            _check(report["complete"] and report["block_type"] == report["single_type"] == 1
+                   and report["type_matches_expected"] is False and report["position"] == [0, 0]
+                   and report["hardware_execution_ready"] is False, "Incorrect exported diagnostic")
+            _check([bytes.fromhex(f["tx_hex"]) for f in report["frames"]] == queries
+                   and all(f["rx_hex"] for f in report["frames"]), "Missing serial trace")
+        _check(traffic == queries and app.project == draft, "Unexpected I/O or setup edits")
+        passed.append("diagnostic-read-export-" + app.lang)
+    finally:
+        filedialog.asksaveasfilename = dialog
+        modbus._serial_factory = factory
+        if not app.busy():
+            _check(app.commit(project, wiring=wiring), "Could not restore setup")
+            app.undo_stack, app.redo_stack = undo, redo
+            app.last_sim, app._dismissed_run, app.return_prime = prior
+            update()
+
+
 _PAGES = {
     "home": ("編輯流程", "Edit protocol"),
     "protocol": ("流程範本", "Templates"),
@@ -381,6 +468,8 @@ def run(app, output_dir: Path) -> list[str]:
                        "Mixed ID volume missing from route diagram")
             if page == "protocol" or lang == "zh" and page in ("home", "tubing", "setup"):
                 capture(f"{page}-{lang}")
+            if page == "setup":
+                _diagnostic(app, update, capture, passed)
             if lang == "zh" and page == "protocol":
                 _timeline(app, update, passed)
                 _edit(app, update)

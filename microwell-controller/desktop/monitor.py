@@ -2,6 +2,7 @@
 from copy import deepcopy
 
 from desktop import tools, tubing
+from desktop.errors import message as error_message
 from desktop.flowstate import pulse_summary
 from desktop.flowview import FlowView
 
@@ -363,7 +364,7 @@ def build(app, parent):
             warnings.append(T("電腦休眠防護未啟用。", "Sleep protection is unavailable."))
         for key in ("error", "stopError", "storageError", "powerWarning"):
             if s.get(key):
-                warnings.append(str(s[key]))
+                warnings.append(error_message(app.lang, s[key]))
         alert.configure(text="  ".join(warnings))
         lines = []
         for ev in reversed((s.get("events") or [])[-5:]):

@@ -18,7 +18,7 @@ from build_windows import pe_machine, sha256
 from smoke_windows import run_checked, verify_checksums
 
 
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 
 
 def require(condition, message):
@@ -104,6 +104,7 @@ def verify_install(folder, arch, commit):
     require((info["architecture"], info["version"], info["source_commit"]) ==
             (arch, VERSION, commit), "Wrong payload selected")
     require((payload / "app/desktop/widgets.py").is_file() and
+            (payload / "app/desktop/diagnostics.py").is_file() and
             (payload / "app/desktop/__main__.py").is_file(), "Missing desktop front end")
     require(not (payload / "app/web").exists() and not (folder / "launcher.py").exists(),
             "Legacy browser launcher or web UI was installed")
@@ -153,6 +154,8 @@ def launch(folder, links, checks, install, arch, report):
             checks["ui"] = ui
             require(ui["status"] == "passed" and ui["arch"] == arch and ui["version"] == VERSION,
                     "Native UI smoke check failed: " + ascii(ui)[:3500])
+            require({"diagnostic-read-export-zh", "diagnostic-read-export-en"} <= set(ui["checks"]),
+                    "Missing bilingual read-only diagnostic checks")
             require(process.poll() is None, "Original window exited prematurely")
             second = subprocess.run(command(links[1], folder.parent / "duplicate.json"),
                                     cwd=links[1]["cwd"], capture_output=True,
